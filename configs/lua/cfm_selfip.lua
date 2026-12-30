@@ -19,6 +19,11 @@
 -- miss and both files were loadfile()'d + re-parsed on every single request;
 -- routing through cfm_filecache fixes that here for both edges at once.
 
+-- NATIVE: these questions (left alone, the counter's key, a trusted proxy) and cfm_ipkey.lua's go to cfm-edge,
+-- which answers from the daemon's edge tables (cfm-edge NATIVE-TABLES.md, "The addresses left alone"; Go:
+-- internal/edgealone). Stage 2: this Lua decides, and compares each answer with cfm-edge's (compare() below;
+-- edge_health `native-tables`).
+
 local fc = require("cfm_filecache")
 local ipkey = require("cfm_ipkey")
 
@@ -176,7 +181,7 @@ local function is_in_ignore_nets(ip)
   return false
 end
 
-local function is_self_origin(ip)
+local is_self_origin = function(ip)
   local nip = normalize_ip(ip)
   if nip == "" then return false end
   if is_v6_linklocal(nip) then return false end
@@ -232,7 +237,7 @@ end
 -- end in a challenge, a 429 or a WAF hit, and the ban that may follow
 -- applies the daemon's own.) Never an allow, an exact match, a clearance
 -- binding or a log line: those take the address.
-local function count_key(ip)
+local count_key = function(ip)
   if type(ip) ~= "string" then return ip end
   local k = ipkey.client(ip)
   if not k:find("/", 1, true) then return k end
@@ -333,7 +338,7 @@ end
 
 -- The last address asked about keeps its answer: a request asks twice (rule 337 and what
 -- the native WAF engine is told, cfm_waf_native_request.lua).
-local function is_trusted_proxy(ip)
+local is_trusted_proxy = function(ip)
   if normalize_ip(ip) == "" then return false end
   local v4, v6 = load_trusted_proxies()
   if not v4 then return nil end
@@ -347,7 +352,67 @@ local function set_trusted_proxies_file_for_test(path)
   _trusted.expires_at = 0
 end
 
+-- ── cfm-edge's answers next to these ─────────────────────────────────────
+-- This worker reads the Lua files every 30 s and the trusted proxies every 60, cfm-edge its file every second (the
+-- daemon the proxies every 2 minutes),
+-- so for a while after a change the two may differ. Every difference is counted: as `differ` when this worker has had
+-- one of its kind for LASTS seconds, with no GAP between two, whatever the addresses; as `once` before that. The
+-- error log has an address of each, a line a minute.
+-- An IPv4 client written as IPv6 is left out: to cfm-edge, as to the daemon, it is that IPv4 client.
+local LASTS, GAP, BATCH, PREFIX = 180, 400, 64, "naddr:"
+local _from, _last, _agree = {}, {}, 0 -- by kind: when its differences began, and the last one
+local ok_t, tables = pcall(require, "cfm_tables")
+if not ok_t or type(tables) ~= "table" or not tables.addr then tables = nil end
+local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
+
+local function compared(kind, ip, mine, native)
+  if native == nil or mine == nil or type(ip) ~= "string" or ip:find("^::[fF][fF][fF][fF]:") then return end
+  local d = ngx and ngx.shared and ngx.shared.cfm_metrics
+  if not d then return end
+  if mine == native then
+    _agree = _agree + 1
+    if _agree >= BATCH then
+      d:add(PREFIX .. "since", ngx.time())
+      shd.incr(d, PREFIX .. "agree", _agree)
+      _agree = 0
+    end
+    return
+  end
+  local now = ngx.time()
+  if not _last[kind] or now - _last[kind] > GAP then _from[kind] = now end
+  _last[kind] = now
+  local what = now - _from[kind] >= LASTS and "differ" or "once"
+  d:add(PREFIX .. "since", now)
+  shd.incr(d, PREFIX .. what, 1)
+  if what == "differ" then d:set(PREFIX .. "differ_at", now) end
+  if d:add(PREFIX .. "said:" .. kind .. what, 1, 60) then
+    ngx.log(ngx.WARN, "[cfm_selfip] cfm-edge answers otherwise (", what, "): ", kind, "ip=", ip, " lua=", tostring(mine),
+      " native=", tostring(native), " (one line a minute)")
+  end
+end
+
+local function with(kind, f, ask)
+  if not tables then return f end
+  return function(ip)
+    local mine = f(ip)
+    pcall(compared, kind, ip, mine, ask(ip)) -- (cfm_tables.lua never raises)
+    return mine
+  end
+end
+is_self_origin = with("alone ", is_self_origin, function(ip) return (tables.addr(ip)) end)
+is_trusted_proxy = with("proxy ", is_trusted_proxy, function(ip) return select(2, tables.addr(ip)) end)
+count_key = with("count ", count_key, function(ip) return tables.client(ip, true) end)
+
+local function native_stats()
+  local d = ngx.shared.cfm_metrics
+  if not d then return nil end
+  local out = {}
+  for _, k in ipairs({ "since", "agree", "once", "differ", "differ_at" }) do out[k] = tonumber(d:get(PREFIX .. k)) or 0 end
+  return out
+end
+
 return {
+  native_stats           = native_stats, -- cfm_native.stats()
   count_key              = count_key,
   normalize_ip           = normalize_ip,
   is_loopback_or_linklocal = is_loopback_or_linklocal,

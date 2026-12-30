@@ -1,17 +1,12 @@
 // internal/webdetector/site_cache_stats.go
 //
-// Site Cache — per-vhost stats, both tiers (design §11.2). The edge counts
-// cache verdicts (HIT/MISS/BYPASS/…) per armed vhost in a lua_shared_dict and
-// pushes an absolute snapshot to /nginx/cache/stats every ~60s
-// (configs/lua/cfm_cache.lua schedule_stats_flush_if_needed). This store holds the latest
-// snapshot per vhost; the /api/v1/site-cache/stats endpoint + the MCP
-// site_cache_stats tool read it.
+// Site Cache — per-vhost stats, both tiers (design §11.2): the cache's word on
+// each answered request (HIT/MISS/BYPASS/…) per armed vhost, counted from the
+// edge's log lines (noteSiteCache; the edge counted them itself until 2026-12-29).
+// The /api/v1/site-cache/stats endpoint + the MCP site_cache_stats tool read it.
 //
-// v1 scope: a LIVE totals view (absolute counts since the edge last restarted —
-// a reload keeps the lua_shared_dict unless it changes the dict's size —
-// node-local, not persisted across daemon restarts). Hour-bucketed history —
-// the shape the WAF-stats pipeline uses — is a documented follow-up; a first
-// cut needs only "is this armed vhost actually getting HITs?".
+// A live view: totals since the daemon started, in memory (an Engine rebuild
+// keeps them). By the hour and across restarts: site_cache_history.go.
 
 package webdetector
 
@@ -24,8 +19,7 @@ import (
 	"time"
 )
 
-// siteCacheStatsStore maps host -> cache status -> absolute count. Each push
-// REPLACES a host's counts (UPSERT), matching the edge's absolute snapshot.
+// siteCacheStatsStore maps a policy's host -> cache status -> count.
 type siteCacheStatsStore struct {
 	mu        sync.RWMutex
 	hosts     map[string]map[string]int
@@ -36,58 +30,43 @@ func newSiteCacheStatsStore() *siteCacheStatsStore {
 	return &siteCacheStatsStore{hosts: make(map[string]map[string]int)}
 }
 
-// Bounds against a buggy/compromised edge. The edge keys only ARMED policies,
-// of which the policy store holds at most maxSiteCacheEntries (the cap used to
-// be 4096, so past that some armed vhosts never got a row), and counts only
-// the fixed set of cache statuses (cfm_cache_log.lua VALID) — any other key is
-// dropped, not stored; a key longer than maxSiteCacheHostLen too.
+// siteCacheStatsAll is the daemon's: an Engine rebuild keeps it.
+var siteCacheStatsAll = newSiteCacheStatsStore()
+
 const (
-	maxSiteCacheStatsHosts = maxSiteCacheEntries
+	maxSiteCacheStatsHosts = maxSiteCacheEntries // only armed policies are counted
 	siteCacheStatsPruneGap = 5 * time.Minute
 )
 
-var siteCacheStatsKeys = map[string]struct{}{
-	"HIT": {}, "MISS": {}, "BYPASS": {}, "EXPIRED": {}, "STALE": {},
-	"UPDATING": {}, "REVALIDATED": {},
-	"total": {}, // not sent by the edge (statuses only); accepted, floored at the parts (siteCacheStatsRow)
+// siteCacheStatuses: the log line's letters (configs/lua/log-cfm.lua CACHE_STATUS).
+var siteCacheStatuses = map[byte]string{
+	'h': "HIT", 'm': "MISS", 'b': "BYPASS", 'e': "EXPIRED", 's': "STALE", 'u': "UPDATING", 'r': "REVALIDATED",
 }
 
-// Upsert replaces one host's counts. Fed from the bridge SetCacheStatsHook
-// through Engine.ingestSiteCacheStats (armed keys only); called async, once
-// per pushed row. The incoming map aliases request-scoped memory, so it is
-// copied (and bounded) before being retained.
-func (s *siteCacheStatsStore) Upsert(host string, counts map[string]int) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" || len(host) > maxSiteCacheHostLen || len(counts) == 0 {
-		return
-	}
-	cp := make(map[string]int, len(siteCacheStatsKeys))
-	for k, v := range counts {
-		if _, known := siteCacheStatsKeys[k]; !known {
-			continue
-		}
-		if v < 0 {
-			v = 0
-		}
-		cp[k] = v
-	}
-	if len(cp) == 0 {
-		return
+// count books one answered request of an armed policy; false when there is no
+// room for its host.
+func (s *siteCacheStatsStore) count(host string, status byte) bool {
+	name, ok := siteCacheStatuses[status]
+	if !ok {
+		return true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.hosts[host]; !ok && len(s.hosts) >= maxSiteCacheStatsHosts {
-		return // at capacity; drop an unknown host rather than grow unbounded
+	c := s.hosts[host]
+	if c == nil {
+		if len(s.hosts) >= maxSiteCacheStatsHosts {
+			return false
+		}
+		c = map[string]int{}
+		s.hosts[host] = c
 	}
-	s.hosts[host] = cp
+	c[name]++
+	return true
 }
 
 // maybePrune drops, at most once per siteCacheStatsPruneGap, the rows of keys
-// armed() no longer holds. The edge dict keeps a vhost's counts until the edge
-// restarts, and the read paths already hide unarmed rows, but without this the
-// rows of every policy ever armed stayed in memory until a daemon restart. It
-// runs on every pushed row and on the list read (so also once the edge stops
-// pushing); armed is called only when a prune is due.
+// armed() no longer holds (the read paths hide them already). armed is called
+// only when a prune is due.
 func (s *siteCacheStatsStore) maybePrune(now time.Time, armed func() map[string]struct{}) int {
 	s.mu.Lock()
 	if now.Sub(s.lastPrune) < siteCacheStatsPruneGap {
@@ -107,23 +86,6 @@ func (s *siteCacheStatsStore) maybePrune(now time.Time, armed func() map[string]
 		}
 	}
 	return n
-}
-
-// ingestSiteCacheStats is the bridge's cache-stats hook: a row is kept only
-// for a policy key that is ARMED now (the edge can lag a disarm by a feed
-// poll, and a buggy or compromised edge can send anything), then unarmed rows
-// are pruned periodically.
-func (e *Engine) ingestSiteCacheStats(host string, counts map[string]int) {
-	if e == nil || e.siteCacheStats == nil || e.siteCache == nil {
-		return
-	}
-	// Prune first: once the last policy is disarmed every pushed row is
-	// rejected below, and the stale rows must still go.
-	e.siteCacheStats.maybePrune(time.Now(), e.armedCacheKeys)
-	if !e.siteCache.ArmedKey(host) {
-		return
-	}
-	e.siteCacheStats.Upsert(host, counts)
 }
 
 // Get returns a copy of one host's counts (nil if never seen).
@@ -157,11 +119,11 @@ func (s *siteCacheStatsStore) Hosts() map[string]map[string]int {
 	return out
 }
 
-// SiteCacheStatsRow is one vhost's cache effectiveness (absolute counts since
-// the edge last restarted; a reload keeps them unless it resizes the dict). hit_ratio_pct is a STRICT hit ratio —
+// SiteCacheStatsRow is one vhost's cache effectiveness (counts since the daemon
+// started). hit_ratio_pct is a STRICT hit ratio —
 // hit / cacheable_total, cacheable_total = hit+miss+expired+stale+updating+
 // revalidated (BYPASS excluded: a bypassed request never had a chance to hit) —
-// the same split cfm_stats.lua's cache_zone_stats uses. Note STALE / UPDATING /
+// Note STALE / UPDATING /
 // REVALIDATED are ALSO served from cache but sit in the denominator only, so on
 // a vhost that leans on stale-while-revalidate the strict ratio understates the
 // real cache benefit; read the full HIT/MISS/EXPIRED/STALE/UPDATING breakdown,
@@ -194,12 +156,7 @@ func siteCacheStatsRow(host string, c map[string]int) SiteCacheStatsRow {
 	if cacheable > 0 {
 		ratio = math.Round(float64(hit)/float64(cacheable)*1000) / 10
 	}
-	total := g("total")
-	if total < cacheable+bypass {
-		// The edge sends no "total" (statuses only); a pushed one is never
-		// trusted below the parts.
-		total = cacheable + bypass
-	}
+	total := cacheable + bypass
 	return SiteCacheStatsRow{
 		Host: host, Total: total, Hit: hit, Miss: miss, Bypass: bypass,
 		Expired: expired, Stale: stale, Updating: updating, Revalidated: reval,
@@ -208,10 +165,9 @@ func siteCacheStatsRow(host string, c map[string]int) SiteCacheStatsRow {
 }
 
 // armedCacheKeys is the set of currently-armed policy keys (exact hosts +
-// "*.suffix" patterns with at least one ENABLED tier) — the same keys the edge
-// stats are keyed under. The stats read paths filter on it because the edge
-// dict retains a vhost's counts after it is unarmed (no TTL; gone when the edge
-// restarts), so the policy store is the source of truth for what is still live.
+// "*.suffix" patterns with at least one ENABLED tier) — the same keys the
+// stats are counted under. The stats read paths filter on it because the counts of a
+// vhost stay for a while after it is unarmed: the policy store says what is still live.
 // A stored but all-off policy (an opt-out) is NOT armed: it used to count, so
 // a vhost turned off kept showing its old counts as live.
 func (e *Engine) armedCacheKeys() map[string]struct{} {
@@ -225,17 +181,19 @@ func (e *Engine) armedCacheKeys() map[string]struct{} {
 			continue
 		}
 		out[strings.ToLower(ent.Host)] = struct{}{}
+		if t := siteCacheTwin(ent.Host); t != "" && e.siteCache.Owner(t) == ent.Host {
+			out[t] = struct{}{}
+		}
 	}
 	return out
 }
 
 // SiteCacheStatsHost returns one vhost's cache stats row. `host` may be a
 // concrete sub-host of a wildcard-armed vhost — it resolves to the policy key
-// the edge counts it under (siteCacheStore.StatsKeyFor, the Go mirror of
-// policy_key_for: its exact policy, else the most specific wildcard in the
+// it is counted under (siteCacheStore.StatsKeyFor: its exact policy, else the most specific wildcard in the
 // feed — nothing when that one, or the exact policy, is an opt-out).
-// ok=false if the edge counts nothing for it (unarmed, an opt-out, out of the
-// caller's scope) or has not reported counts yet. It used to walk every
+// ok=false if nothing is counted for it (unarmed, an opt-out, out of the
+// caller's scope) or nothing was yet. It used to walk every
 // covering key until one held counts, which could hand back a broader
 // wildcard's — or, for an exact host with no counts yet, its wildcard's —
 // numbers as this host's.
@@ -255,24 +213,39 @@ func (e *Engine) SiteCacheStatsHost(host string, scope map[string]struct{}) (Sit
 	if !ok || !vhostAllowed(key, scope) {
 		return SiteCacheStatsRow{}, false
 	}
-	c := e.siteCacheStats.Get(key)
-	if c == nil {
+	key = e.siteCache.Owner(key)
+	if !vhostAllowed(key, scope) { // the site's other name has the row
 		return SiteCacheStatsRow{}, false
 	}
-	return siteCacheStatsRow(key, c), true
+	for _, row := range e.SiteCacheStatsAll() {
+		if row.Host == key {
+			return row, true
+		}
+	}
+	return SiteCacheStatsRow{}, false
 }
 
 // SiteCacheStatsAll returns the stats row for every CURRENTLY-ARMED vhost the
-// edge has reported, sorted by host. Rows for vhosts unarmed since their last
-// push are dropped (see armedCacheKeys) so the view never shows a stale vhost
+// something was counted for, sorted by host. Rows for vhosts unarmed since are
+// dropped (see armedCacheKeys) so the view never shows a stale vhost
 // as still cached.
 func (e *Engine) SiteCacheStatsAll() []SiteCacheStatsRow {
 	if e == nil || e.siteCacheStats == nil {
 		return nil
 	}
-	e.siteCacheStats.maybePrune(time.Now(), e.armedCacheKeys) // also when the edge stopped pushing (SITE_CACHE=0)
+	e.siteCacheStats.maybePrune(time.Now(), e.armedCacheKeys)
 	armed := e.armedCacheKeys()
-	hosts := e.siteCacheStats.Hosts()
+	hosts := map[string]map[string]int{}
+	for h, c := range e.siteCacheStats.Hosts() { // a site's two names are one row
+		o := e.siteCache.Owner(h)
+		if hosts[o] == nil {
+			hosts[o] = c
+			continue
+		}
+		for k, n := range c {
+			hosts[o][k] += n
+		}
+	}
 	out := make([]SiteCacheStatsRow, 0, len(hosts))
 	for h, c := range hosts {
 		if _, ok := armed[h]; !ok {

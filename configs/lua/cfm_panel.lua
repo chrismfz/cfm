@@ -194,14 +194,14 @@ local function panel_touch_ok(ip, host, scope, ttl_sec)
 end
 
 -- NATIVE: cfm-edge's own country and ASN (cfm_native.lua), and an armed client
--- deny matched from them and the daemon's list (cfm_client_deny.lua), as at
+-- deny matched from them and the daemon's list (cfm_tables.lua), as at
 -- cfm.lua Step 3. It refuses only under [webdetector] EDGE_CLIENT_DENY =
 -- enforce; else, and in any doubt (a country or an ASN is known here only
 -- where `cfm edge geo native on`), the daemon's decision below is the answer.
 local ok_native, native = pcall(require, "cfm_native")
 if not ok_native or type(native) ~= "table" then native = nil end
-local ok_cdeny, client_deny = pcall(require, "cfm_client_deny")
-if not ok_cdeny or type(client_deny) ~= "table" then client_deny = nil end
+local ok_tables, tables = pcall(require, "cfm_tables")
+if not ok_tables or type(tables) ~= "table" then tables = nil end
 
 -- The client's country as cfm-edge's table has it. "": not known here, or no
 -- record: the daemon looks it up, as it did before this.
@@ -216,11 +216,11 @@ end
 -- at a policy, so does this; where the self check fails, it refuses nobody. (A
 -- missing ignore file reads as an empty list, as on the web: cfm_selfip.lua.)
 local function panel_client_deny(ip, country)
-    if not client_deny or panel_bridge_cfg.fp_policy == false then return nil end
+    if not tables or panel_bridge_cfg.fp_policy == false then return nil end
     if (panel_bridge_cfg.waf_test_ips or {})[ip] then return nil end
     local oks, self = pcall(function() return require("cfm_selfip").is_self_origin(ip) end)
     if not oks or self ~= false then return nil end
-    local okd, v = pcall(client_deny.deny, ip, country, native and native.asn or nil)
+    local okd, v = pcall(tables.deny, ip, country, native and native.asn or nil)
     return okd and v == true or nil
 end
 
@@ -256,9 +256,6 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
                                   method, ngx.var.scheme or "https", ua, country, scope)
     end)
     if not okd or type(d) ~= "table" then return end
-    if client_deny and panel_bridge_cfg.fp_policy ~= false then
-        pcall(client_deny.compare, ip, country, native and native.asn or nil, d)
-    end
     local ipa = d.ip_action or "allow"
     local vha = d.vhost_action or "allow"
     local ra  = d.rule_action
@@ -495,10 +492,6 @@ local function challenge_state()
     return sh
 end
 
-local function ttl_key(ip, host)
-    return "panel_ok|" .. tostring(ip or "-") .. "|" .. tostring(host or "-")
-end
-
 local function cooldown_key(ip, host)
     return "panel_cooldown|" .. tostring(ip or "-") .. "|" .. tostring(host or "-")
 end
@@ -543,30 +536,6 @@ local function mark_challenge_issued(ip, host, cooldown_ttl)
     if not sh then return end
 
     sh:set(cooldown_key(ip, host), 1, ttl)
-end
-
-local function mark_passed(ip, host, ok_ttl)
-    local ttl = tonumber(ok_ttl or 0) or 0
-    if ttl <= 0 then return end
-
-    local sh = challenge_state()
-    if not sh then return end
-
-    sh:set(ttl_key(ip, host), 1, ttl)
-end
-
-local function has_bypass_ttl(ip, host)
-    local sh = challenge_state()
-    if not sh then return false end
-
-    return sh:get(ttl_key(ip, host)) ~= nil
-end
-
-local function cooldown_active(ip, host)
-    local sh = challenge_state()
-    if not sh then return false end
-
-    return sh:get(cooldown_key(ip, host)) ~= nil
 end
 
 local decision_uri = "/__cfm_panel_decide"
@@ -870,8 +839,7 @@ local function normalize_validator_reason(reason)
     -- "validator_error" so validator_degraded_reason() (below) can route
     -- them to the fail-open path. Previously this collapsed both into
     -- "validator_error", which made the degraded check always miss when
-    -- HMAC was unavailable in the OpenResty install (no resty.openssl.hmac
-    -- and no ngx.hmac_sha256 from lua-resty-core) — symptom: cookie present,
+    -- the edge could not check the cookie at all — symptom: cookie present,
     -- validator_reason=validator_error, infinite challenge loop.
     local buckets = {
         missing = true,
@@ -1210,6 +1178,10 @@ if rawget(_G, "cfm_panel_selftest") == nil then
     rawset(_G, "cfm_panel_selftest", function()
         local ok_dep, dep_err = pcall(require, "cfm_clearance")
         if not ok_dep then return false, "require cfm_clearance failed: " .. tostring(dep_err) end
+        -- the decisions need it; a runtime without it is not the edge's, and
+        -- the probe reads its "not found" as no verdict (internal/dnat/cpanel.go)
+        local ok_cj, cj_err = pcall(require, "cjson.safe")
+        if not ok_cj then return false, "require cjson.safe failed: " .. tostring(cj_err) end
         local chunk, load_err = loadfile(_BRIDGE_TOKEN_FILE)
         if not chunk then return false, "bridge token load failed: " .. tostring(load_err) end
         local ok_token, tok = pcall(chunk)
@@ -1229,9 +1201,6 @@ if os.getenv("CFM_PANEL_SELFTEST_ONLY") == "1" then
 end
 
 local function main()
--- cfm_body_facts: a body on a panel port counts as nowaf_panel (this handler
--- never reads one; cfm_body_facts.nowaf_reason).
-ngx.ctx.cfm_bf_ran = "panel"
 local uri = ngx.var.uri or "/"
 local method = ngx.req.get_method()
 local ua = ngx.var.http_user_agent or "-"
@@ -1336,8 +1305,7 @@ end
 --     step — off means zero per-request cost here, exactly like Step 0c.
 --   * Self / IGNORE_NETS clients never reach the lookup (panel_is_self, same
 --     predicate the panel WAF uses), the tuple comes from the panel port's
---     OWN handshake ($cfm_tls_tuple — unspoofable), the lookup reuses the shared
---     cfm_fppolicy cache dict + the panel's bridge client, and everything is
+--     OWN handshake ($cfm_tls_tuple — unspoofable), and everything is
 --     pcall'd + fail-open: a module/bridge fault can never lock the panel.
 -- (panel_bridge_cfg is never nil — defaulted above — so the global-kill test
 -- is just "the daemon did not publish fp_policy = false"; an old bridge file
@@ -1349,18 +1317,8 @@ if fp_mode ~= "off"
     local ok_fp, fp_act, fp_id = pcall(function()
         if panel_is_self(client_ip) then return nil, nil end
         local raw = require("cfm_tlsfp").value()
-        if not raw then return nil, nil end
-        return require("cfm_fppolicy").lookup({
-            raw = raw,
-            -- Same dedicated dict the web edge uses (http-level, shared across
-            -- server blocks); decisions dict only on upgrade lag.
-            sh  = ngx.shared.cfm_fppolicy or ngx.shared.cfm_decisions,
-            rpc = function(path)
-                if not panel_decision then return nil, "no bridge client" end
-                return panel_decision:rpc("fppolicy", "GET", path, nil,
-                    { ip = client_ip, host = normalized_host })
-            end,
-        })
+        if not raw or not tables then return nil, nil end
+        return tables.fp(raw)
     end)
     if ok_fp and fp_act == "deny" then
         if fp_mode == "enforce" then

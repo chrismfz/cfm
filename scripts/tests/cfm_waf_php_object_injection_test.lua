@@ -24,7 +24,6 @@ _G.ngx = {
 
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
-local DET = require("cfm_waf_detectors")
 
 local fails = 0
 local function check(cond, msg)
@@ -64,20 +63,27 @@ end
 
 set_only({ rule_php_object_injection = "block" })
 
+-- What is a hit, and of which of the two (333: with a WordPress login's cookie), is cfm-edge's
+-- to say (edge-native/0011-waf-query-body-rules); here a stand-in for it.
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+local more = {}
+engine.says(function(q)
+  local text = (q.query .. "&" .. q.body):gsub("%%22", '"')
+  local tag = text:find('[OC]:%d+:"') and "PLAIN" or text:find("Tzo", 1, true) and "BASE64"
+  local cookie = tostring(more.cookie or ""):lower():find("wordpress_logged_in_", 1, true)
+  local out = { tag and { cookie and 333 or 329, tag } or nil }
+  for _, h in ipairs(more) do out[#out + 1] = h end
+  return out
+end)
+do
+  local check_as = waf.check
+  waf.check = function(c) more.cookie = c.cookie; return check_as(c) end
+end
+
 local PLAIN  = "WAF_RCE:PHP_OBJECT_INJECTION:PLAIN"
 local BASE64 = "WAF_RCE:PHP_OBJECT_INJECTION:BASE64"
 
 -- ── Positives (unauth) ──────────────────────────────────────────────────────
-fires(post('payload=O:8:"Evil_Gadget":1:{s:3:"cmd";s:2:"id";}'),
-      "unauth object marker in BODY (rule 306 is args-only)", PLAIN)
-fires(get('data=O:4:"Evil":0:{}'),
-      "unauth object marker in ARGS", PLAIN)
-fires(post('c=C:16:"SplObjectStorage":0:{}'),
-      "unauth custom-object (C:) marker", PLAIN)
-fires(post("blob=" .. B64_OBJECT),
-      "unauth base64'd object (closes 304 logonly gap)", BASE64)
-
--- ── Negatives ───────────────────────────────────────────────────────────────
 -- ── WordPress logged-in cookie: rule 333, never skipped ────────────────────
 -- The edge cannot check the cookie, so it must not be a bypass: the hit is
 -- rule 333's (`:WP_LOGGED_IN`), block since 2026-12-07 with its ban held,
@@ -116,21 +122,13 @@ do
 end
 -- A rule that raises after 31b: the deferred 333 block still blocks.
 do
-  local orig = DET.detect_cve_pixelyoursite_session_xss
-  if orig then
-    set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "block",
-               rule_cve_pixelyoursite_session_xss = "block" })
-    DET.detect_cve_pixelyoursite_session_xss = function() error("boom") end
-    local hit, reason, _, action, _, rid = waf.check(post('payload=O:4:"Evil":0:{}', WP_COOKIE))
-    check(hit == true and action == "block" and tonumber(rid) == 333 and reason == PLAIN .. ":WP_LOGGED_IN",
-      "a raise after 31b blocks as the deferred 333 (got " .. tostring(reason) .. " " .. tostring(rid) .. ")")
-    local c = post('payload=O:4:"Evil":0:{}', WP_COOKIE); c.skip_rule_ids = { [333] = true }
-    local ok = pcall(waf.check, c)
-    check(not ok, "a raise with 333 excluded goes up as before")
-    DET.detect_cve_pixelyoursite_session_xss = orig
-  else
-    check(false, "test setup: detect_cve_pixelyoursite_session_xss missing")
-  end
+  engine.raises(true)
+  local hit, reason, _, action, _, rid = waf.check(post('payload=O:4:"Evil":0:{}', WP_COOKIE))
+  check(hit == true and action == "block" and tonumber(rid) == 333 and reason == PLAIN .. ":WP_LOGGED_IN",
+    "a raise after 31b blocks as the deferred 333 (got " .. tostring(reason) .. " " .. tostring(rid) .. ")")
+  local c = post('payload=O:4:"Evil":0:{}', WP_COOKIE); c.skip_rule_ids = { [333] = true }
+  check(not pcall(waf.check, c), "a raise with 333 excluded goes up as before")
+  engine.raises(false)
 end
 set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "logonly" })
 cookie_hit(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 at logonly records logonly", PLAIN .. ":WP_LOGGED_IN", "logonly")
@@ -139,70 +137,27 @@ set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_coo
 clean(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 disabled stays disabled with the cookie")
 fires(post('payload=O:4:"Evil":0:{}'), "333 disabled: no cookie still 329", PLAIN)
 
--- ── WP All Import's upload of a product export (333 only) ──────────────────
-set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "block" })
-do
-  local CSV = 'sku,meta\r\n1,"a:1:{i:0;O:8:""stdClass"":1:{s:1:""a"";i:1;}}"\r\n2,O:8:"stdClass":0:{}\r\n'
-  local function part(name, value, file)
-    return '--b\r\nContent-Disposition: form-data; name="' .. name .. '"'
-      .. (file and ('; filename="' .. file .. '"\r\nContent-Type: text/csv') or "") .. "\r\n\r\n" .. value .. "\r\n"
-  end
-  local function import(o)
-    o = o or {}
-    return { uri = o.uri or "/wp-admin/admin.php", method = o.method or "POST", ip = "203.0.113.210",
-             args = o.args or "page=pmxi-admin-settings&action=upload&_wpnonce=0123456789",
-             headers = { ["Content-Type"] = o.ct or "multipart/form-data; boundary=b" }, host = "shop.example",
-             body = o.body or (part("name", o.name or "export.csv") .. part("chunk", "0")
-                               .. part("async-upload", CSV, o.file or "export.csv") .. (o.tail or "--b--\r\n")),
-             cookie = o.cookie or WP_COOKIE }
-  end
-  clean(import(), "WP All Import: an export with serialized objects in its cells")
-  clean(import({ uri = "/shop/wp-admin/admin.php" }), "WordPress one directory down")
-  clean(import({ tail = "" }), "a file cut at the edge's window")
-  local hit333 = PLAIN .. ":WP_LOGGED_IN"
-  cookie_hit(import({ name = 'O:4:"Evil":0:{}' }), "an object in a field beside the file", hit333, "block")
-  cookie_hit(import({ args = "page=pmxi-admin-settings&action=upload&x=O:4:%22Evil%22:0:{}" }),
-    "an object in the query", hit333, "block")
-  cookie_hit(import({ name = B64_OBJECT }), "a base64 object in a field", hit333, "block")
-  cookie_hit(import({ body = part("x", CSV) .. "--b--\r\n" }), "no file part at all", hit333, "block")
-  cookie_hit(import({ args = "page=pmxi-admin-import&action=upload" }), "another page", hit333, "block")
-  cookie_hit(import({ args = "page=pmxi-admin-settings&action=index" }), "another action", hit333, "block")
-  cookie_hit(import({ args = "page=pmxi-admin-settings&action=upload&page=x" }), "two page values", hit333, "block")
-  cookie_hit(import({ uri = "/customer/address_file/upload/wp-admin/admin.php" }),
-    "the path behind another application's route", hit333, "block")
-  cookie_hit(import({ uri = "/index.php/wp-admin/admin.php" }), "the path behind a front controller", hit333, "block")
-  cookie_hit(import({ uri = "/wp-admin/admin-ajax.php" }), "another script", hit333, "block")
-  cookie_hit(import({ ct = "application/x-www-form-urlencoded", body = 'a=O:4:"Evil":0:{}' }), "not a multipart body", hit333, "block")
-  fires(import({ cookie = "a=1" }), "no login cookie: rule 329's, as before", PLAIN)
-end
-
 -- An armed block keeps the headline (and the ban): 333's block is deferred
 -- to the late group, so an armed block hit ends the check first. Rule 301
 -- (WAF_SQLI, armed) on the same request:
 set_only({ rule_php_object_injection_wp_cookie = "block", rule_sqli = "block" })
 do
   local probe = get("id=1' UNION SELECT username,password FROM wp_users-- -&d=O:4:\"Evil\":0:{}", WP_COOKIE)
+  more[1] = { 301, "SQLI" }
   local _, reason, _, action, _, rid = waf.check(probe)
+  more[1] = nil
   check(reason == "WAF_SQLI" and action == "block" and tonumber(rid) == 301,
     "an armed block keeps the headline over 333 (got " .. tostring(reason) .. " " .. tostring(rid) .. ")")
 end
 -- A non-block 333 never takes the headline from a later logonly rule.
 set_only({ rule_php_object_injection_wp_cookie = "logonly", rule_serialize = "logonly" })
 do
+  more[1] = { 306, "SER_O_PLAIN" }
   local _, reason, _, action = waf.check(get('d=O:4:"Evil":0:{}', WP_COOKIE))
   check(type(reason) == "string" and reason:find("^WAF_SERIALIZE") ~= nil and action == "logonly",
     "a later logonly rule keeps the headline over a logonly 333 (got " .. tostring(reason) .. ")")
+  more[1] = nil
 end
-set_only({ rule_php_object_injection = "block" })
-clean(post('data=a:2:{i:0;s:1:"x";i:1;s:1:"y";}'),
-      "serialized ARRAY (a:N:) is common/benign — not matched")
-clean(post("blob=" .. B64_ARRAY),
-      "base64'd ARRAY — not an object")
-clean(post("message=Hello, please email me at o:3 tomorrow"),
-      "benign text resembling o:N but no :\" object shape")
-clean(get("q=how to unserialize in php"),
-      "benign prose")
-
 if fails > 0 then
   io.stderr:write(("cfm_waf PHP object-injection tests: %d FAILED\n"):format(fails))
   os.exit(1)

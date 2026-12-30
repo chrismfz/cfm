@@ -43,6 +43,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/firewall"
 	"cfm/internal/ipkey"
 	"cfm/internal/logging"
@@ -109,6 +110,7 @@ var (
 // one (a Cloudflare Worker's subrequest), so a ban of that address would
 // 403 every visitor who arrives the same way.
 func SetTrustedProxies(nets []*net.IPNet) {
+	edgealone.SetProxies(nets)
 	a := &allowSet{}
 	for _, n := range nets {
 		a.addNet(n)
@@ -118,7 +120,6 @@ func SetTrustedProxies(nets []*net.IPNet) {
 	// Nor does nft ban a proxy's whole /64 (a detector that saw the proxy's
 	// own address): firewall/client_block.go bans the address instead.
 	firewall.SetClientNetExempt("trusted_proxies", func(p netip.Prefix) bool { return proxies.Load().overlaps(p) })
-	markAll()
 	version.Add(1)
 }
 
@@ -191,7 +192,6 @@ func (s *Store) registerAllowExempt(on bool) {
 // false for every address (the store keeps its entries).
 func SetEnabled(on bool) {
 	if enabled.Swap(on) != on {
-		markAll()
 		version.Add(1)
 	}
 }
@@ -230,7 +230,6 @@ func Enabled() bool { return enabled.Load() }
 // SetDefault installs the daemon's store; nil uninstalls it.
 func SetDefault(s *Store) {
 	def.Store(s)
-	markAll()
 	version.Add(1)
 }
 
@@ -312,7 +311,6 @@ func (s *Store) add(k string, ttl *time.Duration, source string, exact bool) {
 	}
 	s.m[k] = e
 	s.mu.Unlock()
-	markKeys(k)
 	s.save()
 }
 
@@ -338,20 +336,19 @@ func (s *Store) Remove(ip string) {
 	if addr := net.ParseIP(strings.TrimSpace(ip)); addr != nil {
 		keys = append(keys, clientKey(addr))
 	}
-	var gone []string
+	gone := false
 	s.mu.Lock()
 	for _, k := range keys {
 		if k == "" {
 			continue
 		}
 		if _, ok := s.m[k]; ok {
-			gone = append(gone, k)
+			gone = true
 			delete(s.m, k)
 		}
 	}
 	s.mu.Unlock()
-	if len(gone) > 0 {
-		markKeys(gone...)
+	if gone {
 		s.save()
 	}
 }
@@ -427,7 +424,7 @@ type Item struct {
 }
 
 // List returns every address Banned answers true for now, in no particular
-// order: the feed the edge pulls (/nginx/edgeban), which puts it in a map.
+// order: the list the edge gets (webdetector/edge_tables.go), which puts it in a map.
 // Empty until the first Reconcile and while switched off, as Banned.
 func (s *Store) List() []Item {
 	if s == nil || !enabled.Load() || !s.ready.Load() {
@@ -505,7 +502,7 @@ func (s *Store) Reconcile(snap Snapshot) {
 	allow := parseAllowSet(snap.Allows)
 	old := s.allow.Swap(allow)
 	s.registerAllowExempt(true)
-	var changed []string
+	changed := false
 	s.mu.Lock()
 	for k, e := range s.m {
 		exp, blocked := inNft[k]
@@ -513,35 +510,28 @@ func (s *Store) Reconcile(snap Snapshot) {
 		switch {
 		case !e.Expires.IsZero() && !e.Expires.After(now):
 			delete(s.m, k)
-			changed = append(changed, k)
+			changed = true
 		case allow.coversKey(k):
 			delete(s.m, k)
-			changed = append(changed, k)
+			changed = true
 		case !blocked && !fresh:
 			delete(s.m, k)
-			changed = append(changed, k)
+			changed = true
 		case blocked && !exp.IsZero() && (e.Expires.IsZero() || e.Expires.Sub(exp) > time.Second):
 			// nft ends earlier (more than a second: its own clock): clamp.
 			e.Expires = exp
 			s.m[k] = e
-			changed = append(changed, k)
+			changed = true
 		}
 	}
 	s.mu.Unlock()
 	wasReady, wasCleared := s.ready.Swap(true), s.cleared.Swap(false)
 	// The answers can move without an entry changing: readiness, or the
-	// allow sets. Those move every answer at once (a new generation of the
-	// change log); a reconcile that changed nothing leaves the version
-	// alone, or every 2 minute reconcile rebuilt the edge's list.
-	moved := !wasReady || wasCleared || !allow.equal(old)
-	if moved {
-		markAll()
-	} else {
-		markKeys(changed...)
-	}
-	if len(changed) > 0 {
+	// allow sets. A reconcile that changed nothing leaves the version alone,
+	// or every 2 minute reconcile rebuilt the edge's list.
+	if changed {
 		s.save() // bumps the version
-	} else if moved {
+	} else if !wasReady || wasCleared || !allow.equal(old) {
 		version.Add(1)
 	}
 }
@@ -562,7 +552,6 @@ func (s *Store) Clear() {
 	s.cleared.Store(true)
 	s.allow.Store(nil)
 	s.registerAllowExempt(false)
-	markAll()
 	version.Add(1)
 }
 
@@ -800,7 +789,6 @@ func (s *Store) Load() {
 		}
 	}
 	s.mu.Unlock()
-	markAll()
 	version.Add(1)
 }
 
@@ -812,8 +800,7 @@ func (s *Store) SetSaveDelay(d time.Duration) {
 	}
 }
 
-// save records a change: the version moves at once (the edge's next poll sees
-// it), and the file is written now, or once saveDelay later when that is set.
+// save records a change: the version moves at once (the edge's file is written on it), and the file is written now, or once saveDelay later when that is set.
 // Every write marshals the whole store: with 50 000 bans that was 7 MB per
 // automatic ban, a tenth of the daemon's CPU on the busiest nodes
 // (2026-11-24). The file only matters to the next start, so the daemon

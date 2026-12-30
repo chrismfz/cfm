@@ -278,8 +278,7 @@ type WebdetectorBridgeConfig struct {
 	// applies within ~10s without a proxy reload.
 	PostClearanceCadence bool
 	// FPPolicy mirrors [webdetector] FP_POLICY to the edge (default on). The
-	// daemon-side knob already makes every /nginx/fppolicy lookup answer "no
-	// action"; publishing it here lets cfm.lua skip Step 0c ENTIRELY — no
+	// daemon-side knob already leaves the edge no policy; publishing it here lets cfm.lua skip Step 0c ENTIRELY — no
 	// tlsfp tuple build, no md5, no shared-dict traffic on the pre-clearance
 	// hot path — so FP_POLICY=0 removes the feature's whole per-request cost
 	// within ~10s, not just its answers (whats_wrong-side review finding on
@@ -311,11 +310,6 @@ type WebdetectorBridgeConfig struct {
 	// hit of theirs (no push cooldown) and answers them an X-CFM-WAF header
 	// with the verdict. Rendered as a set; empty = none.
 	WAFTestIPs []string
-	// ClearanceNative mirrors [webdetector] EDGE_CLEARANCE_NATIVE to the edge:
-	// cfm-edge's own check and mint of the clearance cookie decide, with the
-	// Lua's behind them (cfm_clearance.lua). The edge reads an ABSENT field as
-	// false.
-	ClearanceNative bool
 }
 
 // WriteWebdetectorBridgeConfig atomically writes a Lua module exposing
@@ -361,8 +355,8 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 			"  fp_policy = %s,\n"+
 			"  site_cache = %s,\n"+
 			"  micro_cache_enforce = %s,\n"+
+			"  site_cache_native = true,\n"+ // for a Lua from before 2026-12-29, while the edge has not reloaded: cfm-edge decides, it does not
 			"  waf_test_ips = {%s},\n"+
-			"  clearance_native = %s,\n"+
 			"}\n",
 		luaBool(cfg.ClearanceRefresh),
 		luaBool(cfg.OriginKeepalive),
@@ -377,7 +371,6 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 		luaBool(cfg.SiteCache),
 		luaBool(cfg.MicroCacheEnforce),
 		luaAddrSet(cfg.WAFTestIPs),
-		luaBool(cfg.ClearanceNative),
 	)
 	return writeLuaFileAtomic(luaPath, content, cfmGID, "sslcollector", "[sslcollector]", "webdetector bridge config")
 }

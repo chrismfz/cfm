@@ -6,13 +6,13 @@
 #   scripts/waf_corpus/libinjection_bench/run.sh [diff|speed|all]   (default all)
 #
 # Everything lands in a cache outside this repository. BlazeHTTP is GPL-3.0:
-# read from there only, never vendored (as in ../blazehttp.sh).
+# read from there only, never vendored.
 # Env: CFM_CORPUS_CACHE (default ~/.cache/cfm), MUTANTS (1000000), JOBS (8),
 #      CPU / REPS / SECS (speed.sh).
 set -euo pipefail
 C_REV=40946c5c6a0800a6d6c77d829635e66a6353a934       # v4.0.3
 C_BASE_REV=85e252a28981d479822092bad235bb75beb7edfa  # what the Rust port was made from
-BZ_REV=afc88a94d03db1cd52156c34c3c9c58053c9f658      # as ../blazehttp.sh
+BZ_REV=afc88a94d03db1cd52156c34c3c9c58053c9f658
 # The Rust and Go pins are in rs/Cargo.toml and go/go.mod.
 
 mode=${1:-all}

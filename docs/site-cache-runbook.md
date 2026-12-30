@@ -67,8 +67,8 @@ Caching is bypass-by-default. What is never cached, whatever a policy says
 
 | Knob | Default | Effect |
 |---|---|---|
-| `SITE_CACHE` | `1` | The node-wide kill switch. It is not an opt-in: the per-vhost store arms vhosts. `0` stops caching, stamping and the stats push on this node within about 15 s, and leaves every policy as it is. While it is `0` the edge also stops reading the policy feed (see §8 before turning it back on). |
-| `MICRO_CACHE_ENFORCE` | `1` | The Tier B kill switch (the default was `0` until 2026-09-23). `1` serves armed, anonymous, cacheable responses from the micro buckets; `0` is a dry run on this node, and leaves every policy as it is. Arming a vhost's micro tier is the opt-in (§7). |
+| `SITE_CACHE` | `1` | The node-wide kill switch. It is not an opt-in: the per-vhost store arms vhosts. `0` stops caching and stamping on this node within about 15 s, and leaves every policy as it is. |
+| `MICRO_CACHE_ENFORCE` | `1` | The Tier B kill switch (the default was `0` until 2026-09-23). `1` serves armed, anonymous, cacheable responses from the micro tier; `0` is a dry run on this node, and leaves every policy as it is. Arming a vhost's micro tier is the opt-in (§7). |
 | `SITE_CACHE_STORE_PATH` | `/var/lib/cfm/webdetector_site_cache.json` | The per-vhost policy store (file mode 0600). |
 
 To change a switch, edit and save `detectors.conf`; nothing needs reloading.
@@ -99,7 +99,7 @@ Three ways to manage policies:
 - the cfm-admin **Site cache** page (Policy), which also has recipes,
   the debug-stamp command for one URL, and the hit counts;
 - the admin CLI `cfm webtop site-cache …` (alias `cache`), which can also set
-  a custom micro TTL (it snaps to a bucket) and the static TTL label;
+  a custom micro TTL (5 s to 24 h) and the static TTL label;
 - the API at `/api/v1/site-cache/*`.
 
 A scoped cPanel token manages its own vhosts through the page or the API.
@@ -107,7 +107,7 @@ Purge all is admin only.
 
 ```bash
 cfm webtop site-cache set shop.example --static static_lean            # Tier A
-cfm webtop site-cache set shop.example --micro micro_safe --micro-ttl 5s   # Tier B (5 s bucket)
+cfm webtop site-cache set shop.example --micro micro_safe --micro-ttl 5s   # Tier B (5 s; any up to 24h)
 cfm webtop site-cache set '*.example.com' --static static_lean          # every sub-host (not example.com itself)
 cfm webtop site-cache off tenant.example.com    # opt-out: never cached, even under the armed wildcard
 cfm webtop site-cache remove tenant.example.com # delete the policy (the host follows the wildcard again)
@@ -134,9 +134,26 @@ cfm webtop site-cache get <host>
   match (`_app*` covers `_app_id`, never `_app_login` or `_app_token`). Changing the list starts the vhost
   from an empty cache (a new generation). `--no-tracking-cookies` clears it.
   The cfm-admin editor and the micro recipes have the same list as a menu.
-- A change reaches each edge worker within about 60 s, on its next feed poll.
-  While `SITE_CACHE = 0` the workers do not poll, so the change waits until the
-  switch is back on (see §8).
+- **Complianz' consent banner needs nothing.** A visitor who answered it (`cmplz_*` cookies) gets stored pages as anyone
+  does. The site is not told of the answer when a page is fetched to be stored, so each copy is the page of a
+  visitor who did not answer, and nobody gets a page made by another's consent; the plugin does the rest in the browser. What
+  that costs: content that the *site* gives by the answer (the plugin's `[cmplz-consent-area]`) stays blocked in the
+  page, for those who agreed too. For such a site `--auth-cookies 'cmplz_*'` (the option replaces the list): then they pass by the
+  cache (`auth:cmplz_…` in WHY NOT). An answer that *sets* a `cmplz_*` cookie is never stored. The other consent
+  plugins' cookies (Cookie Notice, CookieYes, Moove) keep a page out as before.
+- **`--ignore-recently-viewed`** (off by default, one site at a time, micro only). WooCommerce's "Recently viewed products"
+  widget has every product page set `woocommerce_recently_viewed`, so none can be stored. With this they can. The site is
+  never sent the cookie when a page is fetched to be stored, and the edge takes it out of the answer, so nobody gets another
+  visitor's list. **The price:** the widget is empty in stored pages, and products seen on them do not go on the visitor's list,
+  which anything else that reads the cookie misses too; ask the owner first. Only that exact
+  name: a login, a session or a cart next to it keeps the page out as ever. Changing it starts the site's pages from an empty cache.
+  The daemon refuses it where the running cfm-edge does not know of it; after a downgrade such a cfm-edge caches nothing for the
+  site, and an older daemon cannot read its policy: turn it off first. It can be set during a trial, which then counts such pages as copies.
+- WHMCS' cookies (`WHMCS<random>`, its session) are on the built-in session list since the cfm-edge released with this; for an
+  older one, put the install's own name on `--auth-cookies`.
+  Such a name on a site's tracking cookies is taken off at the daemon's start, and that site's cache starts over.
+- A change reaches the edge in about 2 s, also while `SITE_CACHE = 0`: the daemon writes
+  `/var/lib/cfm/site-cache.policy` and cfm-edge reads it itself.
 
 Every set, remove and purge, including refused ones, writes a
 `[site_cache] action=… host=… result=… actor=admin|scoped:<vhosts> remote=…`
@@ -162,8 +179,8 @@ The edge answers only for trusted sources: the box, its own IPs,
 `IGNORE_IPS` / `IGNORE_NETS`. It stamps:
 
 ```
-X-CFM-Cache: observe [static=<recipe>[/<ttl>]] [micro=<recipe>[/<ttl>]] gen=<n> [status=<HIT|MISS|BYPASS|…>] [store=yes|store=no:<why>] [microcache=would/<n>s | microcache=bypass:<reason>]
-X-CFM-Cache: observe opt-out gen=<n>
+X-CFM-Cache: observe static=<on|off> micro=<off|<lifetime>s[+<old copy>s]> gen=<n> [status=<HIT|MISS|BYPASS|…>] [store=yes|store=no:<why>] [microcache=would/<n>s | microcache=bypass:<reason>]
+X-CFM-Cache: not-reported
 ```
 
 **"I turned micro on and it stays MISS."** One debug request answers it: on a
@@ -175,28 +192,24 @@ remembered mark lasts. `<why>` is one of:
 
 | `<why>` | The origin's answer |
 |---|---|
-| `setcookie:<name>` | sets a cookie that is not a tracking one: the first such cookie's NAME (never its value). An analytics cookie here (e.g. `setcookie:_clck`) can go on the vhost's tracking cookies (§3); a session cookie means the page really is per visitor |
-| `setcookie:?` | a `Set-Cookie` line the edge cannot read (no `=`, several cookies joined by `,`) |
-| `setcookie:too-many` | 100 or more `Set-Cookie` lines the edge could not all read |
-| `setcookie:unreadable` | the edge could not read the response headers at all |
-| `setcookie` | a `Set-Cookie`, on an edge conf too old to name it |
+| `setcookie:<name>` | sets a cookie that is not a tracking one: the first such cookie's NAME (never its value; one over 27 letters is cut and ends in `.` once remembered). An analytics cookie here (e.g. `setcookie:_clck`) can go on the vhost's tracking cookies (§3); a session cookie means the page really is per visitor |
+| `setcookie:_` | a `Set-Cookie` line the edge cannot read (no `=`, several cookies joined by `,`) |
+| `not-reported` | cfm-edge said nothing (`edge_health` `native-cache`) |
 | `cache-control` | `Cache-Control: private` / `no-store` / `no-cache` / `s-maxage=0` (often a PHP `session_start()`) |
 | `x-accel-expires` | `X-Accel-Expires: 0` or `@<time>` |
-| `status:<code>` | not a 200 (a redirect, a 404, …) |
+| `status:<code>` | not a 200 (a redirect, a 404, …); `status:_` when the site was tried more than once |
 | `vary` | `Vary: *` or a `Vary` over 128 bytes |
 | `session-header` | a `Cart-Token` / `woocommerce-session` header |
 | `x-accel-buffering` | `X-Accel-Buffering: no` (nginx streams it) |
 | `too-big` | over 5 MB |
 
-- `static=` and `micro=` appear only for a tier that is on.
-- An opt-out row (`off <host>`) under a broader armed wildcard shows
-  `observe opt-out gen=<n>` (plus `status=BYPASS` on a static asset).
+- An opt-out row (`off <host>`) under a broader armed wildcard shows both tiers `off`.
+- `not-reported`: cfm-edge has no policies (`edge_health` `native-cache` says why), and nothing is cached.
 - **No header at all** means one of these:
   - `SITE_CACHE = 0`;
   - the request did not come from a trusted source;
-  - the worker has no policy for the host yet (none of its own and no
-    covering wildcard, or the next feed poll has not happened);
-  - the host is opted out and no armed wildcard covers it. The feed leaves such
+  - the host has no policy (none of its own and no covering wildcard);
+  - the host is opted out and no armed wildcard covers it. The daemon leaves such
     a row out, since there is nothing to opt out of;
   - it went to the :9080 listener (the stamp is HTTPS only).
 
@@ -221,7 +234,6 @@ remembered mark lasts. `<why>` is one of:
   | `cookie-size` | a `Cookie` header over 8 KB |
   | `uncacheable[:<why>]` | the page recently could not be stored; `<why>` names the reason (below) |
   | `location` | not the HTTPS `location /` (stamp only) |
-  | `nginx-version` | the core is older than 1.23 (stamp only) |
 
 - A request from the box skips cfm.lua (Step 0a). For HTML the stamp therefore
   shows the would-verdict only.
@@ -238,7 +250,8 @@ access log:
   `cfm_clearance` cookie, on an edge conf older than 2026-11-24 only: since,
   the fast path is a micro entry and gives micro's own reasons), `waf` (a logonly WAF hit other than rule 337 or 531 alone, or an uninspected request) and
   `self-ip` (the node's own addresses), and `cdn` for a CDN of the bypass list
-  (QUIC.cloud), which is never micro-cached. A crawler of the bypass list
+  (QUIC.cloud), which is never micro-cached. So does `websocket`: a WebSocket
+  handshake always goes to the origin. A crawler of the bypass list
   (Googlebot, Bingbot, Applebot, …) on a micro-armed vhost IS micro-cached,
   in its own keyspace (`up=cfm_apache_micro`; its entries never reach a
   visitor; `site-cache stats` counts its HITs with the visitors'). It carries a cookie's NAME only, never its value, with
@@ -261,21 +274,10 @@ location. That is normal for HTML while Tier B is in dry run or declines it.
 cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v1/site-cache/stats
 ```
 
-- **Where the numbers come from.** The edge pushes absolute counts about every
-  60 s. It sends a row only for vhosts armed at that moment, with both tiers
-  in one row.
-- **When they reset.** The counts run since the edge last restarted. An edge
-  reload keeps them, unless it changes the stats dict's size. This view is
-  empty until the next push after:
-  - a daemon restart;
-  - any save of `detectors.conf` or a `detectors.d/*.conf` overlay (the daemon
-    watches the files' modification time), because each reload builds a fresh
-    view;
-  - the rotation of a log that a detector tails (a new file at the same path
-    reloads the config too).
-
-  Right after flipping `MICRO_CACHE_ENFORCE`, for example, expect "No cache
-  stats yet" for up to a minute.
+- **Where the numbers come from.** The daemon counts the edge's log lines as they arrive, for the
+  vhosts armed at that moment, with both tiers in one row.
+- **When they reset.** They run since the daemon started (a save of `detectors.conf` keeps them). By the
+  hour and across restarts: `site-cache history`.
 - **What is counted.** A 200 or 304 response that went through a cache
   location: the static-asset locations, and the micro locations while
   `MICRO_CACHE_ENFORCE = 1`. HTML that Tier B declines, or that it only
@@ -286,8 +288,7 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
     vhost shows its assets as BYPASS, which is expected);
   - a request with an `Authorization` header;
   - a panel or webmail host under an armed wildcard;
-  - any request counted while `SITE_CACHE = 0`. Those counts are pushed once
-    the switch is back on.
+  - any request while `SITE_CACHE = 0`.
 - **MISS includes clients that accept no compression.** A request that
   accepts neither `br` nor `gzip` (a crawler or scanner without
   `Accept-Encoding`, `curl`) is a MISS for anything the origin compresses,
@@ -302,21 +303,56 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
   a PHP session started for every visitor, `PHPSESSID` with `no-store`, is the
   common one), or the
   location is misconfigured.
-- **Per-tier totals** (`cfm_static`, `cfm_micro`) are in the admin JSON
-  `/cfm-admin/lua-stats` under `cache.zones`. They sum the armed vhosts only.
+- **By tier:** `site-cache history`.
+- **What next?** The same command, and cfm-admin's "Sites with the page cache", say of each site whether it gains and what could be done:
+  copies that live longer (a "Set" button: 5 minutes, then 1 hour), a cookie to ignore, a plugin that opens a session for everyone, or a site that
+  nobody asked for here in a week. It reads the pages people opened over the last 48 hours, only since the policy last changed, and waits a day after a change or a purge by hand. In
+  the first 30 days after the upgrade the totals over 7 and 30 days still count what scripts fetched as pages, and show less than there was.
+- **Which cookies keep the pages out:** `site-cache history <host>`, or cfm-admin's Site Cache page under "What the cache
+  gave", by name (never a value; `*` is a random part, "other" what had no room). "The visitor sent it": such a request is not
+  asked of the cache. "The page set it": the answer is not stored. Next to a known one of ads or statistics
+  the page has a button that adds it to the vhost's tracking cookies, and the cache starts over. Any other name may be a login: find
+  out what it is, then list it by hand (§3). A request counts under the first such
+  cookie in it, so another may show once one is ignored.
+
+## 5a. Longer lifetimes: presets, old copy, auto-purge
+
+```bash
+cfm webtop site-cache set shop.example --preset normal     # 5 min, old copy up to 1 h, auto-purge on a save
+cfm webtop site-cache set shop.example --micro-ttl 10m --micro-stale 30m --auto-purge orders
+cfm webtop site-cache history shop.example --hours 48      # people / bots, what it saved, why not
+```
+
+| Preset | TTL | Old copy after it | Auto-purge |
+|---|---|---|---|
+| `safe` | 60 s | none | off |
+| `normal` | 5 min | 1 h | saves |
+| `shop` | 5 min | 1 h | orders (saves too) |
+| `long` | 1 h | 6 h | saves |
+
+- **How old can a page be?** The two times together: what auto-purge does not see (cron, imports, the
+  command line, `admin-ajax.php`, apps other than WordPress) shows only then, or after a purge.
+- Check one save: change a page, then `history` shows one more auto-purge, and an anonymous request the change.
+- A vhost that existed before 2026-12-29 has none of this until someone sets it.
+- `x` and `www.x` are one policy unless both have one.
 
 ## 6. Purge
 
 ```bash
 cfm webtop site-cache purge shop.example    # one policy key (a wildcard purges all its sub-hosts)
+cfm webtop site-cache purge shop.example /news/        # one path, with any query
+cfm webtop site-cache purge shop.example '/shop/*'     # all that starts with it (quote the *)
 cfm webtop site-cache purge --all           # every vhost (admin only)
 ```
 
 - A purge issues a new **generation**, which is part of every cache key, so
   the old objects become unreachable.
-- Each edge worker picks the new generation up on its next feed poll, within
-  about 60 s. Until then that worker can still serve old objects. While
-  `SITE_CACHE = 0` there is no poll at all (see §8).
+- It is at the edge in about 2 s, also while `SITE_CACHE = 0`.
+- **A path** is as the browser asks for it (a URL works too); its query does not count.
+  `/news` and `/news/` are two paths. The front page is `/`, and `/*` is the whole site. A purge
+  of a path takes that page and nothing that also shows its content (a home page, a category): purge
+  those too, or the site.
+- Another micro TTL purges too: a stored page keeps the one it was stored with.
 - Old objects stay on disk until they age out (`inactive`) or LRU evicts them.
 - A purge covers one policy key. A host that goes back under a covering
   wildcard serves the wildcard's objects; purge the wildcard to clear those.
@@ -359,6 +395,35 @@ To roll back one vhost, `cfm webtop site-cache set <host> --micro off`; the
 whole node, `MICRO_CACHE_ENFORCE = 0` (dry run again within about 15 s). If
 anything wrong was cached, also purge the affected vhost, or `purge --all`.
 
+## 7a. Which site next: candidates and trials
+
+```bash
+cfm webtop site-cache candidates            # or cfm-admin, "Would gain most"; MCP site_cache_candidates
+cfm webtop site-cache trial shop.example    # judge its pages, store none
+cfm webtop site-cache trial shop.example off
+```
+
+- **The list** has every site without the page cache (opted-out ones aside), over the last 24 hours, by the server time that copies up to 1 h
+  old would save. It is an **upper bound**: a page counts when its URL was asked for less than an hour before. The log line
+  has no cookies in it, so a site that opens a session for every visitor looks as good as any.
+- **A trial** gives the real number. cfm-edge judges each page as if the page cache were on (its cookies, its headers, the site's
+  answer) and says no to every one, so nothing is stored and nothing changes for a visitor. After a day or two it says how many pages would have
+  been copies, which cookies kept the others out, and how many more there could be at most if the site stopped giving everyone a
+  `PHPSESSID`, the recently-viewed cookie or one of statistics. A login's or a cart's is never counted so.
+- What a trial does not see: a request without `Accept-Encoding` (never stored), and the pages that a save would have emptied. A cookie
+  that the site sets only for who agreed to Complianz' banner keeps a page out of a trial, and not out of the cache, which hides the answer. It counts
+  nothing while `SITE_CACHE` or `MICRO_CACHE_ENFORCE` is 0.
+- The usual find is `PHPSESSID` set on every page. **Never ignore it**: find what opens the session. On the fleet that was PixelYourSite in most
+  cases (its settings can turn its session off) and one shop platform. `woocommerce_recently_viewed` comes from WooCommerce's
+  "Recently viewed" widget, on product pages: the site can ignore it (`--ignore-recently-viewed`, §3).
+- Turning the page cache on ends the trial and keeps the cookie lists. Ending the trial of a site that had no policy leaves none, and
+  cookie lists set meanwhile go with it.
+- **cfm-edge first.** The daemon starts no trial with one that does not know of them. After a downgrade, though, one from before 2026-12-30 does not know the policy file's line for a trial and caches nothing for that site, its static files included. A daemon from before then (a
+  downgrade) cannot read the policy of a site on trial either, with the same result: end the trials first.
+- A site is tried by the name that has its policy (`x` or `www.x`); a host that a wildcard's policy covers needs a policy of its own first.
+- How long: up to 1 hour (preset `long`) is enough for nearly every site. A longer one gains more on paper, but a WordPress page holds
+  one-time codes for its forms that end after 12 to 24 hours, and an old page is what a visitor notices.
+
 ## 8. Incident: something wrong is being served
 
 Keep this order.
@@ -366,26 +431,15 @@ Keep this order.
 1. Set `SITE_CACHE = 0` in `detectors.conf` and save. Caching stops on the
    node within about 15 s, and no policy is lost.
 2. Run `cfm webtop site-cache purge --all`.
-3. **Reload the edge proxy while the switch is still `0`**:
-   `cfm-edge -t && systemctl reload cfm-edge`.
-4. Set `SITE_CACHE = 1` and save.
+3. Set `SITE_CACHE = 1` and save.
 
-Why the reload, and why before step 4:
-- While the switch is off, the workers do not poll the policy feed. Each one
-  keeps the generations it had before the purge.
-- If the switch came back on first, each old worker would pick up the new
-  switch value within about 10 s. It would then serve the pre-purge objects
-  again until its next poll, up to about 60 s after its last one.
-- A worker started by the reload has an empty table. It caches nothing until
-  its first poll. It makes that poll on its first request after it sees the
-  switch at `1` (about 15 s after the save), and the poll brings the new
-  generations.
+No reload is needed since 2026-12-29: cfm-edge reads the purge whatever the switch says. The old objects are
+unreachable about 2 s after step 2.
 
 For one bad vhost, you don't need the switch:
 1. `purge <host>` first. After a `remove`, a purge returns 404.
 2. Then `off <host>` if it should stay uncached.
-3. Both reach each worker on its next poll, up to about 60 s later. To apply
-   them at once, reload the edge proxy.
+3. Both are at the edge in about 2 s.
 
 If the bad objects were stored under a covering wildcard's key, purge the
 wildcard too (§6).
@@ -395,13 +449,13 @@ wildcard too (§6).
 | Change | Reaches the edge |
 |---|---|
 | `SITE_CACHE` / `MICRO_CACHE_ENFORCE` (save `detectors.conf`) | ~15 s (~5 s for the daemon, then ~10 s for the edge), no reload |
-| Policy set / off / remove / purge | ≤ ~60 s per worker (next feed poll), or at once with an edge reload. There is no poll while `SITE_CACHE = 0`. |
-| Stats | pushed ~every 60 s |
+| Policy set / off / remove / purge | ~2 s |
+| Stats | as the requests are logged |
 
 ## 10. Disk and housekeeping
 
 - **Where the caches live.** Under `/var/cache/nginx`: `cfm_static` (10 GB,
-  `inactive=7d`) and `cfm_micro_{5,10,30,60,90,120,300}s` (512 MB to 1 GB each). The retired `cfm_micro_1s` and `cfm_micro_2s` dirs of an older install are left in place (no conf uses them; `rm -rf` them once every edge runs the new conf). Downgrading cfm below 2026-11-20 needs the older edge conf back too (the package deploys it when its `-t` passes): the older Lua still routes a stored 1 s / 2 s or empty micro TTL to `@cfm_micro_1s`, which the new conf no longer has (a 500 for that vhost's anonymous visitors).
+  `inactive=7d`) and `cfm_micro_{60,300,3600,86400}s` (2 to 3 GB at most each; a page is in the first its lifetime fits). The retired `cfm_micro_{1,2,5,10,30,90,120}s` dirs of an older install are left in place (no conf uses them; `rm -rf` them once every edge runs the new conf). Downgrading cfm below 2026-11-20 needs the older edge conf back too (the package deploys it when its `-t` passes): the older Lua still routes a stored 1 s / 2 s or empty micro TTL to `@cfm_micro_1s`, which the new conf no longer has (a 500 for that vhost's anonymous visitors). The same holds below 2026-12-29 (`@cfm_micro_5s` to `_120s`).
   The daemon creates them on start and the installers and packages create them
   before any `-t`, owned `root:cfm`.
 - **Disk rails.** They bound how much the cache can write; they do not make
@@ -437,21 +491,16 @@ wildcard too (§6).
   grep -rnE 'cache/nginx/cfm_micro([^_]|$)|cache/angie/cfm_' /etc/cfm-edge 2>/dev/null  # expect nothing
   rm -rf /var/cache/nginx/cfm_micro /var/cache/angie/cfm_static /var/cache/angie/cfm_micro
   ```
-- **The stats dict** is `lua_shared_dict cfm_cache_stats 8m`, about 65 000
-  counters: room for the 5000-policy limit × 7 statuses.
 
 ## 11. Known limits (as built)
 
 - Static TTL and recipe are labels. Tier A follows the origin's headers with a
   1 h fallback.
-- Stats are a live view: nothing is persisted, there is no history, and each
-  row mixes both tiers.
+- `site-cache stats` is a live view since the daemon's start, and each row mixes both tiers;
+  `site-cache history` is by tier and kept 30 days.
 - `site_cache_stats` doesn't show the switch state (`SITE_CACHE`,
   `MICRO_CACHE_ENFORCE`). `site_cache_status`, the CLI `list` and the cfm-admin
   page (admin and scoped) do (§2).
-- While `SITE_CACHE = 0` the edge does not read the policy feed. Policy
-  changes and purges wait for the switch, and applying a purge before
-  restoring it needs an edge reload while it is still off (§8).
 - A cleared visitor (holding a `cfm_clearance` cookie) is micro-cached like
   any visitor (Step 2b is a micro entry since 2026-11-24; each gets their own
   cookie back, HIT included). Only on an edge conf older than that, which
@@ -491,9 +540,7 @@ entry stays held.
 Tell them apart by how often each key repeats. A request holds an entry for
 for about `proxy_read_timeout` (600 s) at most (longer only if the origin
 or the client trickles bytes slower than the timeouts), so a slow-origin key repeats at
-most about 600 / `inactive` + 1 times: 11 in the 5 s and 10 s zones, 6 in
-the 30 s zone, 4 in the 60 s and 90 s zones, 3 in the 120 s zone, 2 in the
-300 s zone.
+most about 600 / `inactive` + 1 times: 6 in the 60 s zone, 2 in the 300 s zone, 1 in the others.
 
 ```bash
 L=/var/log/cfm-edge/error.log
@@ -509,7 +556,7 @@ To map one key to its URL, hash the micro key for a candidate URL from the
 access log and compare: `printf '%s' 'g<gen>|sc1|<server_addr>|https|https://<host><uri>' | md5sum`.
 `<server_addr>` is the address in the access log's `dst=` without the port.
 Read `<gen>` from the `KEY:` line of any stored file of the same vhost
-(`grep -ar 'https://<host>/' /var/cache/nginx/cfm_micro_5s | grep -a KEY: | head -1`).
+(`grep -ar 'https://<host>/' /var/cache/nginx/cfm_micro_60s | grep -a KEY: | head -1`).
 It is `t<n>` for a visitor and `ct<n>` for a crawler. A held key usually has
 no file on disk, because its fetch has not finished.
 
@@ -518,11 +565,9 @@ a key repeats past the bound above, or when it comes with `exited on signal`.
 Otherwise report it as the vhost whose origin is slow (the third command)
 and look at that account (LVE faults, the clients behind the MISSes).
 
-Don't silence it by raising the micro zones' `inactive` above
-`proxy_read_timeout`: the uncacheable mark (420 s) must outlast every micro
-`inactive`, and `check_site_cache_config.sh` pins that margin (design,
-the "remembers an uncacheable key" row). Raising it would
-also let a stale page be served longer on a failing origin (design, the
+Don't silence it by raising a micro zone's `inactive`:
+`check_site_cache_config.sh` keeps it within twice the zone's longest lifetime (design §5.4). Raising it
+would let a stale page be served longer on a failing origin (design, the
 `use_stale` row).
 
 Measured on orion, 2026-12-17 01:27-01:34: 1326 lines and 386 keys. 381 of

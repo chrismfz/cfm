@@ -86,7 +86,7 @@ function H.run(req)
   -- returns (default nil, as an unreachable bridge).
   package.loaded["cjson.safe"] = req.cjson or { encode = function() return "{}" end, decode = function() return nil end }
   package.loaded["cfm_bridge_cfg"] = {
-    get = function() return { clearance_refresh = true, cookie_life_sec = 2700, fp_policy = (req.fp_action ~= nil) } end,
+    get = function() return { clearance_refresh = true, cookie_life_sec = 2700, fp_policy = req.fp_policy ~= false and (req.fp_action ~= nil or req.client_deny ~= nil), waf_test_ips = req.waf_test_ips } end,
     token = function() return "tok" end,
     refresh_token_throttled = function() end,
     TOKEN_PATH = "/x",
@@ -125,23 +125,25 @@ function H.run(req)
   end
   package.preload["cfm_rules"] = function() error("no") end
   package.preload["cfm_ua_emergency"] = function() error("no") end
-  -- req.lockdown: a host -> true table (Step 0's lockdown set), a function
-  -- (host) -> bool, or "raise" for a module whose check errors; absent = the
-  -- module fails to load (the fail-open path).
-  package.loaded["cfm_lockdown"] = nil
-  if req.lockdown == "raise" then
-    package.loaded["cfm_lockdown"] = { active = function() error("boom") end }
-  elseif type(req.lockdown) == "function" then
-    package.loaded["cfm_lockdown"] = { active = req.lockdown }
-  elseif type(req.lockdown) == "table" then
-    package.loaded["cfm_lockdown"] = { active = function(h) return req.lockdown[h] == true end }
-  else
-    package.preload["cfm_lockdown"] = function() error("no") end
-  end
-  -- req.client_deny: a stand-in for cfm_client_deny ({ deny =, compare = });
-  -- absent = the module fails to load.
-  package.loaded["cfm_client_deny"] = req.client_deny
-  package.preload["cfm_client_deny"] = function() error("no") end
+  -- cfm_tables, what cfm-edge answers from the daemon's lists. req.lockdown: a
+  -- host -> true table (Step 0's lockdown set), a function(host) -> bool, or
+  -- "raise"; req.client_deny: function(ip, country, asn) -> true / nil;
+  -- req.fp_action; req.ua_rule: { ua =, action = }; req.revoked: function(ip);
+  -- req.tables = false: the module fails to load.
+  package.loaded["cfm_tables"] = req.tables ~= false and {
+    ban = function() return false end,
+    lockdown = function(h)
+      if req.lockdown == "raise" then error("boom") end
+      if type(req.lockdown) == "function" then return req.lockdown(h) end
+      return type(req.lockdown) == "table" and req.lockdown[h] == true
+    end,
+    deny = req.client_deny or function() return nil end,
+    revoked = function(_, i) return req.revoked ~= nil and req.revoked(i) end,
+    revoke_over = function(_, i) req.revoke_over = i end,
+    fp = function() return req.fp_action or "", "fp1" end,
+    ua = function() return req.ua_rule end,
+  } or nil
+  package.preload["cfm_tables"] = function() error("no") end
   package.preload["cfm_pcw"] = function() error("no") end
   package.loaded["cfm_cache"] = nil
   -- req.micro: true for a gate that always routes to @cfm_micro_5s, or a
@@ -155,13 +157,12 @@ function H.run(req)
     package.preload["cfm_cache"] = function() error("no") end
   end
   package.loaded["cfm_tlsfp"] = { value = function() return req.fp_action and "fpraw" or nil end }
-  package.loaded["cfm_fppolicy"] = { lookup = function() return req.fp_action or "", "fp1" end }
+  package.loaded["cfm_fppolicy"] = { lookup_ip = function() return "" end }
   package.loaded["cfm_cfg"] = nil
   local real_getenv = os.getenv
   os.getenv = function(k)
     if k == "CFM_FAIL_OPEN" and req.fail_open ~= nil then return req.fail_open and "1" or "0" end
     if req.env and req.env[k] ~= nil then return req.env[k] end
-    if H.env and H.env[k] ~= nil then return H.env[k] end
     return real_getenv(k)
   end
   package.loaded["cfm_waf"] = req.waf_fake or H.real_waf()
@@ -174,18 +175,6 @@ function H.run(req)
     rpcs = table.concat(rpcs, ","), logs = logs, SH = SH, reads = reads, vars = vars,
     headers = headers_out, plain = plain_seen[1],
   }
-end
-
--- Run a file's cases twice: with buffered bodies (chunked, or over 1 MB, on
--- `location /`) enforced, the default, and in the body burn-in
--- (BURNIN_ENFORCE_IDS, the way back). H.mode names the running one.
-function H.both_body_modes(cases)
-  for _, mode in ipairs({ "enforced", "burn-in" }) do
-    H.mode = mode
-    H.env = { CFM_WAF_BODY_BUFFERED_ENFORCE = mode == "burn-in" and "0" or nil }
-    cases()
-  end
-  H.env, H.mode = nil, nil
 end
 
 -- The real cfm_decision module, loaded once (its free names at load: cjson).

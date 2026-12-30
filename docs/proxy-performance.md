@@ -113,7 +113,8 @@ box whose live conf predates the upstream blocks, arming the knob is a
 no-op (direct proxying continues) instead of a fleet-wide 502 from
 `proxy_pass` resolving a nonexistent upstream.
 
-Once on, cfm.lua's `origin_pass_for()` routes allow-traffic through the
+Once on, cfm.lua's `origin_pass_for()` routes allow-traffic (a WebSocket
+excepted: it goes to the origin directly) through the
 `cfm_origin_http` / `cfm_origin_https` upstream blocks, where
 `cfm_origin_ka.lua` (balancer_by_lua) sets the peer to `$server_addr`
 (an IPv6 address in brackets, as `set_current_peer` needs) per request — dedicated-IP routing is preserved:
@@ -134,7 +135,7 @@ traffic is HTTPS and therefore takes the per-request 443 path; the retained
 port-80 pool mainly benefits plain-HTTP origin requests (HTTP→HTTPS
 redirects, ACME/`.well-known` HTTP DCV, plain-HTTP sites). Don't assume the
 knob still eliminates the handshake for your HTTPS document traffic — it does
-not, until safe host-keyed 443 pooling lands (see the box).
+not, and will not: 443 stays unpooled (see the box).
 
 > ### Why HTTPS origin connections are not pooled (the 421 incident, 2026-08)
 >
@@ -181,7 +182,9 @@ not, until safe host-keyed 443 pooling lands (see the box).
 > `enable_keepalive`; that left the default-on **native** pool active and did
 > **not** actually stop the 421s. The knob is now safe to run fleet-wide.
 >
-> **Future (not yet implemented):** safe 443 pooling is possible only if the
+> **Decided 2026-12-29: 443 stays unpooled.** Measured on the fleet, a safe pool
+> would save ~0.2 of 384 cores (`docs/ROADMAP.md` §9d). If that is ever
+> reopened: safe 443 pooling is possible only if the
 > pool key includes the SNI (e.g. a host-scoped `pool` name for the Lua
 > balancer, with native keepalive kept off). Because a wrong assumption here is
 > exactly what caused this incident, it MUST be gated behind an integration

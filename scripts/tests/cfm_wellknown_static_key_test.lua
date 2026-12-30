@@ -21,6 +21,9 @@ local function check(cond, msg)
 end
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
+H.real_waf()
+-- 301 has no Lua: a stand-in for cfm-edge
+dofile("scripts/tests/waf_engine_stub.lua").finds({ { "1' or '1'='1", 301, "SQLI" } })
 local function desc(r)
   return ("ok=%s action=%s up=%s exit=%s rpcs=%s err=%s"):format(tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), r.rpcs, tostring(r.err))
@@ -62,6 +65,15 @@ do
     check(not bypassed(r) and (r.rpcs:find("decision", 1, true) or r.rpcs:find("waf_excludes", 1, true)),
           t.uri .. " with " .. t.why .. ": takes the normal pipeline: " .. desc(r))
   end
+  -- A WebSocket is a tunnel, not a fetch: a blocked client gets none here
+  -- either. An `h2c` offer on a plain GET changes nothing.
+  local blocked = { ip_action = "block", vhost_action = "allow" }
+  for _, up in ipairs({ "websocket", "WebSocket", "h2c, websocket" }) do
+    local r = H.run{ uri = "/.well-known/x", vars = { http_upgrade = up }, verdict = blocked }
+    check(not bypassed(r) and r.exited == 403, "Upgrade: " .. up .. " under /.well-known/ from a blocked client: " .. desc(r))
+  end
+  local h2c = H.run{ uri = "/.well-known/acme-challenge/x", vars = { http_upgrade = "h2c, HTTP2-Settings" }, verdict = blocked }
+  check(bypassed(h2c), "Upgrade: h2c on a plain fetch still bypasses: " .. desc(h2c))
   -- And the WAF sees it: a SQLi in the query is blocked.
   local r = H.run{ uri = "/.well-known/x", args = "id=1'%20OR%20'1'='1" }
   check(r.exited == 403 or r.action == "block", "a SQLi under /.well-known/ is blocked: " .. desc(r))
@@ -125,16 +137,10 @@ do
 end
 
 -- ── Site Cache: the prefix that now reaches Step 4 is never micro-cached ─────
+-- (cfm-edge's rule: one of the cases its cfm_cache crate is held to)
 do
-  local src = io.open("configs/lua/cfm_cache.lua"):read("*a")
-  local chunk = src:match("(local MICRO_PATH_PREFIX = %b{}.-\nlocal function micro_path_blocked%(uri%).-\nend\n)")
-  check(chunk ~= nil, "micro_path_blocked found in cfm_cache.lua")
-  if chunk then
-    local blocked = assert(loadstring(chunk .. "\nreturn micro_path_blocked"))()
-    check(blocked("/.well-known/webfinger"), "/.well-known/webfinger is never micro-cached")
-    check(blocked("/.well-known/x"), "/.well-known/x is never micro-cached")
-    check(not blocked("/blog/post"), "an ordinary page still can be")
-  end
+  local cases = io.open("scripts/tests/fixtures/site_cache_cases.txt"):read("*a")
+  check(cases:find("\npage\t[^\n]*\t/%.well%-known/[^\n]*\tpath\n") ~= nil, "a page under /.well-known/ is never cached")
 end
 
 if fails > 0 then

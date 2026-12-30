@@ -20,8 +20,7 @@ Last full review: 2026-11-18. Swept against the code 2026-12-15.
 
 Behaviour + FP runbooks: **`docs/waf.md`**, `docs/challenge-waf-release-checklist.md`.
 WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
-(as-built, backlog, "CVE hunting" recipe). Pre-merge numbers: `make waf-corpus` (BlazeHTTP) and
-`make waf-corpus-gotestwaf` (GoTestWAF: encoders × placeholders).
+(as-built, backlog, "CVE hunting" recipe).
 
 - **WAF false-positive tuning** — [track, never "done"]. Against real apps
   (Joomla K2/elFinder, `/.well-known/`, WP migration/backup imports). Promote
@@ -80,7 +79,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   334 (2026-12-21).
 - **Decoding / normalization transforms** — [next]. `cmdLine`-style
   normalization for the RCE rules, unicode / fullwidth folding and
-  `normalizePath` in `cfm_waf_util.lua` (today: `url_decode_once` × 2 + lower,
+  `normalizePath` in cfm-edge's engine (`modules/cfm_waf`; today: %XX decoded twice + lower,
   no unicode normalization; a JSON body's printable `\u00XX` / `\/` escapes
   are decoded for the body surfaces by `json_unescape_ascii`, never control
   or non-ASCII escapes, and rule 310 reads `+` as a space). Scope each to the variables it belongs to: the
@@ -141,7 +140,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   1. Log WHICH field matched (arg / body field / header name) on every hit,
      then allow an exclude scoped to that field (`rule X on field Y on
      path Z`) instead of a whole rule on a path. The field must be read
-     through `php_request_fields`, as for any field-keyed rule. Never for
+     by cfm-edge's `fields.rs`, as for any field-keyed rule. Never for
      `WAF_CVE` / `WAF_WEBSHELL` on a scoped (tenant) token.
   2. Count, and sample in the log, the hits an exclude swallowed:
      `record()` in `cfm_waf.lua` drops them silently today, so an exclude
@@ -276,13 +275,10 @@ This section is only an index.
   customers needs an OEM licence even when no fingerprint is shown. The
   plain JA4 (TLS) is BSD, with no patent claim. **CFM's `ja4n` is not
   FoxIO's JA4N** (theirs fingerprints NTP): it is the BSD JA4 without two
-  extensions, so nothing about it has to be replaced. What is left is the
-  JA4T layout inside cfm-edge's `$cfm_tcpfp`. **S1 (2026-12-27):** cfm-edge
-  writes the same SYN in CFM's own layout too (`$cfm_syn`); the daemon keeps
-  every SYN in that layout, still reads the old value, and counts whether the
-  two say the same (`edge_health` `native-fp`, `evidence.syn`). **S2**, once
-  they agree on the 8 nodes: the edge's Lua reads `$cfm_syn` only and
-  `$cfm_tcpfp` goes (cfm-edge `NATIVE-FP.md`, "The SYN's own layout").
+  extensions, so nothing about it has to be replaced. The JA4T
+  layout is gone too (2026-12-28): the SYN is cfm-edge's `$cfm_syn`, in CFM's own
+  layout, and nothing reads or writes the older `$cfm_tcpfp` (cfm-edge
+  `NATIVE-FP.md`, "The SYN's own layout").
   The RTT readings (`tls_rtt`, `$tcpinfo_rtt`) are plain timings. Step 6
   was built as CFM's own header order (`ho_div` / `ho_mix`) for this
   reason, not as JA4H. Not legal advice: confirm before any commercial use.
@@ -434,16 +430,44 @@ binds `::1`.
 
 Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md`.
 
-- **SNI-keyed keepalive pool for the 443 origin hop** — [track]. Every HTTPS
-  request opens a fresh TCP + full TLS handshake to the origin: all three reuse
-  layers are off on 443 since the cross-SNI `421` incident (speedhost,
-  2026-08). On rigel (2026-11-23, RSA-2048) that hop cost ~0.9 ms and
-  ~500-620 µs of LiteSpeed CPU per request. The safe form is a pool keyed by
-  SNI (a host-scoped Lua balancer pool, native keepalive kept off), shipped
-  only behind the integration self-test `docs/proxy-performance.md` "Why
-  HTTPS origin connections are not pooled" spells out (backend-seen SNI ==
-  `Host`, no connection or TLS session crosses hosts, zero `421`, on the
-  deployed engine). ECDSA P-256 certs cut only the signature share of it.
+- **SNI-keyed keepalive pool for the 443 origin hop** — [decided 2026-12-29,
+  not worth it]. Every HTTPS request that reaches the origin opens a fresh
+  TCP + full TLS handshake: all three reuse layers are off on 443 since the
+  cross-SNI `421` incident (speedhost, 2026-08;
+  `docs/proxy-performance.md` "Why HTTPS origin connections are not pooled").
+  A safe form looks possible: cfm-edge's `balancer.enable_keepalive` keys its
+  pool on address, port, exact SNI and local address (read in the pinned
+  lua-nginx-module source, not tested). It saves too little.
+  - Measured from the access logs of 2026-12-28/29 (1 h to 24 h per node,
+    mostly evening), static files included. "Reuse" = a GET / HEAD that would
+    have found an idle connection of the same host and worker within 3 s
+    (the worker is approximated from `conn=`). "Saved" = their
+    `uct`, capped at 3 ms each, as CPU cores.
+
+    | Node | Requests/s to 443 | Reuse | Saved (cores) | Node's cores |
+    |---|---|---|---|---|
+    | titan | 56 | 44% | 0.031 | 32 |
+    | rigel | 42 | 47% | 0.019 | 32 |
+    | orion | 34 | 41% | 0.025 | 32 |
+    | mars | 33 | 47% | 0.037 | 56 |
+    | qualityweb | 31 | 52% | 0.048 | 72 |
+    | earth | 23 | 29% | 0.017 | 56 |
+    | virgo | 9 | 32% | 0.008 | 72 |
+    | speedhost | 7 | 50% | 0.004 | 32 |
+    | all | 234 | ~44% | ~0.19 | 384 |
+
+    Without the cap it is ~0.5 core at most, but that counts waiting as CPU.
+    One handshake cost LiteSpeed ~560 µs of CPU with RSA-2048 and ~160 µs with
+    ECDSA P-256 (rigel, 2026-11-23; cfm-edge ROADMAP §7). A
+    visitor gains 1-5 ms (the median handshake) on a request that reuses.
+  - What it would cost: a POST on a connection the origin has just closed is
+    not retried (a 502), so POSTs would need a fresh connection; a
+    request-smuggling bug in the origin could reach the next visitor of the
+    same site, which one connection per request rules out; an idle connection
+    holds a process under Apache prefork; the origin's real-IP handling would
+    have to be proven per request on a shared connection.
+  - Reopen only if a node's HTTPS origin traffic grows many times over; the
+    integration test in `docs/proxy-performance.md` still comes first.
 - **sslcollector: two old stores stay in use after an ingest** — [decided,
   accepted as is; moot since 2026-12-25, the Lua store is gone].
   glibc's heap holds ~3 stores, not 1 (container repro with this module, a
@@ -510,20 +534,19 @@ is the decision log it cites, not a chat):
 - **Fingerprints in the edge, CFM's own** — [F6 live 2026-12-27, cfm-edge
   `NATIVE-FP.md`]. The JA4, `ja4n`, `qtp` and the `tls_fp` tuple are cfm-edge's
   alone, kept on the connection (`edge-native/0004-client-hello-fingerprints`,
-  `0005-tls-tuple`). Left: CFM's own layout of the SYN instead of the JA4T in
-  `$cfm_tcpfp` (§8, S1 written; the JA4 and `ja4n` need no replacement). The header order is done: cfm-edge's
+  `0005-tls-tuple`). The SYN is in CFM's own layout, `$cfm_syn` (§8). The header order is done: cfm-edge's
   `$cfm_hdr_names`, patch 0007, its only source since 2026-12-21,
   `edge-native/0001-header-order`. `challenge.md`'s 2026-09-29 row ("no
   module for OpenResty / Angie") is the original refusal.
-- **The WAF's body parsing and the 32 KB window** — [shadow]. The rules see
+- **The WAF's body parsing and the 32 KB window** — [shipped, the open rest below]. Most rules see
   the first 32 KB of a body, so padding puts a payload past the cut
-  (wp2shell, 2.7–3.1 MB of it; `docs/waf.md` "Attack markers past the
-  window", the `OVERSIZE` legs of 10042 / 10028 / 10039, XML-RPC 510).
-  cfm-edge's `ngx_cfm` / `cfm_body` (every build since 2026-12-15, off by
-  default) reads the whole body as it arrives, multipart and urlencoded as
+  (wp2shell, 2.7–3.1 MB of it; "Attack markers past the
+  window" in `edge-native/0016-body-scan/original/waf.md.txt`, the `OVERSIZE` legs of 10042 / 10028 / 10039, XML-RPC 510).
+  cfm-edge's `ngx_cfm` / `cfm_body` (every build since 2026-12-15, switched on
+  by CFM since 2026-12-20) reads the whole body as it arrives, multipart and urlencoded as
   PHP reads them, markers by one Aho-Corasick pass across chunks, and
-  writes `$cfm_body_facts`; it decides nothing. Readings that shaped it:
-  `docs/waf.md` "First reading" (25 bodies a day with a marker past 32 KB,
+  writes `$cfm_body_facts`, on which rules 418 to 420 decide. Readings that shaped it:
+  "First reading" there (25 bodies a day with a marker past 32 KB,
   one an attack) and "What a cut body is made of"; of ~7.2 M bodies in ~6
   days, 0.5 % were past 32 KB (urlencoded 56 %, multipart 29 %, JSON 9 %),
   and the Lua WAF spends ~14 ms on a cut body's first 32 KB, so its rules
@@ -553,13 +576,13 @@ is the decision log it cites, not a chat):
      - **Step 1, done 2026-12-16** (logonly): cfm.lua passes the parsed facts
        to the rules (`waf_ctx.body_facts`); rules 418 (a PHP marker in a body
        past 32 KB) and 419 (a disguised or polyglot upload, whole) read them;
-       `body_facts_prefilter_miss` logs a body-PHP rule's hit on a body whose
+       `body_facts_prefilter_miss` logged a body-PHP rule's hit on a body whose
        facts hold no marker (`docs/waf.md` "Rules 418 and 419").
        **Promotion (operator, 2026-12-17):** not after a fixed week. A rule
        moves out of logonly when:
        - the replay of every body the fleet's `body_facts.log` holds
-         (`scripts/waf_corpus/replay_body_facts.lua`, current parser
-         only) shows no false hit;
+         (cfm-edge's `facts_replay`, `docs/waf.md` "Replaying the body facts"; current
+         parser only) shows no false hit;
        - its live hits agree for a day;
        - the test address's samples (`WAF_TEST_IPS`) answer as the
          container does.
@@ -591,27 +614,31 @@ is the decision log it cites, not a chat):
        `critical_only`, the late group, the push and autoblock. A rule
        change still ships with the CFM package in minutes.
 
-       Rules move one at a time, shadow → compare → native, and a rule's
-       Lua goes last. At `native` (built 2026-12-25, no rule is there yet)
-       the engine is asked first and its clean answer spares the Lua; every
-       hit, and one clean request in 64, is still compared. The Lua twin
-       decides whenever the hits cannot speak
-       for the body: a rule not loaded, a scan not done, or a
-       challenge-resumed POST. A hit past the window never uses the id of a
-       rule whose twin reads the window alone: it is recorded under an id of
+       Rules moved one at a time, shadow → compare → native, and a rule's
+       Lua went last, **done 2026-12-29**: no WAF rule has a Lua any more, and nothing is
+       compared. It went in groups: 104, 336, 410, 413, 602 and 612 first (2026-12-29,
+       `edge-native/0008-waf-request-rules`), then the 32 others on the path, the headers and
+       the query (`edge-native/0010-waf-query-header-rules`), then the 28 that read the query with
+       the start of a body (`edge-native/0011-waf-query-body-rules`), then the 20 on uploads and
+       whole bodies (`edge-native/0012-waf-body-rules`) and the 43 CVE rules
+       (`edge-native/0013-waf-cve-rules`), then the three that count, 501, 502 and 512, with the
+       comparison itself (`edge-native/0014-waf-counting-rules`).
+       A hit past the window never uses the id of a
+       rule that reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).
 
-       Phase 1 builds the engine and moves rule 416 (in shadow since
-       2026-12-21); phase 2 (402, 415, 434, 437 and 438 in shadow, and 426, the
-       first rule that reads files whole, since 2026-12-24; 431
-       and 436, then 403 to 405, 412, 417 and 439, then 401
-       and 414, since 2026-12-25) moves the rest of the
-       body rules. Phase 3 (cfm-edge's `NATIVE-WAF-REQUEST.md`) moves the
-       rules that read the URI, the query and the headers, the CVE rules and
-       the counters, in six steps: the first step's 23 rules (the path and
-       the headers) are in shadow since 2026-12-26, and so are the second's 14 (the query). The speed gain is nil (~0.04 % of a core on earth,
-       `kind=prof`, 2026-12-21). The gains are the whole body and leaving
-       LuaJIT.
+       The rules went in shadow from 2026-12-21 (416) to 2026-12-27 (cfm-edge's
+       `NATIVE-WAF.md`, `NATIVE-WAF-REQUEST.md`). Of a core the gain is small
+       (~0.04 % on earth, `kind=prof`, 2026-12-21); it is in the time of a large body,
+       the whole body, and leaving LuaJIT. Plain words are looked for in all of it since
+       2026-12-28 (427, 428, `logonly`), and base64 is opened in all of it (441 to 443). Next: what `cfm_waf.lua` still does around
+       the engine (order, modes, excludes, counts, bans), a plan of its own.
+
+       **[decided] Where the engine has no answer and no twin is left** (operator, 2026-12-28).
+       For what the request itself brings about: a hit of rule 614, a challenge. For what is
+       ours (an older cfm-edge, the engine off, a rule the worker gave up): the request passes
+       without that rule, with a log line and a warning in `cfm edge check`. On the panel ports
+       614 only logs (operator, 2026-12-29): `docs/waf.md` "Rule 614".
 
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
@@ -622,7 +649,7 @@ is the decision log it cites, not a chat):
        rules' own false hits, where the facts were right: 415 on a PDF
        attached in Roundcube (fixed in 415 itself, `docs/waf.md` "Rule
        415") and 402 on a Jetpack `.zip` upload (archives are not scanned).
-       `body_facts_prefilter_miss` stays as a measurement.
+       The measurement (`body_facts_prefilter_miss`) went with those rules' Lua, 2026-12-29.
 
   Binary and archive parts go to ClamAV, which stays the backstop.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
@@ -663,11 +690,9 @@ A reading ships shadow first, by the rules below; the module tooling
   (cfm-edge `ROADMAP.md` §7: 1.5 % resumed on orion). Rejecting in
   `ssl_client_hello_by_lua_block` would save that, but it is not the same
   list moved earlier: the policy key is the `tls_fp` id, which includes the
-  NEGOTIATED protocol and ALPN and is hashed only in Go
-  (`internal/tlsfp/tlsfp.go`, the one place the hash lives), and the edge
-  holds no list (it asks `/nginx/fppolicy` per fingerprint, `cfm.lua`).
-  It needs a key known at hello time (the JA4, or a hello-only id) and a
-  list pushed to the edge, and it must skip trusted-proxy peers (Cloudflare:
+  NEGOTIATED protocol and ALPN. The edge has the list (the edge tables,
+  `NATIVE-TABLES.md`).
+  It needs a key known at hello time (the JA4, or a hello-only id), and it must skip trusted-proxy peers (Cloudflare:
   no fingerprint), honour `FP_POLICY` / `FP_POLICY_ALLOW_FPS` and expiry,
   and be allowed to fail a handshake, which cfm-edge's `cfm_fp` never does
   (the hello Lua that was there is gone since F4).
@@ -683,7 +708,7 @@ A reading ships shadow first, by the rules below; the module tooling
   per response, shadow.
 - **Per-connection behaviour** — [idea]. h2 stream cadence and order,
   RST_STREAM / cancel patterns, idle time between requests: new candidate
-  group tells beside `$cfm_tls_rtt` / `$cfm_tcpfp` (`challenge-arming.md`
+  group tells beside `$cfm_tls_rtt` / `$cfm_syn` (`challenge-arming.md`
   §4.3). Harder to fake than headers, not impossible (the farms run real
   browsers). Never the asset leg alone: "never fetches CSS / JS" is
   `noasset`, a standing reject (`challenge-arming.md` §7 item 7).
@@ -807,13 +832,13 @@ comments included):
 
 | | Piece | Lines | Note |
 |---|---|---|---|
-| 1 | The WAF | ~20,000 | in progress (`NATIVE-WAF.md`) |
-| 2 | Clearance (item 7) | ~600 | in progress (`NATIVE-CLEARANCE.md`) |
-| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | the name lists become a data file |
-| 4 | Bans, client deny, lockdown, policies, traffic rules | ~2,500 | tables the daemon writes already |
+| 1 | The WAF | ~20,000 | the rules done 2026-12-29 (`NATIVE-WAF.md`); left: what `cfm_waf.lua` does with a hit, ~6,300 |
+| 2 | Clearance (item 7) | ~600 | done 2026-12-29, the `Set-Cookie` filter too (cfm-edge `NATIVE-CLEARANCE.md`) |
+| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | **moved 2026-12-29** (`edge-native/0015-site-cache-rules`): nginx keeps storing, `ngx_cfm` decides; any lifetime, purge on the owner's change. The small part that chooses the location goes with the main flow |
+| 4 | Bans, client deny, lockdown, policies | ~1,700 | done 2026-12-29 (cfm-edge `NATIVE-TABLES.md`): one file the daemon writes. The addresses left alone and the throttles (~800 lines) followed: built 2026-12-29, the first compared, the second deciding |
 | 5 | Logging and counters (items 8 and 9) | ~1,500 | changes the wire format to the daemon |
 | 6 | Panel ports | ~2,200 | logins and cPanel transfers: with care |
-| 7 | `cfm.lua` and the bridge | ~3,200 | last: it joins all the others |
+| 7 | `cfm.lua`, the bridge, the traffic rules' throttle, shared helpers | ~4,000 | last: it joins all the others |
 
 Then a few small ones (ClamAV, settings), and LuaJIT and lua-nginx-module leave
 the build.
@@ -827,17 +852,14 @@ carries it, then removed with its `edge-native/` record:
    (phase 4c, 2026-12-25; `edge-native/0002-certificate-store/`). The
    switches and guards of the phases before it went on 2026-12-26. Left:
    cfm-edge's side of them (its `NATIVE-CERTS.md`).
-2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. In progress
-   (shadow on all 8; the rules as data next).
-3. **Request reading and decoding**: `php_request_fields`
-   (`cfm_waf_detectors.lua`) and `cfm_waf_util.lua`'s decoders and strips
-   (`url_decode_once`, the SQL comment strips; §1's "Decoding /
-   normalization transforms" is the same work). A field the edge reads
-   differently from PHP is a bypass (CLAUDE.md §6), so one reader, fuzzed
-   and run against `scripts/tests/php_request_fields_oracle.py` (a real
-   PHP), handed to the Lua as facts. [reopen] The body item's step 2 lists
-   `php_request_fields` among what stays in Lua; it is a reader, not a
-   decision, and moves only with the operator's yes.
+2. **Body**: done. cfm-edge reads whole bodies (`cfm_body`, `$cfm_body_facts`) and its WAF engine runs the rules on them, 2026-12-29.
+   **[decided 2026-12-30]** `cfm_body_facts.lua`, the measurement that asked whether that was worth building, is
+   deleted (`git log --diff-filter=D -- configs/lua/cfm_body_facts.lua`). Its last week on orion, 1.45 M
+   requests with a body: 74 % read whole in the first 32 KB, 0.3 % larger, 3.5 % on a site whose WAF is off, 14 % to CFM's own
+   addresses (the challenge), 2.6 % answered by the edge, 2.4 % on a panel port, 2.1 % from a crawler or CDN on the bypass
+   list, 1.0 % on an exempted address (Autodiscover, webmail); 74 bodies of a type the gate does not read.
+3. **Request reading and decoding**: the reader of fields and files as PHP has them is cfm-edge's alone since 2026-12-30
+   (`edge-native/0017-php-field-reader`). Left: `cfm_waf_util.lua`'s decoders and strips, for what the Lua around the engine still reads.
 4. **Fingerprints**: the JA4, `ja4n` and `qtp` (done), the `tls_fp` tuple (done), the
    header order in `log-cfm.lua` (done): computed once per connection natively.
    **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
@@ -847,8 +869,10 @@ carries it, then removed with its `edge-native/` record:
    decides on every node (the group challenge, the Continue asks, armed
    policies), so it moved last. The SYN (`os_lie`) stays. The pre-handshake reject above
    needs a hello-time key as this gives, and a policy kind keyed on it.
-5. **Client tables in shared memory**: the country (done), `cfm_edgeban.lua`,
-   `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
+5. **Client tables**: the country (done), the edge bans, denies, lockdowns,
+   clearances taken back, fingerprint policies and user-agent rules (**done
+   2026-12-29**, cfm-edge `NATIVE-TABLES.md`, `edge-native/0007-edge-lists`),
+   `cfm_selfip.lua`, and the proxied-client filter.
    - **Geo and ASN: done 2026-12-26, cfm-edge `NATIVE-GEO.md`**. G0 and
      G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
      `cfm edge geo`). G2, `cfm edge geo on`, makes the edge answer from it in
@@ -899,9 +923,9 @@ carries it, then removed with its `edge-native/` record:
      (`challenge-arming.md` §6.6). The challenge itself (page, PoW,
      verify) stays with the daemon. *The Deny is built (2026-12-25,
      `EDGE_CLIENT_DENY`; on all 8 nodes and the default the same day, after
-     a test deny: 178 both deny, 0 only one): `cfm_client_deny.lua`
-     matches the daemon's list with the native country and ASN
-     (`docs/edge-health.md` check O), on the panel ports' login pages too.
+     a test deny: 178 both deny, 0 only one):
+     the edge matches the daemon's list with the native country and ASN
+     (`docs/edge-health.md` check R), on the panel ports' login pages too.
      The challenge tiers are not.* **[measured 2026-12-25: later]** the
      policies are about 2% of the decisions, a challenged client needs the
      daemon anyway (redirect, page, verify), and the exemptions live there
@@ -912,11 +936,10 @@ carries it, then removed with its `edge-native/` record:
    access-phase variables: one per-connection state, many variables.
 7. **Clearance**: `cfm_clearance.lua`'s cookie (HMAC, expiry, scope, IP
    binding) verified natively, the Lua deciding at Step 2b as now; the same
-   vectors on both sides. Today it reaches HMAC through `resty.sha256`'s
-   FFI, alive only because nginx links with `-Wl,-E` (cfm-edge CLAUDE.md).
-   *In shadow on all 8 nodes since 2026-12-28 (cfm-edge `NATIVE-CLEARANCE.md`,
-   C1 and C2; `edge_health` `native-clearance`). `EDGE_CLEARANCE_NATIVE = 1`
-   lets it decide (C3), off by default.*
+   vectors on both sides. *Done
+   2026-12-28: cfm-edge checks and makes it (`NATIVE-CLEARANCE.md`; the Lua is in
+   `edge-native/0006-clearance-cookie`). Left: the filter on a site's `Set-Cookie` (C5),
+   and when a clearance is asked for, with the main flow.*
 8. **Counters and accounting**: `cfm_shdict.lua`, `cfm_stats.lua`,
    `cfm_pcw.lua`'s counter, "Edge-side sketches" and "Per-vhost /
    per-tenant accounting" above: one shared zone of fixed-size slots, with
@@ -925,6 +948,10 @@ carries it, then removed with its `edge-native/` record:
    `log-cfm.lua`'s ingest record (16 TSV columns to `/run/cfm/ingest.sock`,
    batched, with backoff; the edge reads no log file).
    **[measured 2026-12-22: not for CPU; the ingest writer goes last]**
+   **[2026-12-30: the record first; cfm-edge's `NATIVE-LOG.md` has the steps]** cfm-edge makes the line and the Lua
+   compares; then cfm-edge sends it, and keeps it while the daemon restarts; the RPC goes with the main flow. Measured
+   that day: of 9.2 M GET and HEAD 72 % never reach the Lua's access phase, 13 % take under 1 ms there, 15 % wait 1 ms or
+   more (1.7 ms on average, 0.7 % over 5 ms).
    - **The daemon's side:** the ingest parse is at most 0.6 % of a core at
      peak (pprof, 2026-12-19).
    - **The edge's side:** `log-cfm.lua`'s log call, one in 64 timed in the
@@ -969,8 +996,8 @@ carries it, then removed with its `edge-native/` record:
 The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
 `cfm_purge`, `cfm_filecache`, `cfm_hostmatch`, `cfm_ipkey`) goes with the
 last job that needs it. Policy that stays: `cfm.lua`'s steps, `cfm_waf*`,
-`cfm_waf_excl`, `cfm_rules`, `cfm_panel*`, `cfm_lockdown`,
-`cfm_ua_emergency`, and `cfm_cache` (its C form is "Site Cache in the edge"
+`cfm_waf_excl`, `cfm_rules`, `cfm_panel*`,
+`cfm_ua_emergency` (the throttle), and `cfm_cache` (its C form is "Site Cache in the edge"
 above).
 
 Notes on entries above: the response side (`cfm_body`'s scanner on the
@@ -1045,12 +1072,10 @@ cfm-edge's side: its `ROADMAP.md` §4 (`nginx-acme`).
     never a panel or CFM port (2082–2096, 2222, the challenge server, the
     admin API): a route to `127.0.0.1:2087` would put WHM behind none of
     the panel gates.
-  - WebSockets / SSE: the 80/443 servers hide the origin's `Upgrade`
-    (`proxy_hide_header Upgrade`) and nothing in `cfm-edge.conf` passes
-    `$http_upgrade`, so a WebSocket through the edge most likely fails today.
-    Measure it on a node first; it may concern existing sites too. A proxied
-    host needs HTTP/1.1 upstream, the upgrade headers, no buffering and long
-    timeouts.
+  - WebSockets go through the 80/443 servers since 2026-12-30
+    (`$cfm_ws_upgrade` in `cfm-edge.conf`; before, every one failed). One with
+    no traffic for 600 s is closed (`proxy_read_timeout`). SSE: a proxied
+    host needs no buffering.
   - When the edge is out of the path (`cfm edge off`, an out-of-path
     restart), the host falls through to the panel's vhost (an empty
     docroot). The operator's fallback is a panel-side `ProxyPass` include.

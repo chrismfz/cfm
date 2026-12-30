@@ -1,6 +1,12 @@
 package clam
 
-import "testing"
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
 
 // The breaker opens only after breakerFailThreshold *consecutive* failures,
 // transitions are edge-triggered (one "down"/"recovered" per state change), and
@@ -85,8 +91,8 @@ func TestManagerHealthSnapshot(t *testing.T) {
 	if snap.ScannedOK != 5 || snap.ScanErrors != 2 || snap.SkippedBreaker != 1 || snap.QueueDrops != 3 {
 		t.Fatalf("snapshot counters wrong: %+v", snap)
 	}
-	if snap.QueueCap != 8 || snap.QueueLen != 0 {
-		t.Fatalf("snapshot queue = %d/%d, want 0/8", snap.QueueLen, snap.QueueCap)
+	if snap.QueueCap != 8+largeQueue || snap.QueueLen != 0 {
+		t.Fatalf("snapshot queue = %d/%d, want 0/8 and the large ones'", snap.QueueLen, snap.QueueCap)
 	}
 }
 
@@ -94,7 +100,7 @@ func TestManagerHealthSnapshot(t *testing.T) {
 // of blocking — the async scanner never back-pressures the request path.
 func TestEnqueueDropCounter(t *testing.T) {
 	m := NewManager(Config{QueueSize: 1})
-	m.started = true // simulate running with no worker draining the channel
+	m.started.Store(true) // simulate running with no worker draining the channel
 
 	if !m.Enqueue(Job{Path: "/tmp/a"}) {
 		t.Fatal("first enqueue should succeed into an empty queue")
@@ -104,5 +110,45 @@ func TestEnqueueDropCounter(t *testing.T) {
 	}
 	if got := m.Health().QueueDrops; got != 1 {
 		t.Fatalf("QueueDrops = %d, want 1", got)
+	}
+}
+
+// A large file gets clamd's own time and more; one that takes longer still is an error of its own,
+// not clamd's: the breaker stays closed. A small one that gets no answer opens it, as ever.
+func TestLargeScanTimeouts(t *testing.T) {
+	m := NewManager(Config{Enabled: true, Network: "unix", Address: "/nonexistent", Timeout: 50 * time.Millisecond})
+	if m.scanTime(largeFile) != 50*time.Millisecond || m.scanTime(largeFile+1) != largeScanTime {
+		t.Fatalf("%v %v", m.scanTime(largeFile), m.scanTime(largeFile+1))
+	}
+	sock := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", sock) // accepts, and never answers
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	old := largeScanTime
+	largeScanTime = 60 * time.Millisecond
+	t.Cleanup(func() { largeScanTime = old })
+	for _, x := range []struct {
+		size int64
+		open bool
+	}{{largeFile + 1, false}, {10, true}} {
+		m := NewManager(Config{Enabled: true, Network: "unix", Address: sock, Timeout: 50 * time.Millisecond})
+		for range breakerFailThreshold {
+			p := filepath.Join(t.TempDir(), "f")
+			if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(p, x.size); err != nil {
+				t.Fatal(err)
+			}
+			m.process(Job{Path: p, TempCopy: true})
+			if _, err := os.Stat(p); err == nil {
+				t.Error("the copy is left behind")
+			}
+		}
+		if m.health.isOpen() != x.open || m.health.scanErrors.Load() != breakerFailThreshold {
+			t.Errorf("%d bytes: open %v, %d errors", x.size, m.health.isOpen(), m.health.scanErrors.Load())
+		}
 	}
 }

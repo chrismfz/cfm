@@ -115,15 +115,16 @@
 --                                         parameters' fingerprint, on
 --                                         HTTP/3),
 --                                         "rtt" $cfm_tls_rtt, "tcp"
---                                         $cfm_tcpfp (cfm_tlsfp's shapes,
---                                         strings of [A-Za-z0-9_/-] only),
---                                         "syn" $cfm_syn, the same SYN in
---                                         CFM's layout (SHADOW);
+--                                         $cfm_syn (cfm_tlsfp's shapes,
+--                                         strings of [A-Za-z0-9_/-] only);
 --                                         "sf" the browser-header presence
 --                                         bits (hdr_bits, never a value);
 --                                         "ck" the count of site cookie
 --                                         names (not cfm_*; never a name
 --                                         or a value).
+--                                         "cs" / "cy" / "cn" / "cw" the
+--                                         Site Cache's (cache_ext; "cn" a
+--                                         cookie's name, "." in it too).
 --                                         Always the 17th field when
 --                                         sent: columns 14 and 15 are then
 --                                         "-" where they carry nothing. An
@@ -538,7 +539,7 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 --       0 = unknown (a body spooled to disk, a streaming location, a header
 --       read cut at 1000 lines): f is then empty and means nothing.
 --   f   which of FORM_FIELDS the BODY carries ($_POST, read as PHP reads it:
---       php_request_fields), lowercased, sorted, comma-joined. Names only,
+--       cfm-edge's engine, cfm_waf_native_request.fields), lowercased, sorted, comma-joined. Names only,
 --       NEVER a value.
 --   ac  1 = the answer set a real wordpress_logged_in_* cookie: WooCommerce
 --       logs a new customer in right after registering, so on a register
@@ -552,9 +553,7 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 --       app's call, which can never solve a challenge. Client-controlled
 --       like every bit here: a reading, never alone a guard.
 --   f   last, so FORM_MAX cuts names, never a flag.
--- Cost: only on a gated POST. The field read is php_request_fields with a
--- want-list; on a urlencoded body over 4 KB its prefilter rarely prunes (the
--- short names "ne", "nn", "log"), so the body is split pair by pair here;
+-- Cost: only on a gated POST, one read of the body in cfm-edge (an older one has no such call: b=0);
 -- a body over FORM_BODY_MAX (or one nginx spilled to a file) is not read and
 -- reads b=0 (unknown). Learned endpoints (form-abuse.md §3) carry no facts:
 -- the gate does not take them.
@@ -570,15 +569,14 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 --       fixed list is ever written, never a client's string: the line is
 --       TAB / ";" / "=" delimited, and the list bounds the endpoint keys a
 --       client can mint. An older daemon ignores the key (parseFormField).
---       Not exact: the name is read lowercased (php_request_fields with a
---       want-list), so a crafted `ACTION=` field reads as the action
+--       Not exact: the name is read lowercased, so a crafted `ACTION=` field reads as the action
 --       although PHP's key is case-sensitive, and `action[]=` reads as its
 --       value although admin-ajax refuses an array (400). On a URL without a
 --       query action that can only mis-key the crafter's own POST.
 -- An admin-ajax POST the word gate does not take (heartbeat, a plugin's own
 -- AJAX) gets the column only when its body's action is on the list, so its
--- line stays as it was; its body is read to find out (the cost of a want-list
--- parse on every admin-ajax POST whose body nginx buffered).
+-- line stays as it was; its body is read to find out (on
+-- every admin-ajax POST whose body nginx buffered).
 -- Like column 14, the line is unchanged for every other request. On a form
 -- line that is not a login POST, column 14 is "-": an older daemon (which
 -- reads 15 columns) then sees "-\t<facts>" as its login column, which it
@@ -638,10 +636,12 @@ local AJAX_FORM_ACTIONS = {
 }
 _M._AJAX_FORM_ACTIONS = AJAX_FORM_ACTIONS -- exposed for scripts/tests/cfm_log_form_test.lua
 local ADMIN_AJAX = "/wp-admin/admin-ajax.php"
--- FORM_FIELDS plus `action`, for an admin-ajax body (the names column never
--- lists `action`).
-local FORM_FIELDS_AJAX = { action = true }
-for k in pairs(FORM_FIELDS) do FORM_FIELDS_AJAX[k] = true end
+-- What the engine is asked for: `action` first, for its value (the names column never
+-- lists it), and FORM_FIELDS in the column's order.
+local FORM_NAMES = {}
+for k in pairs(FORM_FIELDS) do FORM_NAMES[#FORM_NAMES + 1] = k end
+table.sort(FORM_NAMES)
+local FORM_ASK = "action," .. table.concat(FORM_NAMES, ",")
 local FORM_QUERY_MAX = 512
 local FORM_MAX = 240
 local FORM_BODY_MAX = 65536
@@ -680,27 +680,13 @@ end
 
 _M._form_gate = form_gate -- exposed for scripts/tests/cfm_log_form_test.lua
 
--- The body's admin-ajax action (the aa key): the action when every value it
--- was sent with is that one listed action, nil otherwise (none, unlisted,
--- several that disagree). vals is php_request_fields' value list for `action`.
-local function ajax_action(vals)
-  if type(vals) ~= "table" or vals[1] == nil then return nil end
-  local a = vals[1]
-  for i = 2, #vals do
-    if vals[i] ~= a then return nil end
+local form_names_fn -- nil = not resolved yet, false = unavailable
+local function form_names()
+  if form_names_fn == nil then
+    local ok, m = pcall(require, "cfm_waf_native_request")
+    form_names_fn = (ok and type(m) == "table" and type(m.fields) == "function") and m.fields or false
   end
-  if AJAX_FORM_ACTIONS[a] then return a end
-  return nil
-end
-
-local det_fields_fn -- nil = not resolved yet, false = unavailable
-local function php_fields()
-  if det_fields_fn == nil then
-    local ok, d = pcall(require, "cfm_waf_detectors")
-    det_fields_fn = (ok and type(d) == "table" and type(d.php_request_fields) == "function")
-      and d.php_request_fields or false
-  end
-  return det_fields_fn or nil
+  return form_names_fn or nil
 end
 
 local function hdr1(h, name)
@@ -732,18 +718,18 @@ local function form_field(var)
 
   local b, names, aa = "0", {}, nil
   local okb, body = pcall(ngx.req.get_body_data)
-  local fn = php_fields()
+  local fn = form_names()
   if hdr_ok and okb and type(body) == "string" and body ~= ""
     and #body <= FORM_BODY_MAX and fn then
-    -- No args string: every name read is a body field (the query's are not).
-    local okf, f = pcall(fn, "post", "", body, headers, ajax_ep and FORM_FIELDS_AJAX or FORM_FIELDS)
-    if okf and type(f) == "table" then
+    -- the body's fields only (the query's are not); the action when every value it was sent
+    -- with is one, and that is on the list
+    local okf, f, action = pcall(fn, body, FORM_ASK)
+    if okf and f then
       b = "1"
-      for name in pairs(f) do
-        if FORM_FIELDS[name] then names[#names + 1] = name end
+      for i = 1, #FORM_NAMES do
+        if f[i + 1] then names[#names + 1] = FORM_NAMES[i] end
       end
-      table.sort(names)
-      if ajax_ep then aa = ajax_action(f.action) end
+      if ajax_ep and action and AJAX_FORM_ACTIONS[action] then aa = action end
     end
   end
   -- An admin-ajax POST only the body's action could take: a listed one, or
@@ -758,25 +744,6 @@ local function form_field(var)
   return v:sub(1, FORM_MAX)
 end
 _M._form_field = form_field -- exposed for scripts/tests/cfm_log_form_test.lua
-
--- WAF body coverage measurement (cfm_body_facts, log-only): counts bodies the
--- WAF never reached and writes its window summary. Loaded once per worker;
--- a failure there never touches the ingest line below.
-local bf_mod, bf_err_logged
-local function body_facts()
-  if bf_mod == nil then
-    local ok, m = pcall(require, "cfm_body_facts")
-    bf_mod = (ok and type(m) == "table" and m.on_log) and m or false
-  end
-  if bf_mod then
-    local ok, err = pcall(bf_mod.on_log)
-    -- Once per worker: a fault here would otherwise repeat on every request.
-    if not ok and not bf_err_logged then
-      bf_err_logged = true
-      ngx.log(ngx.ERR, "[cfm_body_facts] on_log failed (logged once per worker): ", tostring(err))
-    end
-  end
-end
 
 -- ── Column 16: the extension object (ingest_ext.go) ─────────────────────────
 -- Built by hand: fixed keys, integers and edge-measured strings of
@@ -998,6 +965,55 @@ end
 -- and the daemon reads no Sec-Fetch / Sec-CH-UA expectation. No cr, rs,
 -- stack, RTT or header order: those are the proxy's connection, and the
 -- proxy may reorder headers.
+-- The Site Cache's part (2026-12-29; internal/webdetector/site_cache_history.go): "cs" the cache's word on the
+-- request (h a copy, m / e / b fetched, s / u an old copy, r checked again), "cy" why a page of an armed vhost was
+-- not even asked of the cache (its first words), or, with "cs" (m, e), why the answer was not stored or its copy is
+-- good for few (vary-…), "cn" the cookie that kept the page out of it: its NAME, never its
+-- value. With "cy" the one the visitor sent, or the one the page is known to set; with "cs" (m, e) the one the answer
+-- set, so that it was not stored. "cw" $cfm_cache_wrote: 1 the site's owner saved something, 2 a customer ordered.
+local CACHE_STATUS = { HIT = "h", MISS = "m", EXPIRED = "e", BYPASS = "b", STALE = "s", UPDATING = "u", REVALIDATED = "r" }
+local function cache_cookie(name, parts)
+  if name and name ~= "_" then -- ("_": a line cfm-edge could not read)
+    parts[#parts + 1] = '"cn":"' .. name:sub(1, 64):gsub("[^%w_.%-]", "_") .. '"'
+  end
+end
+local function cache_ext(var, parts)
+  local s = CACHE_STATUS[var.upstream_cache_status or ""]
+  if s then
+    parts[#parts + 1] = '"cs":"' .. s .. '"'
+    if (s == "m" or s == "e") and var.cfm_upstream == "cfm_apache_micro" and type(ngx.ctx) == "table" then
+      local no = ngx.ctx.cfm_micro_unstorable -- cfm_cache.lua micro_setcookie_filter
+      if type(no) == "string" then
+        local name = no:match("^setcookie:(.+)$")
+        cache_cookie(name, parts)
+        -- why it could not be stored, when no cookie's name says it
+        local word = (not name or name == "_") and no ~= "not-reported" and no:match("^[%w_%-]+")
+        if word then parts[#parts + 1] = '"cy":"uncacheable/' .. word:sub(1, 28) .. '"' end
+      else
+        -- it may be stored, and is then a copy for the same cookies, or browser, only
+        local vary = var.upstream_http_vary
+        vary = type(vary) == "string" and vary:lower() or ""
+        local by = vary:find("cookie", 1, true) and "cookie" or vary:find("user-agent", 1, true) and "user-agent"
+        if by then parts[#parts + 1] = '"cy":"vary-' .. by .. '"' end
+      end
+    end
+  else
+    local why = var.cfm_micro_why
+    if type(why) == "string" and why ~= "-" and why ~= "" then
+      local a, b = why:match("^([%w_%-]+):?([%w_%-]*)")
+      if a then
+        if a == "uncacheable" and b ~= "" then a = a .. "/" .. b end
+        parts[#parts + 1] = '"cy":"' .. a:sub(1, 40) .. '"'
+        cache_cookie(why:match("^auth:(.+)$") or why:match("^strict:(.+)$") or why:match("^uncacheable:setcookie:(.+)$"), parts)
+      end
+    end
+  end
+  local w = var.cfm_cache_wrote
+  if w == "1" or w == "2" then parts[#parts + 1] = '"cw":' .. w end
+end
+
+_M._cache_ext = cache_ext -- exposed for scripts/tests/cfm_log_cache_test.lua
+
 local function proxied_ext(var)
   local parts = { '"px":1' }
   local okh, hb = pcall(hdr_bits, var)
@@ -1012,6 +1028,7 @@ local function proxied_ext(var)
   local okc, ck = pcall(site_cookies, var)
   if okc and ck then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
   pcall(page_hints, var, parts)
+  pcall(cache_ext, var, parts)
   return "{" .. table.concat(parts, ",") .. "}"
 end
 
@@ -1049,7 +1066,7 @@ local function ext_field(var)
   end
   -- The stack per request (2026-12-13, SHADOW): the connection's JA4N
   -- (cfm-edge's $cfm_ja4n) and its $cfm_tls_rtt /
-  -- $cfm_tcpfp in cfm_tlsfp's shapes and encoding. Strings of [%w_/-] only
+  -- $cfm_syn in cfm_tlsfp's shapes and encoding. Strings of [%w_/-] only
   -- (checked here again), so the object still holds no ";", "=", ",", ":"
   -- or quote inside a value. Each is absent where unknown: the JA4N on
   -- plain HTTP or a hello that was not read (on HTTP/3 it is there, a
@@ -1068,9 +1085,6 @@ local function ext_field(var)
     if type(tcp) == "string" and tcp ~= "" and #tcp <= 256 and not tcp:find("[^%w_/%-]") then
       parts[#parts + 1] = '"tcp":"' .. tcp .. '"'
     end
-    -- the same SYN in CFM's own layout, for the daemon to compare (SHADOW)
-    local syn = stack_mod.syn_field and stack_mod.syn_field() or ""
-    if syn ~= "" then parts[#parts + 1] = '"syn":"' .. syn .. '"' end
     -- the HTTP/2 fingerprint ($cfm_h2fp, patch 0002), hashed: the
     -- connection's, on its first request (2026-12-14, client_ledger.go)
     if stack_mod.h2_field then
@@ -1102,12 +1116,80 @@ local function ext_field(var)
   local okc, ck = pcall(site_cookies, var)
   if okc and ck and (ck > 0 or #parts > 0) then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
   if #parts > 0 then pcall(page_hints, var, parts) end
+  pcall(cache_ext, var, parts)
   if #parts == 0 then return nil end
   return "{" .. table.concat(parts, ",") .. "}"
 end
 
+-- ── cfm-edge's line next to this one ─────────────────────────────────────────
+-- NATIVE: cfm-edge makes the same line itself (cfm_log_compare_v1; its NATIVE-LOG.md, modules/cfm_log). Stage 2:
+-- this one is sent, and each is compared with the module's, byte for byte (but for `trt`, which each reads anew). A change to a column or a
+-- key here is one there too (its tests run this file on made-up requests). Nothing to compare on an older cfm-edge.
+-- Counted per node (native_stats, edge_health `native-log`); the error log names what differs, never a value.
+local CMP, CMP_BUF = nil, 512
+local CMP_BATCH, CMP_KEY = 256, "nlog:"
+local cmp_ffi, cmp_out, cmp_agree = nil, nil, 0
+local function compare(line)
+  if CMP == false then return end
+  if CMP == nil then
+    CMP = false
+    local ok, ffi = pcall(require, "ffi")
+    if not ok then return end
+    pcall(ffi.cdef, [[int cfm_log_compare_v1(void *r, const unsigned char *line, size_t len,
+      const unsigned char *unstorable, size_t unstorable_len, unsigned char *out, size_t cap);]])
+    local found, f = pcall(function() return ffi.C.cfm_log_compare_v1 end)
+    if not found then return end
+    CMP, cmp_ffi, cmp_out = f, ffi, ffi.new("unsigned char[?]", CMP_BUF)
+  end
+  local d = ngx.shared.cfm_metrics
+  local r = require("resty.core.base").get_request()
+  if not d then return end
+  if not r then error("no request") end
+  -- (ngx.ctx is a new table for a request that had none: asked only where it can matter)
+  local no = ngx.var.cfm_upstream == "cfm_apache_micro" and ngx.ctx.cfm_micro_unstorable
+  if type(no) ~= "string" then no = nil end
+  local n = CMP(r, line, #line, no, no and #no or 0, cmp_out, CMP_BUF)
+  if n < 0 then error("cfm_log_compare_v1 says " .. n) end
+  if n == 0 then
+    cmp_agree = cmp_agree + 1
+    if cmp_agree < CMP_BATCH then return end
+    d:add(CMP_KEY .. "since", ngx.time())
+    shd.incr(d, CMP_KEY .. "agree", cmp_agree)
+    cmp_agree = 0
+    return
+  end
+  local what = cmp_ffi.string(cmp_out, n)
+  d:add(CMP_KEY .. "since", ngx.time())
+  shd.incr(d, CMP_KEY .. "differ", 1)
+  d:set(CMP_KEY .. "differ_at", ngx.time())
+  d:set(CMP_KEY .. "what", what)
+  if d:add(CMP_KEY .. "said:" .. what, 1, 60) then
+    ngx.log(ngx.WARN, "[log-cfm] cfm-edge's line differs in ", what, " (one line a minute for each such set)")
+  end
+end
+
+-- A comparison that was not made is not one that agreed: counted, and said.
+local function compare_failed(err)
+  local d = ngx.shared.cfm_metrics
+  if not d then return end
+  d:add(CMP_KEY .. "since", ngx.time())
+  shd.incr(d, CMP_KEY .. "failed", 1)
+  d:set(CMP_KEY .. "failed_at", ngx.time())
+  if d:add(CMP_KEY .. "said:failed", 1, 60) then
+    ngx.log(ngx.WARN, "[log-cfm] not compared with cfm-edge's line: ", tostring(err), " (one line a minute)")
+  end
+end
+
+-- For cfm_native.stats(). nil: nothing to compare with.
+function _M.native_stats()
+  local d = ngx.shared.cfm_metrics
+  if not d or not d:get(CMP_KEY .. "since") then return nil end
+  local out = { what = d:get(CMP_KEY .. "what") }
+  for _, k in ipairs({ "since", "agree", "differ", "differ_at", "failed", "failed_at" }) do out[k] = tonumber(d:get(CMP_KEY .. k)) or 0 end
+  return out
+end
+
 function _M.log()
-  body_facts()
   local var = ngx.var
   local af, ff, xf
   do
@@ -1138,6 +1220,8 @@ function _M.log()
   if ff or xf then line = line .. "\t" .. clean(ff or "-") end
   if xf then line = line .. "\t" .. xf end
   line = line .. "\n"
+  local compared, cerr = pcall(compare, line)
+  if not compared then pcall(compare_failed, cerr) end
 
   buf_n     = buf_n + 1
   buf_bytes = buf_bytes + #line

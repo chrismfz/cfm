@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -279,5 +280,21 @@ func TestIPIgnoreOverlapsPrefix(t *testing.T) {
 	var nilIG *IPIgnore
 	if nilIG.OverlapsPrefix(netip.MustParsePrefix("2001:db8:1:2::/64")) {
 		t.Error("a nil ignore list overlaps nothing")
+	}
+}
+
+// What the edge is told (edgealone, the edge tables) is what ShouldIgnore ignores.
+func TestIgnorePrefixes(t *testing.T) {
+	ig := newIPIgnoreFromGlobal(KV{"IGNORE_IPS": "192.0.2.7, 2001:DB8::0:7 ; nope", "IGNORE_NETS": "10.1.2.3/8 2001:db8:1::/48 bad/9"})
+	nets := ig.prefixes()
+	for ip, want := range map[string]bool{"192.0.2.7": true, "192.0.2.8": false, "2001:db8::7": true, "10.255.0.1": true, "::ffff:10.0.0.1": true, "11.0.0.1": false, "2001:db8:1:2::3": true, "2001:db8:2::": false} {
+		a := netip.MustParseAddr(ip).Unmap()
+		in := slices.ContainsFunc(nets, func(p netip.Prefix) bool { return p.Contains(a) })
+		if in != want || ig.ShouldIgnore(ip) != want {
+			t.Errorf("%s: %v, the daemon %v", ip, in, ig.ShouldIgnore(ip))
+		}
+	}
+	if (*IPIgnore)(nil).prefixes() != nil {
+		t.Error("nothing ignored is a list of nothing")
 	}
 }

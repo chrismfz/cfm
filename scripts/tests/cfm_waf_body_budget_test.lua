@@ -7,9 +7,7 @@
 --   * table-form header values (duplicates) are collapsed to first non-empty
 --   * lower-cased and Mixed-Case header keys both resolve
 --   * fallback to CFG.max_scan_len when body_scan_budget is missing
---   * cap() honours the picked budget end-to-end (via the engine's
---     get_norm_ab path) — body bytes past the picked budget are dropped
---     but body bytes within it survive
+--   * cfm-edge's engine is told the picked budget, with the whole query and the whole body
 
 _G.ngx = {
   now            = function() return 1000 end,
@@ -124,58 +122,24 @@ do
   end
 end
 
--- ── Test 6: end-to-end via the engine's body scan (smoke) ────────────────────
--- The body-aware scan in cfm_waf.lua (get_norm_ab) feeds rule_php_wrappers,
--- among others. With a 2 KB legacy cap, a php:// marker placed past byte
--- 2048 in a JSON body would be truncated away and never matched. With the
--- 32 KB json budget, it stays visible. We disable every other rule first
--- to keep the assertion deterministic.
+-- ── Test 6: what cfm-edge's engine is told ───────────────────────────────────
+-- The rules on a query and a body read as much of the body as they are told to, of a body handed over whole.
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
 do
-  local function disable_all_rules()
-    local snap = waf.get_config()
-    for k, _ in pairs(snap) do
-      if k:sub(1, 5) == "rule_" then
-        waf.set_rule(k, "disabled")
-      end
-    end
+  local told, wider
+  engine.says(function(q) if told then wider = q.budget else told = q end return {} end)
+  local body = '{"pad":"' .. string.rep("a", 40000) .. '"}'
+  for ct, want in pairs({
+    ["application/json"] = 32768, ["application/vnd.api+json"] = 32768, ["text/plain"] = 2048, [""] = 2048,
+    ["application/x-www-form-urlencoded"] = 8192, ["multipart/form-data; boundary=x"] = 16384, ["text/xml"] = 16384,
+  }) do
+    told, wider = nil, nil
+    waf.check({ uri = "/", args = string.rep("x=1&", 2500), method = "POST", ip = "1.2.3.4", headers = { ["content-type"] = ct }, body = body })
+    -- and once more with all that cfm.lua holds, where that is more (body_scan_wide)
+    check(wider == (want < 32768 and 32768 or nil), "asked again of " .. ct .. ": " .. tostring(wider))
+    check(told.budget == want and told.body == body and #told.query == 10000, "the engine is told " .. want .. " of " .. ct .. ": " .. tostring(told.budget))
   end
-
-  -- Sanity: with json budget at 32KB the marker must be reachable.
-  disable_all_rules()
-  waf.set_rule("rule_php_wrappers", "block")
-
-  local filler  = string.rep("a", 2500)
-  local payload = '"f":"php://input"'
-  local body    = '{"pad":"' .. filler .. '",' .. payload .. '}'
-
-  local hit, _reason, _ttl, action = waf.check({
-    uri     = "/",
-    args    = "",
-    method  = "POST",
-    ip      = "1.2.3.4",
-    headers = { ["content-type"] = "application/json" },
-    body    = body,
-  })
-
-  check(hit == true,        "json body > 2KB php-wrapper: hit expected")
-  check(action == "block",  "json body > 2KB php-wrapper: action=block expected, got " .. tostring(action))
-
-  -- Negative control: same payload, but Content-Type that maps to "other"
-  -- (2048 budget). The marker now sits past the cap and must NOT be seen.
-  disable_all_rules()
-  waf.set_rule("rule_php_wrappers", "block")
-
-  local hit2, _r2, _t2, action2 = waf.check({
-    uri     = "/",
-    args    = "",
-    method  = "POST",
-    ip      = "5.6.7.8",
-    headers = { ["content-type"] = "text/plain" },
-    body    = body,
-  })
-
-  check(hit2 == false,    "text/plain body > 2KB php-wrapper: must NOT hit (other budget=2048)")
-  check(action2 == nil,   "text/plain body > 2KB php-wrapper: action=nil expected, got " .. tostring(action2))
+  engine.says({})
 end
 
 -- ── Test 7: normalize() fast path is semantically identical ──────────────────
@@ -200,136 +164,10 @@ do
     { input = "%2541",                 want = "a",                  label = "double-encoded A" },
   }
   for _, c in ipairs(cases) do
-    -- Use util.normalize indirectly: util.scan_str(uri="", args=input) calls
-    -- normalize(cap(input, budget)). For these short inputs cap is a no-op.
-    local got = util.scan_str("", c.input)
-    -- scan_str prepends "?" between uri and args, so input becomes "?<c.input>".
-    local want = "?" .. c.want
+    local got, want = util.normalize(c.input), c.want
     check(got == want,
       "normalize semantics " .. c.label .. ": got=" .. tostring(got) .. " want=" .. tostring(want))
   end
-end
-
--- ── Test 8: pre-cap before concat keeps end-to-end semantics ─────────────────
--- Body of 1MB followed by a php:// marker beyond the json budget cap. The
--- marker MUST NOT be visible regardless of optimisation, because cap() still
--- enforces the final ceiling. This guards against an off-by-one in the
--- pre-cap path letting truncated bytes leak through.
-do
-  local function disable_all_rules()
-    local snap = waf.get_config()
-    for k, _ in pairs(snap) do
-      if k:sub(1, 5) == "rule_" then
-        waf.set_rule(k, "disabled")
-      end
-    end
-  end
-
-  disable_all_rules()
-  waf.set_rule("rule_php_wrappers", "block")
-
-  -- 35KB filler (past json budget=32768), then a php:// marker at the very end.
-  local filler  = string.rep("a", 35000)
-  local body    = '{"pad":"' .. filler .. '","f":"php://input"}'
-
-  local hit, _r, _t, action = waf.check({
-    uri     = "/",
-    args    = "",
-    method  = "POST",
-    ip      = "1.2.3.4",
-    headers = { ["content-type"] = "application/json" },
-    body    = body,
-  })
-
-  check(hit == false,    "pre-cap: marker past budget must NOT be visible (got hit=" .. tostring(hit) .. ")")
-  check(action == nil,   "pre-cap: action=nil expected, got " .. tostring(action))
-
-  -- Now move the marker into-budget (body around 30K) — must hit, confirming
-  -- the pre-cap doesn't accidentally truncate too aggressively.
-  disable_all_rules()
-  waf.set_rule("rule_php_wrappers", "block")
-  local in_budget_body = '{"pad":"' .. string.rep("a", 30000) .. '","f":"php://input"}'
-  local hit2, _r2, _t2, action2 = waf.check({
-    uri     = "/",
-    args    = "",
-    method  = "POST",
-    ip      = "5.6.7.8",
-    headers = { ["content-type"] = "application/json" },
-    body    = in_budget_body,
-  })
-  check(hit2 == true,        "pre-cap: marker within budget MUST be visible")
-  check(action2 == "block",  "pre-cap: action=block expected, got " .. tostring(action2))
-end
-
--- ── Test 9: a padded query string must NOT evict the POST body (audit F09) ────
--- get_norm_ab now caps args and body INDEPENDENTLY. Before the fix it did
--- cap(args .. "&" .. body, budget) with args first, so a query string padded to
--- the budget pushed the body — and any body-borne payload — out of every
--- body-aware rule's scan surface (php_wrappers here, but also ssrf/sqli/…).
-do
-  local function disable_all_rules()
-    local snap = waf.get_config()
-    for k, _ in pairs(snap) do
-      if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
-    end
-  end
-
-  -- urlencoded budget = 8192; pad the query past it. The php:// marker lives in
-  -- the (short) body, so only a body that survives the cap can be seen.
-  local padded_args = string.rep("x=1&", 2500)   -- ~10 KB, well over 8192
-  local body        = "f=php://input"
-
-  -- Baseline: short args, marker in body → seen (works before and after the fix).
-  disable_all_rules(); waf.set_rule("rule_php_wrappers", "block")
-  local hit0 = waf.check({
-    uri = "/", args = "a=1", method = "POST", ip = "1.1.1.1",
-    headers = { ["content-type"] = "application/x-www-form-urlencoded" }, body = body,
-  })
-  check(hit0 == true, "F09 baseline: php:// in body with short args must hit")
-
-  -- The bug case: a query padded past the budget must NOT evict the body.
-  -- Pre-fix this returned hit=false (body truncated away); post-fix it hits.
-  disable_all_rules(); waf.set_rule("rule_php_wrappers", "block")
-  local hit1, _r9, _t9, action1 = waf.check({
-    uri = "/", args = padded_args, method = "POST", ip = "2.2.2.2",
-    headers = { ["content-type"] = "application/x-www-form-urlencoded" }, body = body,
-  })
-  check(hit1 == true,       "F09: padded query must NOT evict the body php:// (got hit=" .. tostring(hit1) .. ")")
-  check(action1 == "block", "F09: action=block expected with padded args, got " .. tostring(action1))
-
-  -- Cross-budget: JSON budget (32768) — pad the query past it, php:// in the body.
-  disable_all_rules(); waf.set_rule("rule_php_wrappers", "block")
-  local json_pad = string.rep("x=1&", 8500)   -- ~34 KB, over the 32768 json budget
-  local jhit = waf.check({
-    uri = "/", args = json_pad, method = "POST", ip = "3.3.3.3",
-    headers = { ["content-type"] = "application/json" }, body = '{"f":"php://input"}',
-  })
-  check(jhit == true, "F09 (json budget): padded query must NOT evict the body php://")
-
-  -- Second detector: body-borne SQLi via get_norm_ab must survive a padded query.
-  disable_all_rules(); waf.set_rule("rule_sqli", "block")
-  local shit, sreason = waf.check({
-    uri = "/", args = padded_args, method = "POST", ip = "4.4.4.4",
-    headers = { ["content-type"] = "application/x-www-form-urlencoded" },
-    body = "q=1 UNION SELECT username,password FROM users",
-  })
-  check(shit == true and sreason == "WAF_SQLI",
-    "F09 (sqli): padded query must NOT evict a body-borne UNION SELECT (got hit=" .. tostring(shit) .. " reason=" .. tostring(sreason) .. ")")
-
-  -- Separate scan surface: detect_crlf_injection builds its own args&body string
-  -- (rule 605) and had the same args-first eviction — now capped independently.
-  disable_all_rules(); waf.set_rule("rule_crlf_injection", "block")
-  local crlf_pad = string.rep("x=1&", 600)   -- ~2.4 KB, over max_scan_len 2048
-  local chit, creason = waf.check({
-    uri = "/", args = crlf_pad, method = "POST", ip = "6.6.6.6",
-    headers = { ["content-type"] = "application/x-www-form-urlencoded" },
-    -- lowercase header name: detect_crlf_injection matches case-sensitively
-    -- (that case gap is a separate finding, F34); here we only assert the body
-    -- survives a padded query.
-    body = "u=x\r\nset-cookie: evil=1",
-  })
-  check(chit == true and creason == "WAF_CRLF:CRLF_SET_COOKIE",
-    "F09 (crlf): padded query must NOT evict a body-borne CRLF injection (got hit=" .. tostring(chit) .. " reason=" .. tostring(creason) .. ")")
 end
 
 -- ── Test 10 (F08): the cfm.lua body reader must not truncate below the WAF's

@@ -14,7 +14,7 @@ defence-in-depth across five layers, from the HTTP edge down to the kernel:
 | Layer | What it does | Code |
 |---|---|---|
 | **Challenge engine** | interactive proof-of-work / JS challenge | `internal/webdetector`, `configs/lua/cfm_clearance.lua` |
-| **WAF** | OWASP-inspired request filtering, in-path via edge proxy | `configs/lua/cfm_waf.lua`, `internal/webdetector` |
+| **WAF** | OWASP-inspired request filtering, in-path via edge proxy | `configs/cfm-waf.rules` (what a rule matches, run by cfm-edge's engine), `configs/lua/cfm_waf.lua` (what is done with a hit), `internal/webdetector` |
 | **Web detector** | log-driven L7 behavioural scoring → block/challenge | `internal/webdetector`, `internal/detectors` |
 | **nftables firewall** | L3/L4 enforcement, autoblock, rate/conn limits | `internal/firewall` (`nft/` exec + `nftlib/` netlink) |
 | **cfm-lsm** | CO-RE BPF LSM behavioural detection at syscall boundary | `internal/lsm` |
@@ -509,6 +509,12 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     the same way);
   - the `webdetector` `ClientRepeatPath` (`/var/lib/cfm/client_repeat.bin`, the
     same way);
+  - the `webdetector` `SiteCacheHistoryPath` and `SiteCacheGainPath`
+    (`/var/lib/cfm/site_cache_history.json.gz`, `site_cache_gain.json.gz`, the
+    same way);
+  - the edge tables (`/var/lib/cfm/edge-tables.bin`, `internal/edgetables`):
+    written by a serving bridge under `defaultStateDir`, so `SetDefaultDirsForTest`
+    moves it.
   - the `takeover` `HistoryPath` (`/var/lib/cfm/account_takeover.json`, set by
     its own and the detectors `TestMain`: the section is built in, so a
     manager test runs it).
@@ -602,6 +608,16 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
   case 11.
 
 ### WAF false positives — never "done"
+**A rule's mode, its tags' modes and its held ban stand once, in
+`configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
+there and run `make waf-modes`. **No rule has a Lua any more** (since 2026-12-29;
+`edge-native/0008-waf-request-rules` and `0010` to `0014`): what a rule matches stands in that file
+alone, its cases by hand in cfm-edge's `modules/cfm_waf/tests`, and the Lua tests here take
+`waf_engine_stub.lua` for the engine. `cfm_waf.lua` holds what is done with a hit: each rule's site
+(`said[<id>]` for phase `request`, `in_body[<id>]` for phase `body`), the order, modes, excludes,
+held bans and the gates only the host can answer. Without the engine no rule runs; for an uploaded
+file without `cfm_body on`, few do.
+
 The WAF needs continuous tuning against real apps (Joomla K2 / elFinder
 `cmd=<verb>`, `/.well-known/` DCV, WP migration-plugin imports tripping 402).
 For an import that trips 402 the remedy is an operator-side temporary
@@ -725,14 +741,14 @@ family/rule arming table and the decision records:
   hit whose action != `block`). Never key autoblock on reason family alone: a
   family spans tiers (`WAF_RCE`, `WAF_BACKDOOR` mix block with challenge_v2 /
   logonly rules), so family-only keying bans lower-tier recon. Which families
-  can fire is the Go registry (`DefaultMode: "block"` in `waf_rule_ids.go`),
+  can fire is the Go registry (`WAFRule.Blocks`, from `configs/cfm-waf.rules`),
   never a hand-kept list; the rendered `[waf_security]` template derives from
   it.
 - **Adding a block-tier rule to a family SILENTLY arms its autoblock**: the
   default is `1 iff WAFFamilyHasBlockRule(fam)`, and existing
   `/etc/cfm/detectors.conf` files inherit it on upgrade. When you promote a
   rule to `block`, decide the autoblock intent in the SAME change: arm, hold
-  the rule (`HoldAutoblock` on its `WAFRule`, the default for its `RULE_<id>`
+  the rule (`"hold": true` in `configs/cfm-waf.rules`, the default for its `RULE_<id>`
   key, so it reaches configs that predate the rule), or hold the family
   (`heldAutoblockFamilies`). Arming a newly block-promoted family is a
   deliberate opt-in after its own burn-in. Block tier is also what the
@@ -768,7 +784,7 @@ family/rule arming table and the decision records:
   /64, in its own set `block_v6_clients`; the kernel L3/L4 autoblock stays per
   address, its source can be spoofed) and hands the element they return to
   `edgeban.BanElem`; an unblock also calls `firewall.RemoveClientNet` and
-  `ttlban.ForgetClient`. The edge checks its copy (`cfm_edgeban.lua`) at cfm.lua
+  `ttlban.ForgetClient`. The edge checks its copy (`cfm_edgeban.lua`, from the file of `edge_tables.go`) at cfm.lua
   Step 0e, before every exemption but the static IP/CIDR bypass: **a new
   exemption step goes AFTER it**, or a banned proxied client walks through.
   `[webdetector] EDGE_BAN_MODE` = `enforce` (default) | `log`; kill switch
@@ -815,32 +831,37 @@ Per-CVE in-path detectors live in the `10000+` rule-id band and emit
 `WAF_CVE:CVE_<year>_<suffix>:PRODUCT:TAG`, which the notifier turns into a
 `WAF/CVE-YYYY-NNNN` alert (`cveFromReason`). **Read `WAF_CVE.md` before
 adding one** (as-built table, "CVE hunting" recipe, backlog, design
-decisions, the body burn-in's `BURNIN_ENFORCE_IDS`).
+decisions).
 - **Never write a CVE signature from memory.** The assistant's knowledge
   cutoff predates most target CVEs — get the exact method/endpoint/marker from
   a public PoC, the vendor patch, NVD references, or operator-supplied
   logs/captures. A param *name* legit traffic also sends is not exact enough.
+- **What a CVE rule matches is cfm-edge's native engine's alone** since 2026-12-29: no Lua detector
+  (`edge-native/0013-waf-cve-rules`). A new one is a rule in `configs/cfm-waf.rules`, as data where the
+  engine's operators say it, or with a check in cfm-edge's `modules/cfm_waf` (Rust), which every node
+  has to run first; here it gets its id, its mode, a line in `RULES` of
+  `cfm_waf_native_request.lua` and its site in `check()`. `WAF_CVE.md` §7 has the steps.
 - **`WAF_CVE` is armed by default** (`CVE = 1`): an un-armed family is dropped
   by `wafsec` before the sink, so `CVE = 0` would notify nothing. Hold a
   lower-confidence CVE rule per rule (`RULE_<id> = 0` / `HoldAutoblock`), not
   the family. (`WAF_WEBSHELL` is armed too: exempt a benign `/c99.php` scanner
   with `ALLOW_UA_CONTAINS`/`ALLOW_NETS` or hold `RULE_413 = 0` rather than
   un-arming the family.)
-- **Lua↔Go id AND mode parity are enforced.** A new `10xxx` id needs matching
+- **Lua↔Go id parity is enforced, and a mode stands once.** A new `10xxx` id needs matching
   entries in `configs/lua/cfm_waf.lua` `RULE_IDS` **and**
   `internal/webdetector/waf_rule_ids.go` (`TestWAFRuleIDs_LuaParity`), plus
-  positive+negative Lua tests. A promotion/demotion edits the Lua CFG default
-  **and** the Go `DefaultMode` in the same change
-  (`TestWAFRuleIDs_DefaultModeLuaParity`): the Lua CFG is what runs, but
-  `DefaultMode == "block"` is the `waf_security` arming source.
-- Key the detector on the exact endpoint/marker, reuse hardened helpers
-  (`detect_upload_content`, not a raw `<?php` scan), and decide autoblock
-  intent in the same change. **A rule keyed on a request FIELD reads it through
-  `php_request_fields`** (`cfm_waf_detectors.lua`), never a hand-rolled split:
-  a field the edge reads differently from PHP is a bypass. Change that reader
-  only with `scripts/tests/php_request_fields_oracle.py check` passing against
-  a real PHP (`php -S` runs the same rfc1867.c as php-fpm), then `record` the
-  CI fixture.
+  positive+negative cases in cfm-edge's `modules/cfm_waf/tests` and its tags in
+  `cfm_waf_engine_alone_test.lua`. A promotion/demotion edits `mode` / `modes` / `hold` of
+  the rule in `configs/cfm-waf.rules`, then `make waf-modes` writes the Lua's and Go's
+  copies (`TestWAFModesAreTheRulesFiles`); never edit those, nor write a default in
+  `cfm_waf.lua`. `mode: block` is the `waf_security` arming source.
+- Key the rule on the exact endpoint/marker, reuse the engine's hardened checks
+  (its upload rules' `php.rs` / `names.rs`, not a raw `<?php` scan), and decide autoblock
+  intent in the same change. **A rule keyed on a request FIELD reads it as PHP registers it**:
+  `fields.rs` in cfm-edge (`Field`, `Req::each`), never a hand-rolled split: a field the edge reads
+  differently from PHP is a bypass. The Lua has no reader since 2026-12-30
+  (`edge-native/0017-php-field-reader`): it asks the engine (`cfm_waf_native_request.lua`: `fields`,
+  `upload_words`). Change the reader only with cfm-edge's `make test-rust` passing, which compares it with a real PHP.
 
 ### Concurrency / process lifecycle
 - When spawning subprocesses or background refreshers, ensure reaping, bounded
@@ -894,7 +915,7 @@ PROXY's handshake, so `cfm_tlsfp.value()` returns no fingerprint for it.
 Likewise origin is never innocence and datacenter-ASN alone never drives an
 adverse decision. The ONE fingerprint enforcement path is the
 **operator-armed** per-fingerprint policy: cfm-web `fingerprint_policies` →
-agent pull → `fppolicy.go` → `/nginx/fppolicy` → `cfm.lua` Step 0c (`deny`
+agent pull → `fppolicy.go` → the edge tables (`edge_tables.go`, cfm-edge) → `cfm.lua` Step 0c (`deny`
 403s pre-clearance; challenge tiers are a floor for uncleared clients); the
 panel ports enforce an armed `deny` too (`cfm_panel.lua` step 2f,
 `PANEL_FP_POLICY_MODE`, default enforce) while challenge-tier fingerprints
@@ -905,7 +926,7 @@ Since 2026-12-15 they take `deny` too (operator decision: an EMERGENCY lever
 from cfm-web, always with an expiry; a deny is a decision-path block that no
 per-IP entry, solved-ok state or exemption softens, and a cleared client meets
 it at `cfm.lua` Step 2b, only while a client deny is armed. The edge matches a
-deny itself first (`cfm_client_deny.lua`, from the daemon's list;
+deny itself first (cfm-edge, from the daemon's file, `cfm_tables.lua`;
 `EDGE_CLIENT_DENY`, default `enforce` since 2026-12-25) and in any doubt asks
 the daemon, at Step 2b through `/nginx/ippolicy`; it also refuses the panel ports' logins, and its
 403s, logged `up=cfm_block_policy`, are skipped by the 403 counters,
@@ -1023,21 +1044,28 @@ cPanel — every rule here exists because of that. Design + as-built:
   keyspace (`gc<gen>|…`, `ngx.ctx.cfm_micro_class`), so a page stored for a
   crawler never reaches a visitor. `cfm_micro_entry_structure_test.lua` pins
   all three entries.
+- **A trial never stores** (`trial_since`; runbook §7a): cfm-edge answers no to
+  every page of it, `trial` where it would be yes, and the daemon counts
+  (`site_cache_gain.go`). The candidates' own numbers are an upper bound from the
+  log line, which has no cookies: never present them as what a site would get.
 - **Tier A's static recipe/TTL are labels.** The static locations follow the
   origin's Cache-Control/Expires with a 1 h fallback; don't document or
-  promise a static TTL the edge doesn't apply. Micro TTL snaps to
-  MICRO_BUCKETS {5,10,30,60,90,120,300}s; the guard pins the Lua list to the
-  conf zones/locations.
-- **Go↔Lua parity via a generated fixture.** `site_cache_edge_parity_test.go`
-  renders `scripts/tests/fixtures/site_cache_edge_parity.lua` for the real
-  `cfm_cache.lua`. Regenerate with `-update-edge-parity` and REVIEW the diff —
-  a changed key is a behaviour change, not fixture noise.
+  promise a static TTL the edge doesn't apply. A micro TTL is any from 5 s to
+  24 h, set on the stored answer by cfm-edge (`cfm_cache_keep`);
+  the four zones are tiers by `inactive`, and the guard pins them to
+  MICRO_BUCKETS.
+- **The rules are cfm-edge's (2026-12-29), and so are the policies at the edge.** Which request may come from a copy,
+  what may be stored, for how long, which `Set-Cookie` lines go: its `cfm_cache` crate (`NATIVE-CACHE.md` there), by the file
+  `edge_cache.go` writes. `cfm_cache.lua` only asks and acts; never put a rule back into it. A rule changes in cfm-edge with its
+  cases in `scripts/tests/fixtures/site_cache_cases.txt`; both repositories hold the same file (cfm-edge's CI compares it with
+  this one's main: merge here first). `TestEdgeCacheFixture` writes the policy file's fixture (`-update-edge-parity`; REVIEW the diff,
+  a changed key is a behaviour change).
 - **The cfm-admin page model is a pinned copy.** `site-cache-model.js`
   mirrors the daemon's host / TTL / recipe / cookie rules and the edge's
-  bucket snapping; `site-cache-model.test.js` and
+  reading of a TTL; `site-cache-model.test.js` and
   `scripts/tests/fixtures/site_cache_ui_parity.txt` (run against the daemon's
-  set path and `parseCacheTTL`, and `cfm_cache.lua`) tell you when the page
-  must follow a rule, recipe or bucket change. The page's saves are merge
+  set path and `parseCacheTTL`) and `site_cache_cases.txt` tell you when the page
+  must follow a rule, recipe or TTL change. The page's saves are merge
   patches carrying only what the operator decided; never make one resend the
   whole form (it silently reverted concurrent changes and switched caching
   off).
@@ -1068,19 +1096,15 @@ cPanel — every rule here exists because of that. Design + as-built:
   response, never in the stored copy, so each visitor gets their own back
   (design §5.5.1). Any other edge Set-Cookie must go through
   `append_set_cookie` too, or it keeps the response unstorable. A node can run
-  new Lua with an old conf: keep the old-conf fallbacks in `cfm_cache.lua`
-  (no `$cfm_edge_sc` = Step 2b stays out of micro). Cookie list: runbook;
+  new Lua with an old conf: `$cfm_micro_max` says its tiers, and with others no page is
+  cached. Cookie list: runbook;
   details: design doc.
-- **`SITE_CACHE = 0` freezes each worker's policy table** (no feed poll while
-  off). Incident procedure: purge, reload the edge WHILE the switch is still
-  0, then restore it (runbook §8); reloading after the restore leaves a
-  window of the old generation.
+- **Incident:** `SITE_CACHE = 0`, purge, `SITE_CACHE = 1` (runbook §8); a purge reaches the edge in ~2 s, whatever the switch says.
 - **`detectors.conf` edits apply without a reload** (the manager polls it).
   SIGHUP ends the daemon (its only handler saves the TTL bans and the traffic
   mix, then re-raises),
   so `systemctl reload cfm` restarts it (systemd `Restart=always`). A config
-  reload builds a new webdetector Engine, which empties the in-memory Site
-  Cache stats view; it follows any save (a file's mtime, size or inode) and
+  reload builds a new webdetector Engine; it follows any save (a file's mtime, size or inode) and
   the rotation of a tailed detector log (inode).
 
 ---
@@ -1137,6 +1161,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Site Cache (per-vhost edge caching): design + as-built / operating it | `docs/site-cache-design.md` · `docs/site-cache-runbook.md` |
 | Vhost lockdown (no client exemption on a manual vhost challenge: crawler storms) | `docs/vhost-lockdown.md` |
 | Proxied-client IP filter (fleet feeds, local bans and allows for clients behind Cloudflare) | `docs/proxied-ipfilter.md` |
+| NOBAN feeds (never banned or challenged per IP automatically, no port opened; `internal/proxyipfilter`) | `docs/noban-feeds.md` |
 | IPv6 fragment guard (CVE-2026-139281 mitigation without a reboot: `ip6 cfm_frag6_guard`, `FRAG6_GUARD`) | `docs/frag6-guard.md` |
 | Imunify360 vs CFM: what Imunify catches that CFM does not (measured on earth; status of each gap) | `docs/imunify360-gap-analysis.md` (WebShield included) |
 | PHP runtime defense (CFM-managed Snuffleupagus; CFM writes no PHP extension of its own) | `docs/roadmaps/php-runtime-defense.md` |

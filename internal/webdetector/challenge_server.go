@@ -7,6 +7,7 @@ import (
 	"cfm/internal/tlsfp"
 	"cfm/internal/uaplausible"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -625,7 +626,7 @@ type ChallengeSolve struct {
 	// stack with its own, so it is never a reject tell on its own
 	// (docs/challenge.md §10, h2fp / N3).
 	H2FP string
-	// TLSRTT / TCPFP are cfm-edge's $cfm_tls_rtt and $cfm_tcpfp
+	// TLSRTT / TCPFP are cfm-edge's $cfm_tls_rtt and $cfm_syn
 	// (tlsfp.Print, cfm_tlsfp fields 11 and 12): the handshake's round trip
 	// through TLS and through TCP, and the client's TCP SYN. SHADOW, like the
 	// JA4: written as tls_rtt= / tcpfp= by JA4Suffix and nowhere else. A relay
@@ -741,7 +742,7 @@ type ChallengeSolve struct {
 	V2ConfirmShadow string
 	// ConfirmArm names the armed cfm-web policy that asked this solve for the
 	// click ("Challenge + click", policyConfirmArm): tls / ip / country / asn,
-	// "" when none did. Rendered v2_confirm_arm= on the result=v2_confirm line
+	// or waf for a rule at challenge_click; "" when none did. Rendered v2_confirm_arm= on the result=v2_confirm line
 	// and, after a click, next to v2_confirm=clicked on the solve line and row.
 	ConfirmArm string
 	// ConfirmFallback marks a confirm asked by the Rung-1 reject fallback
@@ -1319,10 +1320,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// below consumes this same answer, and the solve line renders it,
 			// so "did the teeth cover this solve" cannot be read two ways.
 			v2Grain, v2Via = challengeV2ArmGrainVia(fp.ID, ipStr, host, scope)
-			// The policy that asks for the click ("Challenge + click"),
-			// web scope only; read by the fallback and the confirm step.
+			// The policy ("Challenge + click") or the WAF rule
+			// (challenge_click) that asks for the click, web scope only; read by the fallback and the confirm step.
 			if scope == "web" {
-				armClick = policyConfirmArm(fp.ID, ipStr)
+				armClick = confirmArm(fp.ID, ipStr)
 			}
 		}
 
@@ -1588,7 +1589,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// (X-CFM-Click), so a farm's one scripted key or pointer event no
 		// longer carries it through. A verified good bot is spared as on
 		// every confirm, except under a fingerprint arm (strict, like the
-		// fingerprint grain).
+		// fingerprint grain) or a WAF rule's (a mark is strict too).
 		// (armClick is resolved with the grain, above.)
 		if v2On {
 			switch {
@@ -1633,7 +1634,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
 			case (armClick != "" || confirmRequired(solve, hsSig)) &&
-				(armClick == "tls" || !confirmGoodBot(r.Context(), solve)):
+				(armClick == "tls" || armClick == "waf" || !confirmGoodBot(r.Context(), solve)):
 				solve.ConfirmArm = armClick
 				bookOutcome(outcomeAsked, &solve, hsSig, verifyAt)
 				setNoStore(w.Header())
@@ -2422,6 +2423,8 @@ func (s *ChallengeServer) rlFirewallBlock(ip net.IP, kind int) {
 	// Never shortens a longer block; an IPv6 client is banned as its /64.
 	if elem, _, err := firewall.ExtendClientBlock(s.fw, ip, ttl); err == nil {
 		edgeban.BanElem(elem, &ttl, "challenge_selfprotect")
+	} else if errors.Is(err, firewall.ErrNoBan) {
+		logging.LogfCHALLENGES("[challenge_selfprotect] ip=%s not banned: %v", logToken(ipStr), err)
 	}
 }
 
@@ -2554,6 +2557,9 @@ func (s *ChallengeServer) abuseObserve(ipStr string, host, uri string, status in
 			// Never shortens a longer block; an IPv6 client is banned as its /64.
 			if elem, _, err := firewall.ExtendClientBlock(s.fw, ip, ttl); err == nil {
 				edgeban.BanElem(elem, &ttl, "challenge_abuse")
+			} else if errors.Is(err, firewall.ErrNoBan) {
+				logging.LogfCHALLENGES("[challenge_abuse] ip=%s not banned: %v", logToken(ipStr), err)
+				return
 			}
 		}
 	}

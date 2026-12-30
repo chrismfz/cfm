@@ -94,8 +94,8 @@ func TestNativeFPFinding(t *testing.T) {
 	}
 }
 
-// The two layouts of a SYN (edgenative.SYN): counted in the line once $cfm_syn
-// comes, a warning when they are not alike.
+// The connections with the client's SYN and without (edgenative.SYN): in the
+// line, and a warning when many come without.
 func TestNativeFPFindingSYN(t *testing.T) {
 	oAsk, oPorts := edgeHealthGeoAsk, edgeHealthCertPorts
 	t.Cleanup(func() { edgeHealthGeoAsk, edgeHealthCertPorts = oAsk, oPorts })
@@ -105,18 +105,26 @@ func TestNativeFPFindingSYN(t *testing.T) {
 		err := json.Unmarshal([]byte(`{"native":{"v":1,"fp":{"state":"on","tuple":true}},"fp_seen":{"seen":160,"tuple":{"seen":160}}}`), &st)
 		return st, err
 	}
-	const linux, win = "mstnw/64240/1460/7/57/d", "mnwnns/64240/1460/8/120/d"
-	for _, x := range []struct{ older, syn, sev, text string }{
-		{linux, "", "ok", `"older_only":`},
-		{linux, linux, "ok", "SYNs read alike in both layouts"},
-		{linux, win, "warn", "$cfm_syn said something else"},
+	see := func(n int, syn bool) {
+		for range n {
+			edgenative.SYN.See(syn, true)
+		}
+	}
+	for _, x := range []struct {
+		n         int
+		syn       bool
+		sev, text string
+	}{
+		{100, true, "ok", "connections with the client's SYN "},
+		{49, false, "ok", "without 49"},
+		{1, false, "warn", "without the client's SYN"},
+		{2000, true, "ok", "without 50"},
 	} {
-		edgenative.SYN.See(x.older, x.syn)
+		see(x.n, x.syn)
 		var sev severityTracker
 		f := nativeFPFinding(context.Background(), "cfm-edge", &sev)
-		b, _ := json.Marshal(f)
-		if f["severity"] != x.sev || !strings.Contains(string(b), x.text) {
-			t.Errorf("%s / %s: %s, want %s with %q", x.older, x.syn, b, x.sev, x.text)
+		if f["severity"] != x.sev || !strings.Contains(f["summary"].(string), x.text) {
+			t.Errorf("%d %v: %v %v, want %s with %q", x.n, x.syn, f["severity"], f["summary"], x.sev, x.text)
 		}
 	}
 }

@@ -360,7 +360,8 @@ on its address), always the whole /64 for a ban, with no per-node switch.
     `ignore_v6_nets`, `IGNORE_IPS` / `IGNORE_NETS`), or a trusted proxy's
     range (`trusted_proxies.conf`, loaded before the TTL restore: a
     detector that saw a proxy's own address must not ban the proxy's /64),
-    since nft accepts none of those before its drops; an allowed address or
+    since nft accepts none of those before its drops; an address on a `NOBAN`
+    feed (`docs/noban-feeds.md`); an allowed address or
     network (the manual allow sets, read per ban, and the fleet whitelist
     from the edge ban store's last read): nft would still accept it, but the
     edge never answers a /64 an allow touches and the restore drops one, so
@@ -491,9 +492,9 @@ on its address), always the whole /64 for a ban, with no per-node switch.
   - Not grouped: the cPanel plugin's auth-failure deny (the plugin calls
     the API from loopback, so it never sees the client's address).
 - **Counters (edge Lua: done):** the traffic-rule throttle (`tr|`, the
-  429), the auth-endpoint burst (rule 501, `auth|w|`, and its one
-  resumed-login pass a window, `abrs|`), the `wp-login.php` HEAD probe
-  (`authwph|w|`) and the XML-RPC POST burst (rule 512, `xmlrpc|w|`) key on
+  429), the auth-endpoint burst (rule 501, and its one
+  resumed-login pass a window, `abrs|`), the `wp-login.php` HEAD probe (502)
+  and the XML-RPC POST burst (rule 512; cfm-edge counts all three) key on
   `cfm_selfip.count_key`: an IPv6 client's /64 (`cfm_ipkey.client`), the
   address where the /64 holds this node's own address or an `IGNORE_IPS` /
   `IGNORE_NETS` entry (the daemon's `firewall.CountKey`, with the guards the
@@ -504,9 +505,8 @@ on its address), always the whole /64 for a ban, with no per-node switch.
   The /64s of the self and `IGNORE_IPS` addresses are worked out once per
   reload of their files (every 30 s per worker), so a counted request costs
   a lookup and a pass over the `IGNORE_NETS` IPv6 ranges (~6 µs measured,
-  whatever the lists' size; IPv4 ~25 ns). A force unblock of any address
-  of a grouped /64, or of its network address, frees its throttle
-  (`cfm_purge`); in a guarded /64 the address's own.
+  whatever the lists' size; IPv4 ~25 ns). A force unblock does not
+  clear a throttle that cfm-edge counts (since 2026-12-29): it ends within 10 s.
 - **Still per address:**
   - the kernel nft meters (`pps_v6`, `syn_v6`, `new_v6`, `icmp6`, port flood,
     connlimit `ct count`): they count packets whose source can be spoofed,

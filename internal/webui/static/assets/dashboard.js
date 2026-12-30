@@ -199,7 +199,7 @@ const el = {
   }
 
   // A WAF mode as a theme pill (the colours follow light and dark themes).
-  const MODE_TONES = { block: 'danger', challenge: 'warn', challenge_v2: 'v2', logonly: 'info', disabled: '' };
+  const MODE_TONES = { block: 'danger', challenge: 'warn', challenge_v2: 'v2', challenge_click: 'v2', logonly: 'info', disabled: '' };
 
   function modeBadge(mode) {
     const tone = MODE_TONES[mode] ?? '';

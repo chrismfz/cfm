@@ -6,7 +6,7 @@
 // engine leaves out a rule written for a newer one, and an engine 1 names the
 // wrong reason for it (it checks for unknown fields before engine_min), in a
 // line nginx may cut. A rule with engine_min above the engine's is left out as
-// expected, and its Lua twin decides; any other rule left out is a problem.
+// expected, and does not run; any other rule left out is a problem.
 //
 // Two readers: `cfm edge waf on` (internal/edgecli), against the load line
 // `cfm-edge -t` prints, and edge_health's waf-native-rules
@@ -176,6 +176,8 @@ func (r Rules) LoadProblem(out []byte) (problem string, newer []int) {
 		return "the engine left rules out: not_loaded=" + strings.Join(bad, ","), newer
 	case loaded != len(must):
 		return fmt.Sprintf("engine %d loaded %d rules, and %d of the file's are for it", engine, loaded, len(must)), newer
+	case len(must) == 0 && len(newer) > 0:
+		return fmt.Sprintf("no rule of the file is for this cfm-edge (engine %d): upgrade cfm-edge", engine), newer
 	case loaded == 0:
 		return "the engine loaded no rule", newer
 	}

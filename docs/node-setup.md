@@ -76,7 +76,8 @@ DNAT accepts are scoped `ct status dnat` rules.
 **The lists:**
 
 - `cfm.blocklists`: the shipped file has `MYALLOW` on and `MYBLOCK`
-  **commented out**; uncomment it for the fleet blacklist.
+  **commented out**; uncomment it for the fleet blacklist. `MYNOBAN` (the
+  fleet ignore list, [`noban-feeds.md`](noban-feeds.md)) is commented out too.
 - `cfm.allow` / `cfm.dyndns`: the management hosts (cfm-web's own address
   is allowed automatically from `API_URL`).
 
@@ -163,6 +164,11 @@ Check from another host: a few sites over http and https, the panel ports
 Body facts (rules 418 / 419) come on by themselves at the next CFM package
 deploy with the edge running (`cfm edge body default`); to have them now:
 `cfm edge body on` (`docs/edge-body-facts.md`).
+
+cfm-edge's native engine decides the WAF's rules, on by default too:
+`install-edge.sh` and every package deploy run `cfm edge waf default`, which
+leaves an operator's `cfm edge waf off` alone. Check: `cfm edge waf`, and
+`waf-native-rules` in `cfm edge check`.
 
 The country and the ASN at the edge come from cfm-edge's own table, on by
 default: `install-edge.sh` and every package deploy run `cfm edge geo default`,

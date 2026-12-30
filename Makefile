@@ -77,7 +77,7 @@ CGO_ENABLED ?= 0
 # -------------------------------
 # Phony targets
 # -------------------------------
-.PHONY: help setup update build run clean git clean-deb clean-rpm distclean check-cli-transport lua test-lua test-js waf-corpus waf-corpus-gotestwaf verify-bpf-bindings
+.PHONY: help setup update build run clean git clean-deb clean-rpm distclean check-cli-transport lua test-lua test-js waf-modes verify-bpf-bindings
 
 # -------------------------------
 # Help
@@ -138,11 +138,8 @@ test-lua: ## Run Lua unit tests under scripts/tests/*_test.lua
 		echo "✅ Lua tests passed."; \
 	fi
 
-waf-corpus: ## Run BlazeHTTP's labelled corpus through the in-path WAF (fetches it; ARGS="--out f.tsv --baseline g.tsv")
-	@scripts/waf_corpus/blazehttp.sh $(ARGS)
-
-waf-corpus-gotestwaf: ## Run GoTestWAF's evasion cases (encoders x placeholders) through the in-path WAF (fetches + exports once; needs go)
-	@scripts/waf_corpus/gotestwaf.sh $(ARGS)
+waf-modes: ## Write the WAF's modes (cfm_waf_modes.lua, waf_modes_gen.go) from configs/cfm-waf.rules, the one place to change them
+	go test ./internal/webdetector -run TestWAFModesAreTheRulesFiles -count=1 -update-waf-modes
 
 update: ## Update all dependencies
 	@echo "🔍 Checking for module updates..."

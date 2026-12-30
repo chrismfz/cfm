@@ -20,8 +20,8 @@ import (
 // writes the OFF marker there (a drop-in with no directive); each tests the
 // config and reloads a running edge. `default` (the package deploy,
 // scripts/package-proxy-config-deploy.sh) turns it on where nothing was
-// decided yet: no file at all. The facts feed rules 418 / 419 (block, ban
-// held) and the shadow log.
+// decided yet: no file at all. The facts feed rules 418 to 420, the parts of
+// a body every rule of cfm-edge's WAF engine on a file or a field, and the shadow log.
 //
 // The drop-in is the state, the operator's "off" included: absent = not
 // decided (the deploy turns it on), the OFF marker = off and kept off. There
@@ -57,6 +57,9 @@ const bodyOffText = bodyOffMarker + ` (CFM, docs/edge-body-facts.md).
 # the package deploy (cfm edge body default) leaves them off.
 # On again: cfm edge body on. This file holds no directive.
 `
+
+// bodyOffMeans: what the WAF does not do without the module's reading of a body.
+const bodyOffMeans = "the WAF rules on uploaded files and form fields do not run"
 
 // bodyDropInText is the drop-in: the facts of every whole request body, one
 // line each, nothing for a request without one. It holds only the directive,
@@ -174,7 +177,7 @@ func bodySummary(s bodyState) (line string, bad bool) {
 	case s.file == bodyFileUnreadable:
 		return fmt.Sprintf("UNKNOWN (%s: %v)", bodyDropIn, s.fileErr), true
 	case s.file == bodyFileOff:
-		return "off (cfm edge body off; the package deploy keeps it off)", false
+		return "off (cfm edge body off; the package deploy keeps it off): " + bodyOffMeans, false
 	case s.file != bodyFileNone && s.module == bodyModuleNo:
 		return "BROKEN: " + bodyDropIn + " is there but this cfm-edge has no ngx_cfm, so its config test fails: run cfm edge body off", true
 	case s.file == bodyFileNone && s.module == bodyModuleUnknown:
@@ -182,7 +185,7 @@ func bodySummary(s bodyState) (line string, bad bool) {
 	case s.file == bodyFileNone && s.module == bodyModuleNo:
 		return "not reported (this cfm-edge has no ngx_cfm)", false
 	case s.file == bodyFileNone:
-		return "off (not decided: the next cfm package deploy turns it on while cfm-edge runs)", false
+		return "off (not decided: the next cfm package deploy turns it on while cfm-edge runs): " + bodyOffMeans, false
 	}
 	where := ""
 	switch s.file {
@@ -209,7 +212,8 @@ const bodyUsage = `Usage: cfm edge body [status]
   default   what the package deploy runs: turn it on only where nothing was
             decided (no file), cfm-edge has ngx_cfm and runs; test the config,
             never reload (the package reloads the edge after the deploy)
-Rules 418 / 419 / 420 read the facts (docs/edge-body-facts.md).
+The WAF rules on uploaded files and form fields need them (412, 415, 418 to 420, 426, 427, 441,
+443, 417 on a multipart body, parts of 401 and 402): off, those do not run (docs/edge-body-facts.md).
 Before installing a cfm-edge older than 2026-12-15 (no ngx_cfm), run off.
 `
 

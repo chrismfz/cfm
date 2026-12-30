@@ -417,7 +417,7 @@ end
 -- a missing ngx.ctx (unit tests) sends none.
 --
 -- With fp=, the connection's stack (G1c, 2026-12-13, log only): rtt= is
--- cfm-edge's $cfm_tls_rtt and tcp= its $cfm_tcpfp, through cfm_tlsfp's own
+-- cfm-edge's $cfm_tls_rtt and tcp= its $cfm_syn, through cfm_tlsfp's own
 -- shape checks (rtt_field / tcp_field, "" when absent or malformed: an
 -- older cfm-edge, HTTP/3), so the daemon reads the client's relay and SYN
 -- at its first request. Never without fp=: a trusted-proxy relay's stack

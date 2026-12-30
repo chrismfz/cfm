@@ -1,5 +1,5 @@
 -- cfm_panel.lua: an armed country / ASN / ip deny on the panel ports
--- (:2083/:2087/:2096), matched at the edge (cfm_client_deny.lua) with
+-- (:2083/:2087/:2096), matched at the edge (cfm_tables.lua) with
 -- cfm-edge's own country and ASN (cfm_native.lua) as at cfm.lua Step 3, and
 -- the country the panel's decision question carries. Pins:
 --   1) a match refuses the login page without asking the daemon, also a client
@@ -21,14 +21,14 @@ local function check(c, m)
   end
 end
 
-local FAKES = { "cjson.safe", "cfm_decision", "cfm_bridge_cfg", "cfm_clearance", "cfm_native", "cfm_client_deny",
+local FAKES = { "cjson.safe", "cfm_decision", "cfm_bridge_cfg", "cfm_clearance", "cfm_native", "cfm_tables",
   "cfm_selfip", "cfm_waf", "cfm_tlsfp" }
 
 -- o: deny (what deny() answers; "raise"), country (what native.country()
 -- answers; "raise"), absent (a set of modules that do not load), self (what
 -- is_self_origin answers; "raise"), verdict, cleared, uri, cfg (bridge fields).
 local function run(o)
-  local r = { asked = 0, compared = 0, denied = 0, lines = {} }
+  local r = { asked = 0, denied = 0, lines = {} }
   local absent = o.absent or {}
   local function put(name, mod)
     package.loaded[name] = nil
@@ -64,18 +64,14 @@ local function run(o)
     return o.country, true
   end }
   put("cfm_native", native)
-  put("cfm_client_deny", {
+  put("cfm_tables", {
     deny = function(ip, cc, asn)
       r.denied, r.deny_ip, r.deny_cc = r.denied + 1, ip, cc
       r.deny_asn = asn and asn(ip)
       if o.deny == "raise" then error("boom") end
       return o.deny
     end,
-    compare = function(ip, cc, asn, d)
-      r.compared, r.cmp_ip, r.cmp_cc, r.cmp_d = r.compared + 1, ip, cc, d
-      r.cmp_asn = asn and asn(ip)
-      if o.deny == "raise" then error("boom") end
-    end,
+    fp = function() return "" end,
   })
   put("cfm_selfip", { is_self_origin = function()
     if o.self == "raise" then error("boom") end
@@ -127,7 +123,7 @@ end
 for _, o in ipairs({ {}, { cleared = true }, { method = "POST" }, { uri = "/" }, { absent = { cfm_decision = true } } }) do
   o.deny, o.country = true, "RU"
   local r = run(o)
-  check(r.exit == 403 and r.asked == 0 and r.redirect == nil and r.compared == 0, "refused without a question: " .. tostring(r.exit) .. " " .. r.asked)
+  check(r.exit == 403 and r.asked == 0 and r.redirect == nil, "refused without a question: " .. tostring(r.exit) .. " " .. r.asked)
   check(r.upstream == "cfm_block_policy" and r.cache == "private, no-store", "its label: " .. tostring(r.upstream))
   check(r.deny_ip == "192.0.2.7" and r.deny_cc == "RU" and r.deny_asn == "64500", "asked with the edge's country and ASN")
   check(line(r, "[cfm_panel_decision] enforce=block") and line(r, "policy_deny=edge"), "its line")
@@ -138,11 +134,11 @@ do
   local r = run({ country = "GR" })
   passed_on(r, "no match")
   check(r.country == "GR" and r.scope == "panel:2083", "the question carries the edge's country: " .. tostring(r.country))
-  check(r.compared == 1 and r.cmp_cc == "GR" and r.cmp_asn == "64500" and r.cmp_ip == "192.0.2.7" and r.cmp_d.ip_action == "allow", "compared once")
+  check(r.denied == 1, "asked once")
   r = run({ deny = "raise", country = "GR" })
   passed_on(r, "a raise")
   r = run({ deny = "raise", country = "GR", verdict = { ip_action = "block", vhost_action = "allow" } })
-  check(r.exit == 403 and r.compared == 1, "a raise while comparing keeps the daemon's block")
+  check(r.exit == 403, "a raise keeps the daemon's block")
   for _, c in ipairs({ "raise", "" }) do
     r = run({ country = c })
     passed_on(r, "country " .. c)
@@ -151,11 +147,11 @@ do
   r = run({}) -- the daemon decides (cfm edge geo native off)
   passed_on(r, "no native country")
   check(r.country == "", "asked as before")
-  r = run({ deny = true, country = "RU", absent = { cfm_client_deny = true } })
-  passed_on(r, "no cfm_client_deny")
+  r = run({ deny = true, country = "RU", absent = { cfm_tables = true } })
+  passed_on(r, "no cfm_tables")
   r = run({ country = "RU", absent = { cfm_native = true } })
   passed_on(r, "no cfm_native")
-  check(r.country == "" and r.denied == 1 and r.deny_asn == nil and r.compared == 1, "an address still matches without it")
+  check(r.country == "" and r.denied == 1 and r.deny_asn == nil, "an address still matches without it")
 end
 
 -- 3) whom the daemon lets through first
@@ -171,13 +167,13 @@ end
 do
   local r = run({ deny = true, country = "RU", cfg = { fp_policy = false } })
   passed_on(r, "FP_POLICY = 0")
-  check(r.denied == 0 and r.compared == 0, "FP_POLICY = 0: neither matched nor compared")
+  check(r.denied == 0, "FP_POLICY = 0: not matched")
   r = run({ deny = true, country = "RU", cfg = { panel_decision_mode = "logonly" },
     verdict = { ip_action = "block", vhost_action = "allow", policy_deny = true } })
   passed_on(r, "logonly")
-  check(r.denied == 0 and r.compared == 1 and line(r, "logonly=would_enforce"), "logonly: the daemon's verdict is recorded")
+  check(r.denied == 0 and line(r, "logonly=would_enforce"), "logonly: the daemon's verdict is recorded")
   r = run({ deny = true, country = "RU", cfg = { panel_decision_mode = "off" } })
-  check(r.exit == nil and r.redirect and r.denied == 0 and r.asked == 0 and r.compared == 0, "off: nothing asked")
+  check(r.exit == nil and r.redirect and r.denied == 0 and r.asked == 0, "off: nothing asked")
 end
 
 -- 5) never these

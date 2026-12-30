@@ -155,7 +155,7 @@ package webdetector
 //     verify. A client already holding a valid clearance cookie for the host
 //     returns at cfm.lua Step 2b before the bridge decision is read. For the
 //     MALPATH challenge the cookie is revoked (clearance_revoke.go), but the
-//     edge learns of it on its next poll (~5 s, after the log-driven
+//     edge learns of it from its file (~2 s, after the log-driven
 //     detector's own lag), so a fast scanner gets that many requests in;
 //     a WAF challenge_v2 hit on a cleared client is still downgraded at the
 //     edge (post_clearance_action), never revoked. A rejected client that
@@ -727,6 +727,37 @@ func MarkChallengeV2IP(ip string) {
 	challengeV2IPMarks.put(strings.TrimSpace(ip), struct{}{}, time.Now())
 }
 
+// wafActionClick is a WAF rule's mode "challenge_click": challenge_v2, and the
+// covered solve must click the page's button, like cfm-web's "Challenge + click"
+// (policyConfirmArm), but asked by the rule.
+const wafActionClick = "challenge_click"
+
+// challengeClickMarks holds the IPs such a rule challenged. A mark stands beside
+// the IP's v2 mark, with the same life; over the cap the solve is a v2 one.
+var challengeClickMarks = pairTTLStore[struct{}]{
+	m:       map[string]time.Time{},
+	ttl:     challengeV2MarkTTL,
+	maxKeys: challengeV2MarkMaxKeys,
+	fullMsg: "[challenge_v2] per-IP challenge_click mark store full (%d) — new challenge_click hits ask no click until pressure drops",
+}
+
+func markChallengeClickIP(ip string) {
+	challengeClickMarks.put(strings.TrimSpace(ip), struct{}{}, time.Now())
+}
+
+// confirmArm names what asks this web solve for the click: an armed policy's
+// kind (policyConfirmArm), or "waf" for a rule at challenge_click; "" nothing.
+// Of both, the one that spares no good bot: tls, then waf.
+func confirmArm(fpID, ip string) string {
+	arm := policyConfirmArm(fpID, ip)
+	if arm != "tls" {
+		if _, ok := challengeClickMarks.get(strings.TrimSpace(ip), time.Now()); ok {
+			return "waf"
+		}
+	}
+	return arm
+}
+
 // challengeV2IPMarked reports whether a live per-IP mark (WAF or malpath)
 // covers ip. RLock only, no delete — same reasoning as challengeV2Marked.
 func challengeV2IPMarked(ip string) bool {
@@ -765,7 +796,7 @@ func clearChallengeV2Marks(ip string) int {
 	if ip == "" {
 		return 0
 	}
-	n := challengeV2IPMarks.delete(ip) + challengeV2PathMarks.delete(ip)
+	n := challengeV2IPMarks.delete(ip) + challengeV2PathMarks.delete(ip) + challengeClickMarks.delete(ip)
 	n += challengeV2Marks.deleteWhere(func(k string) bool { return strings.HasPrefix(k, ip+"|") })
 	forgetChallengeV2PathsRejects(ip)
 	return n

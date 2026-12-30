@@ -128,6 +128,27 @@ func (t *table) contains(a netip.Addr) bool {
 	return j >= 0 && !t.v6r[j].hi.Less(a)
 }
 
+// overlaps reports whether any element lies in p, even in part.
+func (t *table) overlaps(p netip.Prefix) bool {
+	p = p.Masked()
+	lo, hi := p.Addr(), lastAddr(p)
+	if lo.Is4() {
+		l, h := v4u(lo), v4u(hi)
+		if i := sort.Search(len(t.v4), func(i int) bool { return t.v4[i] >= l }); i < len(t.v4) && t.v4[i] <= h {
+			return true
+		}
+		// The last range starting at or below h (they are merged, so the
+		// earlier ones end before it).
+		j := sort.Search(len(t.v4r), func(i int) bool { return t.v4r[i].lo > h }) - 1
+		return j >= 0 && t.v4r[j].hi >= l
+	}
+	if i := sort.Search(len(t.v6), func(i int) bool { return !t.v6[i].Less(lo) }); i < len(t.v6) && !hi.Less(t.v6[i]) {
+		return true
+	}
+	j := sort.Search(len(t.v6r), func(i int) bool { return hi.Less(t.v6r[i].lo) }) - 1
+	return j >= 0 && !t.v6r[j].hi.Less(lo)
+}
+
 func v4u(a netip.Addr) uint32 {
 	b := a.As4()
 	return binary.BigEndian.Uint32(b[:])

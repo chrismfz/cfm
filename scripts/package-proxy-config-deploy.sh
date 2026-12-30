@@ -655,6 +655,63 @@ process_engine() {
             echo "################################################################"
             return 0
         fi
+        # The packages refuse such a pair; a forced install does not. The edge's
+        # Lua is in place already, so the config goes on: this only says it.
+        pe_rc=0
+        grep -qaF cfm_clear_check_v1 "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin cannot check CFM's clearance cookie (cfm-edge before 1.31.11-20261227.231205),"
+            echo "WARNING: and this CFM's Lua no longer does: whoever solves the challenge meets it again. Upgrade cfm-edge."
+            echo "################################################################"
+        fi
+    fi
+    # The same for the guard of the challenge's cookies (cfm-edge
+    # NATIVE-CLEARANCE.md, C5): an unknown directive fails the test.
+    if sed 's/#.*//' "$pe_main_src" | grep -Eq '^[[:space:]]*cfm_clear_guard[[:space:]]+on'; then
+        pe_rc=0
+        grep -qaF cfm_clear_guard "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's edge config (no cfm_clear_guard)."
+            echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
+            echo "WARNING: the edge goes on with its present config. Upgrade cfm-edge, then run:"
+            echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"
+            echo "################################################################"
+            return 0
+        fi
+    fi
+    # The same for the throttles' counters (cfm-edge NATIVE-TABLES.md, "The throttles").
+    if sed 's/#.*//' "$pe_main_src" | grep -Eq '^[[:space:]]*cfm_throttle[[:space:]]+on'; then
+        pe_rc=0
+        grep -qaF cfm_throttle "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's edge config (no cfm_throttle)."
+            echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
+            echo "WARNING: the edge goes on with its present config. Upgrade cfm-edge, then run:"
+            echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"
+            echo "################################################################"
+            return 0
+        fi
+    fi
+    # The same for the edge tables' second file (cfm-edge NATIVE-TABLES.md, T4): a
+    # cfm-edge without spare= refuses the directive. "invalid spare=" is one of
+    # its messages.
+    if sed 's/#.*//' "$pe_main_src" | grep -Eq '^[[:space:]]*cfm_tables[[:space:]].*spare='; then
+        pe_rc=0
+        grep -qaF 'invalid spare=' "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's edge config (cfm_tables without spare=)."
+            echo "WARNING: The edge bans, client denies, lockdowns, fingerprint policies and user-agent rules act only if"
+            echo "WARNING: the present config already has cfm_tables (/etc/cfm-edge/cfm-tables.conf)."
+            echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
+            echo "WARNING: the edge goes on with its present config. Upgrade cfm-edge, then run:"
+            echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"
+            echo "################################################################"
+            return 0
+        fi
     fi
     # A run killed hard (SIGKILL: no trap) can leave a stage dir, .cfm-new
     # temps or .cfm-absent markers here; none holds anything but packaged
@@ -1029,6 +1086,11 @@ elif [ -n "$CFMEDGE_BIN" ]; then
         # `cfm edge geo off` leaves an OFF marker there.
         "$body_cli" edge geo default ||
             echo "WARNING: CFM proxy config: cfm edge geo default failed (see above); the geo table stays as it was"
+        # The native WAF engine decides CFM's rules by default, on the same terms:
+        # no /etc/cfm-edge/cfm-waf.conf at all; `cfm edge waf off` leaves an OFF
+        # marker there.
+        "$body_cli" edge waf default ||
+            echo "WARNING: CFM proxy config: cfm edge waf default failed (see above); the native WAF engine stays as it was"
     fi
     process_engine \
         cfm-edge \

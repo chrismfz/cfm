@@ -1,0 +1,724 @@
+# The rules of the Site Cache, as cases: cfm-edge's modules/cfm_cache/tests/cases.txt and CFM's scripts/tests/fixtures/site_cache_cases.txt are one file. A changed answer is a changed rule.
+# (fields: cfm-edge modules/cfm_cache/tests/cases.rs. The first answers, to 2026-12-29, were CFM's Lua's: its edge-native/0015-site-cache-rules.)
+# every name of its lists: as a request's cookie, as the start of one, and set by a site that calls it tracking
+page	s	GET	/x		a.gr	table=1			*/*		strict:table
+page		GET	/x		a.gr	TABLEx=1			*/*		ok
+set	t=table*		table=1; path=/	tracking
+page	s	GET	/x		a.gr	http_x_cfm_cache_debug=1			*/*		strict:http_x_cfm_cache_debug
+page		GET	/x		a.gr	HTTP_X_CFM_CACHE_DEBUGx=1			*/*		ok
+set	t=http_x_cfm_cache_debug*		http_x_cfm_cache_debug=1; path=/	site:http_x_cfm_cache_debug
+page	s	GET	/x		a.gr	function=1			*/*		strict:function
+page		GET	/x		a.gr	FUNCTIONx=1			*/*		ok
+set	t=function*		function=1; path=/	tracking
+page	s	GET	/x		a.gr	X-CFM-Token=1			*/*		strict:X-CFM-Token
+page		GET	/x		a.gr	X-CFM-TOKENx=1			*/*		ok
+set	t=X-CFM-Token*		X-CFM-Token=1; path=/	site:X-CFM-Token
+page	s	GET	/x		a.gr	GET=1			*/*		strict:GET
+page		GET	/x		a.gr	GETx=1			*/*		ok
+set	t=GET*		GET=1; path=/	tracking
+page	s	GET	/x		a.gr	POST=1			*/*		strict:POST
+page		GET	/x		a.gr	POSTx=1			*/*		ok
+set	t=POST*		POST=1; path=/	tracking
+page	s	GET	/x		a.gr	string=1			*/*		strict:string
+page		GET	/x		a.gr	STRINGx=1			*/*		ok
+set	t=string*		string=1; path=/	tracking
+page	s	GET	/x		a.gr	number=1			*/*		strict:number
+page		GET	/x		a.gr	NUMBERx=1			*/*		ok
+set	t=number*		number=1; path=/	tracking
+page	s	GET	/x		a.gr	phpsessid=1			*/*		auth:phpsessid
+page		GET	/x		a.gr	PHPSESSIDx=1			*/*		ok
+set	t=phpsessid*		phpsessid=1; path=/	site:phpsessid
+page	s	GET	/x		a.gr	cpsession=1			*/*		auth:cpsession
+page		GET	/x		a.gr	CPSESSIONx=1			*/*		ok
+set	t=cpsession*		cpsession=1; path=/	site:cpsession
+page	s	GET	/x		a.gr	whmsession=1			*/*		auth:whmsession
+page		GET	/x		a.gr	WHMSESSIONx=1			*/*		ok
+set	t=whmsession*		whmsession=1; path=/	site:whmsession
+page	s	GET	/x		a.gr	roundcube_sessid=1			*/*		auth:roundcube_sessid
+page		GET	/x		a.gr	ROUNDCUBE_SESSIDx=1			*/*		ok
+set	t=roundcube_sessid*		roundcube_sessid=1; path=/	site:roundcube_sessid
+page	s	GET	/x		a.gr	roundcube_sessauth=1			*/*		auth:roundcube_sessauth
+page		GET	/x		a.gr	ROUNDCUBE_SESSAUTHx=1			*/*		ok
+set	t=roundcube_sessauth*		roundcube_sessauth=1; path=/	site:roundcube_sessauth
+page	s	GET	/x		a.gr	laravel_session=1			*/*		auth:laravel_session
+page		GET	/x		a.gr	LARAVEL_SESSIONx=1			*/*		ok
+set	t=laravel_session*		laravel_session=1; path=/	site:laravel_session
+page	s	GET	/x		a.gr	ci_session=1			*/*		auth:ci_session
+page		GET	/x		a.gr	CI_SESSIONx=1			*/*		ok
+set	t=ci_session*		ci_session=1; path=/	site:ci_session
+page	s	GET	/x		a.gr	xsrf-token=1			*/*		auth:xsrf-token
+page		GET	/x		a.gr	XSRF-TOKENx=1			*/*		auth:XSRF-TOKENx
+set	t=xsrf-token*		xsrf-token=1; path=/	site:xsrf-token
+page	s	GET	/x		a.gr	horde=1			*/*		auth:horde
+page		GET	/x		a.gr	HORDEx=1			*/*		ok
+set	t=horde*		horde=1; path=/	site:horde
+page	s	GET	/x		a.gr	ocsessid=1			*/*		auth:ocsessid
+page		GET	/x		a.gr	OCSESSIDx=1			*/*		ok
+set	t=ocsessid*		ocsessid=1; path=/	site:ocsessid
+page	s	GET	/x		a.gr	frontend=1			*/*		auth:frontend
+page		GET	/x		a.gr	FRONTENDx=1			*/*		ok
+set	t=frontend*		frontend=1; path=/	site:frontend
+page	s	GET	/x		a.gr	private_content_version=1			*/*		auth:private_content_version
+page		GET	/x		a.gr	PRIVATE_CONTENT_VERSIONx=1			*/*		ok
+set	t=private_content_version*		private_content_version=1; path=/	site:private_content_version
+page	s	GET	/x		a.gr	moodlesession=1			*/*		auth:moodlesession
+page		GET	/x		a.gr	MOODLESESSIONx=1			*/*		ok
+set	t=moodlesession*		moodlesession=1; path=/	site:moodlesession
+page	s	GET	/x		a.gr	edd_items_in_cart=1			*/*		auth:edd_items_in_cart
+page		GET	/x		a.gr	EDD_ITEMS_IN_CARTx=1			*/*		ok
+set	t=edd_items_in_cart*		edd_items_in_cart=1; path=/	site:edd_items_in_cart
+page	s	GET	/x		a.gr	sid=1			*/*		auth:sid
+page		GET	/x		a.gr	SIDx=1			*/*		ok
+set	t=sid*		sid=1; path=/	site:sid
+page	s	GET	/x		a.gr	token=1			*/*		auth:token
+page		GET	/x		a.gr	TOKENx=1			*/*		ok
+set	t=token*		token=1; path=/	site:token
+page	s	GET	/x		a.gr	auth=1			*/*		auth:auth
+page		GET	/x		a.gr	AUTHx=1			*/*		ok
+set	t=auth*		auth=1; path=/	site:auth
+page	s	GET	/x		a.gr	_csrf=1			*/*		auth:_csrf
+page		GET	/x		a.gr	_CSRFx=1			*/*		auth:_CSRFx
+set	t=_csrf*		_csrf=1; path=/	site:_csrf
+page	s	GET	/x		a.gr	csrftoken=1			*/*		auth:csrftoken
+page		GET	/x		a.gr	CSRFTOKENx=1			*/*		auth:CSRFTOKENx
+set	t=csrftoken*		csrftoken=1; path=/	site:csrftoken
+page	s	GET	/x		a.gr	wp-wpml_current_language=1			*/*		auth:wp-wpml_current_language
+page		GET	/x		a.gr	WP-WPML_CURRENT_LANGUAGEx=1			*/*		ok
+set	t=wp-wpml_current_language*		wp-wpml_current_language=1; path=/	site:wp-wpml_current_language
+page	s	GET	/x		a.gr	_icl_current_language=1			*/*		auth:_icl_current_language
+page		GET	/x		a.gr	_ICL_CURRENT_LANGUAGEx=1			*/*		ok
+set	t=_icl_current_language*		_icl_current_language=1; path=/	site:_icl_current_language
+page	s	GET	/x		a.gr	wmc_current_currency=1			*/*		auth:wmc_current_currency
+page		GET	/x		a.gr	WMC_CURRENT_CURRENCYx=1			*/*		ok
+set	t=wmc_current_currency*		wmc_current_currency=1; path=/	site:wmc_current_currency
+page	s	GET	/x		a.gr	woocs_current_currency=1			*/*		auth:woocs_current_currency
+page		GET	/x		a.gr	WOOCS_CURRENT_CURRENCYx=1			*/*		ok
+set	t=woocs_current_currency*		woocs_current_currency=1; path=/	site:woocs_current_currency
+page	s	GET	/x		a.gr	aelia_cs_selected_currency=1			*/*		auth:aelia_cs_selected_currency
+page		GET	/x		a.gr	AELIA_CS_SELECTED_CURRENCYx=1			*/*		ok
+set	t=aelia_cs_selected_currency*		aelia_cs_selected_currency=1; path=/	site:aelia_cs_selected_currency
+page	s	GET	/x		a.gr	cookie_notice_accepted=1			*/*		auth:cookie_notice_accepted
+page		GET	/x		a.gr	COOKIE_NOTICE_ACCEPTEDx=1			*/*		ok
+set	t=cookie_notice_accepted*		cookie_notice_accepted=1; path=/	site:cookie_notice_accepted
+page	s	GET	/x		a.gr	hu-consent=1			*/*		auth:hu-consent
+page		GET	/x		a.gr	HU-CONSENTx=1			*/*		ok
+set	t=hu-consent*		hu-consent=1; path=/	site:hu-consent
+page	s	GET	/x		a.gr	viewed_cookie_policy=1			*/*		auth:viewed_cookie_policy
+page		GET	/x		a.gr	VIEWED_COOKIE_POLICYx=1			*/*		ok
+set	t=viewed_cookie_policy*		viewed_cookie_policy=1; path=/	site:viewed_cookie_policy
+page	s	GET	/x		a.gr	moove_gdpr_popup=1			*/*		auth:moove_gdpr_popup
+page		GET	/x		a.gr	MOOVE_GDPR_POPUPx=1			*/*		ok
+set	t=moove_gdpr_popup*		moove_gdpr_popup=1; path=/	site:moove_gdpr_popup
+page	s	GET	/x		a.gr	jsessionid=1			*/*		auth:jsessionid
+page		GET	/x		a.gr	JSESSIONIDx=1			*/*		ok
+set	t=jsessionid*		jsessionid=1; path=/	site:jsessionid
+page	s	GET	/x		a.gr	asp.net_sessionid=1			*/*		auth:asp.net_sessionid
+page		GET	/x		a.gr	ASP.NET_SESSIONIDx=1			*/*		ok
+set	t=asp_net_sessionid*		asp.net_sessionid=1; path=/	site:?
+page	s	GET	/x		a.gr	connect.sid=1			*/*		auth:connect.sid
+page		GET	/x		a.gr	CONNECT.SIDx=1			*/*		ok
+set	t=connect_sid*		connect.sid=1; path=/	site:?
+page	s	GET	/x		a.gr	sessionid=1			*/*		auth:sessionid
+page		GET	/x		a.gr	SESSIONIDx=1			*/*		auth:SESSIONIDx
+set	t=sessionid*		sessionid=1; path=/	site:sessionid
+page	s	GET	/x		a.gr	wordpress_logged_in_=1			*/*		auth:wordpress_logged_in_
+page		GET	/x		a.gr	WORDPRESS_LOGGED_IN_x=1			*/*		auth:WORDPRESS_LOGGED_IN_x
+set	t=wordpress_logged_in_*		wordpress_logged_in_=1; path=/	site:wordpress_logged_in_
+page	s	GET	/x		a.gr	wordpress_sec_=1			*/*		auth:wordpress_sec_
+page		GET	/x		a.gr	WORDPRESS_SEC_x=1			*/*		auth:WORDPRESS_SEC_x
+set	t=wordpress_sec_*		wordpress_sec_=1; path=/	site:wordpress_sec_
+page	s	GET	/x		a.gr	wp-postpass_=1			*/*		auth:wp-postpass_
+page		GET	/x		a.gr	WP-POSTPASS_x=1			*/*		auth:WP-POSTPASS_x
+set	t=wp-postpass_*		wp-postpass_=1; path=/	site:wp-postpass_
+page	s	GET	/x		a.gr	comment_author_=1			*/*		auth:comment_author_
+page		GET	/x		a.gr	COMMENT_AUTHOR_x=1			*/*		auth:COMMENT_AUTHOR_x
+set	t=comment_author_*		comment_author_=1; path=/	site:comment_author_
+page	s	GET	/x		a.gr	woocommerce_=1			*/*		auth:woocommerce_
+page		GET	/x		a.gr	WOOCOMMERCE_x=1			*/*		auth:WOOCOMMERCE_x
+set	t=woocommerce_*		woocommerce_=1; path=/	site:woocommerce_
+page	s	GET	/x		a.gr	wp_woocommerce_session_=1			*/*		auth:wp_woocommerce_session_
+page		GET	/x		a.gr	WP_WOOCOMMERCE_SESSION_x=1			*/*		auth:WP_WOOCOMMERCE_SESSION_x
+set	t=wp_woocommerce_session_*		wp_woocommerce_session_=1; path=/	site:wp_woocommerce_session_
+page	s	GET	/x		a.gr	wp_edd_session_=1			*/*		auth:wp_edd_session_
+page		GET	/x		a.gr	WP_EDD_SESSION_x=1			*/*		auth:WP_EDD_SESSION_x
+set	t=wp_edd_session_*		wp_edd_session_=1; path=/	site:wp_edd_session_
+page	s	GET	/x		a.gr	prestashop-=1			*/*		auth:prestashop-
+page		GET	/x		a.gr	PRESTASHOP-x=1			*/*		auth:PRESTASHOP-x
+set	t=prestashop-*		prestashop-=1; path=/	site:prestashop-
+page	s	GET	/x		a.gr	horde_=1			*/*		auth:horde_
+page		GET	/x		a.gr	HORDE_x=1			*/*		auth:HORDE_x
+set	t=horde_*		horde_=1; path=/	site:horde_
+page	s	GET	/x		a.gr	mage-=1			*/*		auth:mage-
+page		GET	/x		a.gr	MAGE-x=1			*/*		auth:MAGE-x
+set	t=mage-*		mage-=1; path=/	site:mage-
+page	s	GET	/x		a.gr	cmplz_=1			*/*		auth:cmplz_
+page		GET	/x		a.gr	CMPLZ_x=1			*/*		auth:CMPLZ_x
+set	t=cmplz_*		cmplz_=1; path=/	site:cmplz_
+page	s	GET	/x		a.gr	age_gate=1			*/*		auth:age_gate
+page		GET	/x		a.gr	AGE_GATEx=1			*/*		auth:AGE_GATEx
+set	t=age_gate*		age_gate=1; path=/	site:age_gate
+page	s	GET	/x		a.gr	sess=1			*/*		auth:sess
+page		GET	/x		a.gr	SESSx=1			*/*		auth:SESSx
+set	t=sess*		sess=1; path=/	site:sess
+page	s	GET	/x		a.gr	ssess=1			*/*		auth:ssess
+page		GET	/x		a.gr	SSESSx=1			*/*		auth:SSESSx
+set	t=ssess*		ssess=1; path=/	site:ssess
+page	s	GET	/x		a.gr	.aspnetcore.=1			*/*		auth:.aspnetcore.
+page		GET	/x		a.gr	.ASPNETCORE.x=1			*/*		auth:.ASPNETCORE.x
+set	t=_aspnetcore_*		.aspnetcore.=1; path=/	site:?
+page	s	GET	/x		a.gr	_session=1			*/*		auth:_session
+page		GET	/x		a.gr	_SESSIONx=1			*/*		ok
+set	t=_session*		_session=1; path=/	site:_session
+page	s	GET	/x		a.gr	_sid=1			*/*		auth:_sid
+page		GET	/x		a.gr	_SIDx=1			*/*		ok
+set	t=_sid*		_sid=1; path=/	site:_sid
+page	s	GET	/x		a.gr	sbjs_session=1			*/*		strict:sbjs_session
+page		GET	/x		a.gr	SBJS_SESSIONx=1			*/*		ok
+set	t=sbjs_session*		sbjs_session=1; path=/	site:sbjs_session
+page	s	GET	/x		a.gr	__host-=1			*/*		strict:__host-
+page		GET	/x		a.gr	__HOST-x=1			*/*		ok
+set	t=__host-*		__host-=1; path=/	site:__host-
+page	s	GET	/x		a.gr	__secure-=1			*/*		strict:__secure-
+page		GET	/x		a.gr	__SECURE-x=1			*/*		ok
+set	t=__secure-*		__secure-=1; path=/	site:__secure-
+page	s	GET	/x		a.gr	_ga=1			*/*		ok
+page		GET	/x		a.gr	_GAx=1			*/*		ok
+set	t=_ga*		_ga=1; path=/	tracking
+page	s	GET	/x		a.gr	_gid=1			*/*		ok
+page		GET	/x		a.gr	_GIDx=1			*/*		ok
+set	t=_gid*		_gid=1; path=/	tracking
+page	s	GET	/x		a.gr	_fbp=1			*/*		ok
+page		GET	/x		a.gr	_FBPx=1			*/*		ok
+set	t=_fbp*		_fbp=1; path=/	tracking
+page	s	GET	/x		a.gr	_gat=1			*/*		ok
+page		GET	/x		a.gr	_GATx=1			*/*		ok
+set	t=_gat*		_gat=1; path=/	tracking
+page	s	GET	/x		a.gr	euconsent=1			*/*		ok
+page		GET	/x		a.gr	EUCONSENTx=1			*/*		ok
+set	t=euconsent*		euconsent=1; path=/	tracking
+page	s	GET	/x		a.gr	euconsent-v2=1			*/*		ok
+page		GET	/x		a.gr	EUCONSENT-V2x=1			*/*		ok
+set	t=euconsent-v2*		euconsent-v2=1; path=/	tracking
+page	s	GET	/x		a.gr	cfm_=1			*/*		ok
+page		GET	/x		a.gr	CFM_x=1			*/*		ok
+set	t=cfm_*		cfm_=1; path=/	site:cfm_
+page	s	GET	/x		a.gr	_ga_=1			*/*		ok
+page		GET	/x		a.gr	_GA_x=1			*/*		ok
+set	t=_ga_*		_ga_=1; path=/	tracking
+page	s	GET	/x		a.gr	_gcl_=1			*/*		ok
+page		GET	/x		a.gr	_GCL_x=1			*/*		ok
+set	t=_gcl_*		_gcl_=1; path=/	tracking
+page	s	GET	/x		a.gr	_gac_=1			*/*		ok
+page		GET	/x		a.gr	_GAC_x=1			*/*		ok
+set	t=_gac_*		_gac_=1; path=/	tracking
+page	s	GET	/x		a.gr	_dc_gtm_=1			*/*		ok
+page		GET	/x		a.gr	_DC_GTM_x=1			*/*		ok
+set	t=_dc_gtm_*		_dc_gtm_=1; path=/	tracking
+page	s	GET	/x		a.gr	__cmp=1			*/*		ok
+page		GET	/x		a.gr	__CMPx=1			*/*		ok
+set	t=__cmp*		__cmp=1; path=/	tracking
+page	s	GET	/x		a.gr	_hj=1			*/*		ok
+page		GET	/x		a.gr	_HJx=1			*/*		ok
+set	t=_hj*		_hj=1; path=/	tracking
+page	s	GET	/x		a.gr	csrf=1			*/*		auth:csrf
+page		GET	/x		a.gr	CSRFx=1			*/*		auth:CSRFx
+set	t=csrf*		csrf=1; path=/	site:csrf
+page	s	GET	/x		a.gr	xsrf=1			*/*		auth:xsrf
+page		GET	/x		a.gr	XSRFx=1			*/*		auth:XSRFx
+set	t=xsrf*		xsrf=1; path=/	site:xsrf
+page	s	GET	/x		a.gr	_fbc=1			*/*		ok
+page		GET	/x		a.gr	_FBCx=1			*/*		ok
+set	t=_fbc*		_fbc=1; path=/	tracking
+page	s	GET	/x		a.gr	_gcl_au=1			*/*		ok
+page		GET	/x		a.gr	_GCL_AUx=1			*/*		ok
+set	t=_gcl_au*		_gcl_au=1; path=/	tracking
+page	s	GET	/x		a.gr	_gcl_aw=1			*/*		ok
+page		GET	/x		a.gr	_GCL_AWx=1			*/*		ok
+set	t=_gcl_aw*		_gcl_aw=1; path=/	tracking
+page	s	GET	/x		a.gr	_gcl_dc=1			*/*		ok
+page		GET	/x		a.gr	_GCL_DCx=1			*/*		ok
+set	t=_gcl_dc*		_gcl_dc=1; path=/	tracking
+page	s	GET	/x		a.gr	_gcl_gb=1			*/*		ok
+page		GET	/x		a.gr	_GCL_GBx=1			*/*		ok
+set	t=_gcl_gb*		_gcl_gb=1; path=/	tracking
+page	s	GET	/x		a.gr	_gcl_gf=1			*/*		ok
+page		GET	/x		a.gr	_GCL_GFx=1			*/*		ok
+set	t=_gcl_gf*		_gcl_gf=1; path=/	tracking
+page	s	GET	/x		a.gr	_gcl_ha=1			*/*		ok
+page		GET	/x		a.gr	_GCL_HAx=1			*/*		ok
+set	t=_gcl_ha*		_gcl_ha=1; path=/	tracking
+page	s	GET	/x		a.gr	_gcl_gs=1			*/*		ok
+page		GET	/x		a.gr	_GCL_GSx=1			*/*		ok
+set	t=_gcl_gs*		_gcl_gs=1; path=/	tracking
+page	s	GET	/x		a.gr	_ttp=1			*/*		ok
+page		GET	/x		a.gr	_TTPx=1			*/*		ok
+set	t=_ttp*		_ttp=1; path=/	tracking
+page	s	GET	/x		a.gr	ttclid=1			*/*		ok
+page		GET	/x		a.gr	TTCLIDx=1			*/*		ok
+set	t=ttclid*		ttclid=1; path=/	tracking
+page	s	GET	/x		a.gr	ttcsid=1			*/*		ok
+page		GET	/x		a.gr	TTCSIDx=1			*/*		ok
+set	t=ttcsid*		ttcsid=1; path=/	tracking
+page	s	GET	/x		a.gr	_pin_unauth=1			*/*		ok
+page		GET	/x		a.gr	_PIN_UNAUTHx=1			*/*		ok
+set	t=_pin_unauth*		_pin_unauth=1; path=/	tracking
+page	s	GET	/x		a.gr	_epik=1			*/*		ok
+page		GET	/x		a.gr	_EPIKx=1			*/*		ok
+set	t=_epik*		_epik=1; path=/	tracking
+page	s	GET	/x		a.gr	_derived_epik=1			*/*		ok
+page		GET	/x		a.gr	_DERIVED_EPIKx=1			*/*		ok
+set	t=_derived_epik*		_derived_epik=1; path=/	tracking
+page	s	GET	/x		a.gr	_uetsid=1			*/*		ok
+page		GET	/x		a.gr	_UETSIDx=1			*/*		ok
+set	t=_uetsid*		_uetsid=1; path=/	tracking
+page	s	GET	/x		a.gr	_uetvid=1			*/*		ok
+page		GET	/x		a.gr	_UETVIDx=1			*/*		ok
+set	t=_uetvid*		_uetvid=1; path=/	tracking
+page	s	GET	/x		a.gr	_uetmsclkid=1			*/*		ok
+page		GET	/x		a.gr	_UETMSCLKIDx=1			*/*		ok
+set	t=_uetmsclkid*		_uetmsclkid=1; path=/	tracking
+page	s	GET	/x		a.gr	sessid=1			*/*		auth:sessid
+page		GET	/x		a.gr	SESSIDx=1			*/*		auth:SESSIDx
+set	t=sessid*		sessid=1; path=/	site:sessid
+page	s	GET	/x		a.gr	login=1			*/*		strict:login
+page		GET	/x		a.gr	LOGINx=1			*/*		ok
+set	t=login*		login=1; path=/	site:login
+page	s	GET	/x		a.gr	logged=1			*/*		strict:logged
+page		GET	/x		a.gr	LOGGEDx=1			*/*		ok
+set	t=logged*		logged=1; path=/	site:logged
+page	s	GET	/x		a.gr	cart=1			*/*		strict:cart
+page		GET	/x		a.gr	CARTx=1			*/*		ok
+set	t=cart*		cart=1; path=/	site:cart
+page	s	GET	/x		a.gr	wordpress=1			*/*		strict:wordpress
+page		GET	/x		a.gr	WORDPRESSx=1			*/*		ok
+set	t=wordpress*		wordpress=1; path=/	site:wordpress
+page	s	GET	/x		a.gr	woocommerce=1			*/*		strict:woocommerce
+page		GET	/x		a.gr	WOOCOMMERCEx=1			*/*		ok
+set	t=woocommerce*		woocommerce=1; path=/	site:woocommerce
+page	s	GET	/x		a.gr	nonce=1			*/*		strict:nonce
+page		GET	/x		a.gr	NONCEx=1			*/*		ok
+set	t=nonce*		nonce=1; path=/	site:nonce
+page	s	GET	/x		a.gr	remember=1			*/*		strict:remember
+page		GET	/x		a.gr	REMEMBERx=1			*/*		ok
+set	t=remember*		remember=1; path=/	site:remember
+page	s	GET	/x		a.gr	wp_=1			*/*		strict:wp_
+page		GET	/x		a.gr	WP_x=1			*/*		ok
+set	t=wp_*		wp_=1; path=/	site:wp_
+page	s	GET	/x		a.gr	wp-=1			*/*		strict:wp-
+page		GET	/x		a.gr	WP-x=1			*/*		ok
+set	t=wp-*		wp-=1; path=/	site:wp-
+page	s	GET	/x		a.gr	setcookie=1			*/*		strict:setcookie
+page		GET	/x		a.gr	SETCOOKIEx=1			*/*		ok
+set	t=setcookie*		setcookie=1; path=/	tracking
+page	s	GET	/x		a.gr	HEAD=1			*/*		strict:HEAD
+page		GET	/x		a.gr	HEADx=1			*/*		ok
+set	t=HEAD*		HEAD=1; path=/	tracking
+page	s	GET	/x		a.gr	cfm_cache_uncacheable=1			*/*		ok
+page		GET	/x		a.gr	CFM_CACHE_UNCACHEABLEx=1			*/*		ok
+set	t=cfm_cache_uncacheable*		cfm_cache_uncacheable=1; path=/	site:cfm_cache_uncacheable
+page	s	GET	/x		a.gr	200=1			*/*		strict:200
+page		GET	/x		a.gr	200x=1			*/*		ok
+set	t=200*		200=1; path=/	tracking
+page	s	GET	/x		a.gr	EXPIRED=1			*/*		strict:EXPIRED
+page		GET	/x		a.gr	EXPIREDx=1			*/*		ok
+set	t=EXPIRED*		EXPIRED=1; path=/	tracking
+page	s	GET	/x		a.gr	unknown=1			*/*		strict:unknown
+page		GET	/x		a.gr	UNKNOWNx=1			*/*		ok
+set	t=unknown*		unknown=1; path=/	tracking
+page	s	GET	/x		a.gr	page=1			*/*		strict:page
+page		GET	/x		a.gr	PAGEx=1			*/*		ok
+set	t=page*		page=1; path=/	tracking
+page	s	GET	/x		a.gr	MISS=1			*/*		strict:MISS
+page		GET	/x		a.gr	MISSx=1			*/*		ok
+set	t=MISS*		MISS=1; path=/	tracking
+page	s	GET	/x		a.gr	cfm_apache_micro=1			*/*		ok
+page		GET	/x		a.gr	CFM_APACHE_MICROx=1			*/*		ok
+set	t=cfm_apache_micro*		cfm_apache_micro=1; path=/	site:cfm_apache_micro
+page	s	GET	/x		a.gr	unarmed=1			*/*		strict:unarmed
+page		GET	/x		a.gr	UNARMEDx=1			*/*		ok
+set	t=unarmed*		unarmed=1; path=/	tracking
+page	s	GET	/x		a.gr	location=1			*/*		strict:location
+page		GET	/x		a.gr	LOCATIONx=1			*/*		ok
+set	t=location*		location=1; path=/	tracking
+page	s	GET	/x		a.gr	nginx-version=1			*/*		strict:nginx-version
+page		GET	/x		a.gr	NGINX-VERSIONx=1			*/*		ok
+set	t=nginx-version*		nginx-version=1; path=/	tracking
+page	s	GET	/x		a.gr	asset=1			*/*		strict:asset
+page		GET	/x		a.gr	ASSETx=1			*/*		ok
+set	t=asset*		asset=1; path=/	tracking
+# the rest of a request
+page		POST	/x		a.gr				*/*		method
+page		HEAD	/x		a.gr				*/*		ok
+page		GET	/x		a.gr		0		*/*		authorization
+page		GET	/x		a.gr			bytes=0-1	*/*		range
+page		GET	/x		a.gr				text/Event-Stream		event-stream
+page		GET	/x		a.gr				*/*	f	fragment
+page		GET	/x		a.gr				*/*	c	credential-header
+page		GET	/x	x=1&doing_wp_cron=1	a.gr				*/*		path
+page		GET	/x	_ENVELOPE	a.gr				*/*		path
+page		GET	/x		mail.a.gr				*/*		panel
+page		GET	/x		WEBMAIL.a.gr:443				*/*		panel
+page		GET	/x		autoconfig.a.gr				*/*		panel
+page		GET	/x		mail				*/*		ok
+page		GET	/x		a.mail.gr				*/*		ok
+page		GET	/wp-admin/		a.gr				*/*		path
+page		GET	/Admin/x		a.gr				*/*		path
+page		GET	/admin		a.gr				*/*		ok
+page		GET	/a.php		a.gr				*/*		path
+page		GET	/a.PHP7/x		a.gr				*/*		path
+page		GET	/a.php77		a.gr				*/*		ok
+page		GET	/a.b.phar/c.js		a.gr				*/*		path
+page		GET	/a.phpx		a.gr				*/*		ok
+page		GET	/.php		a.gr				*/*		path
+page		GET	/a.php.		a.gr				*/*		ok
+page		GET	/.well-known/x		a.gr				*/*		path
+page		GET	/x/wp-admin/		a.gr				*/*		ok
+# how a cookie is read
+page		GET	/x		a.gr				*/*		ok
+page	s	GET	/x		a.gr				*/*		ok
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr				*/*		ok
+page		GET	/x		a.gr	=1			*/*		ok
+page	s	GET	/x		a.gr	=1			*/*		ok
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	=1			*/*		ok
+page		GET	/x		a.gr	;;			*/*		ok
+page	s	GET	/x		a.gr	;;			*/*		ok
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	;;			*/*		ok
+page		GET	/x		a.gr	 ; = 			*/*		ok
+page	s	GET	/x		a.gr	 ; = 			*/*		ok
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	 ; = 			*/*		ok
+page		GET	/x		a.gr	a			*/*		ok
+page	s	GET	/x		a.gr	a			*/*		strict:a
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	a			*/*		ok
+page		GET	/x		a.gr	PHPSESSID			*/*		auth:PHPSESSID
+page	s	GET	/x		a.gr	PHPSESSID			*/*		auth:PHPSESSID
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	PHPSESSID			*/*		auth:PHPSESSID
+page		GET	/x		a.gr	PHP%2553ESSID=1			*/*		auth:PHP_53ESSID
+page	s	GET	/x		a.gr	PHP%2553ESSID=1			*/*		auth:PHP_53ESSID
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	PHP%2553ESSID=1			*/*		auth:PHP_53ESSID
+page		GET	/x		a.gr	+PHPSESSID=1			*/*		auth:_PHPSESSID
+page	s	GET	/x		a.gr	+PHPSESSID=1			*/*		auth:_PHPSESSID
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	+PHPSESSID=1			*/*		auth:_PHPSESSID
+page		GET	/x		a.gr	%2520PHPSESSID=1			*/*		auth:_20PHPSESSID
+page	s	GET	/x		a.gr	%2520PHPSESSID=1			*/*		auth:_20PHPSESSID
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	%2520PHPSESSID=1			*/*		auth:_20PHPSESSID
+page		GET	/x		a.gr	PHPSESSID%2500x=1			*/*		auth:PHPSESSID_00x
+page	s	GET	/x		a.gr	PHPSESSID%2500x=1			*/*		auth:PHPSESSID_00x
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	PHPSESSID%2500x=1			*/*		auth:PHPSESSID_00x
+page		GET	/x		a.gr	PHPSESSID[a]=1			*/*		auth:PHPSESSID_a_
+page	s	GET	/x		a.gr	PHPSESSID[a]=1			*/*		auth:PHPSESSID_a_
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	PHPSESSID[a]=1			*/*		auth:PHPSESSID_a_
+page		GET	/x		a.gr	PHPSESSID[a=1			*/*		ok
+page	s	GET	/x		a.gr	PHPSESSID[a=1			*/*		strict:PHPSESSID_a
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	PHPSESSID[a=1			*/*		strict:PHPSESSID_a
+page		GET	/x		a.gr	__Host-PHPSESSID=1			*/*		auth:__Host-PHPSESSID
+page	s	GET	/x		a.gr	__Host-PHPSESSID=1			*/*		auth:__Host-PHPSESSID
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	__Host-PHPSESSID=1			*/*		auth:__Host-PHPSESSID
+page		GET	/x		a.gr	__Secure-__Host-sid=1			*/*		ok
+page	s	GET	/x		a.gr	__Secure-__Host-sid=1			*/*		strict:__Secure-__Host-sid
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	__Secure-__Host-sid=1			*/*		strict:__Secure-__Host-sid
+page		GET	/x		a.gr	connect.sid=1			*/*		auth:connect.sid
+page	s	GET	/x		a.gr	connect.sid=1			*/*		auth:connect.sid
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	connect.sid=1			*/*		auth:connect.sid
+page		GET	/x		a.gr	connect sid=1			*/*		auth:connect_sid
+page	s	GET	/x		a.gr	connect sid=1			*/*		auth:connect_sid
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	connect sid=1			*/*		auth:connect_sid
+page		GET	/x		a.gr	%09sid%0B=1			*/*		auth:sid
+page	s	GET	/x		a.gr	%09sid%0B=1			*/*		auth:sid
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	%09sid%0B=1			*/*		auth:sid
+page		GET	/x		a.gr	a=PHPSESSID			*/*		ok
+page	s	GET	/x		a.gr	a=PHPSESSID			*/*		strict:a
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	a=PHPSESSID			*/*		ok
+page		GET	/x		a.gr	a=1, sid=2			*/*		ok
+page	s	GET	/x		a.gr	a=1, sid=2			*/*		strict:a
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	a=1, sid=2			*/*		ok
+page		GET	/x		a.gr	x_csrf_y=1			*/*		auth:x_csrf_y
+page	s	GET	/x		a.gr	x_csrf_y=1			*/*		auth:x_csrf_y
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	x_csrf_y=1			*/*		auth:x_csrf_y
+page		GET	/x		a.gr	sbjs_session=1			*/*		ok
+page	s	GET	/x		a.gr	sbjs_session=1			*/*		strict:sbjs_session
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	sbjs_session=1			*/*		strict:sbjs_session
+page		GET	/x		a.gr	pys_start_session=true			*/*		ok
+page	s	GET	/x		a.gr	pys_start_session=true			*/*		strict:pys_start_session
+page	a=pys_start_session	GET	/x		a.gr	pys_start_session=true			*/*		auth:pys_start_session
+page		GET	/x		a.gr	pys_start_session=true; PHPSESSID=1			*/*		auth:PHPSESSID
+page		GET	/x		a.gr	xpys_start_session=true			*/*		auth:xpys_start_session
+page		GET	/x		a.gr	pys_start_session_sid=1			*/*		auth:pys_start_session_sid
+set	t=pys_start_session*		pys_start_session=true; path=/	site:pys_start_session
+# PixelYourSite's other cookie: a visitor's name, email and phone, which its older versions print into the page
+page		GET	/x		a.gr	pys_advanced_form_data=1			*/*		auth:pys_advanced_form_data
+page		GET	/x		a.gr	pys_start_session=true; pbid=a; pys_advanced_form_data=%7B%22email%22%3A%22a%22%7D			*/*		auth:pys_advanced_form_data
+page	t=pys_*	GET	/x		a.gr	PYS_Advanced_Form_Data=1			*/*		auth:PYS_Advanced_Form_Data
+page		GET	/x		a.gr	pys_advanced_form_datax=1			*/*		ok
+set	t=pys_*		pys_advanced_form_data=1; path=/	site:pys_advanced_form_data
+page		GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
+page	s	GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
+page		GET	/x		a.gr	myx=1; sid=2			*/*		auth:sid
+page	s	GET	/x		a.gr	myx=1; sid=2			*/*		strict:myx
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	myx=1; sid=2			*/*		auth:myx
+page		GET	/x		a.gr	%C3%A9=1			*/*		ok
+page	s	GET	/x		a.gr	%C3%A9=1			*/*		strict:__
+page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	%C3%A9=1			*/*		strict:__
+page		GET	/x		a.gr	a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;			*/*		ok
+page		GET	/x		a.gr	a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;a=1;b			*/*		cookie-size
+# a Set-Cookie line
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga=1	tracking
+set	t=foo	x%0A_ga=1%0Ay	_ga=1	tracking
+set		a_ga=1	_ga=1	tracking
+set	t=myx*,t=foo,t=aaa*,a=foo		_GA=1	site:_GA
+set	t=foo	x%0A_GA=1%0Ay	_GA=1	edge
+set		a_GA=1	_GA=1	site:_GA
+set	t=myx*,t=foo,t=aaa*,a=foo		__Secure-_ga=1	tracking
+set	t=foo	x%0A__Secure-_ga=1%0Ay	__Secure-_ga=1	tracking
+set		a__Secure-_ga=1	__Secure-_ga=1	tracking
+set	t=myx*,t=foo,t=aaa*,a=foo		__host-_ga=1	tracking
+set	t=foo	x%0A__host-_ga=1%0Ay	__host-_ga=1	tracking
+set		a__host-_ga=1	__host-_ga=1	tracking
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga_AB12=1	tracking
+set	t=foo	x%0A_ga_AB12=1%0Ay	_ga_AB12=1	tracking
+set		a_ga_AB12=1	_ga_AB12=1	tracking
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga_ab=1	site:_ga_ab
+set	t=foo	x%0A_ga_ab=1%0Ay	_ga_ab=1	edge
+set		a_ga_ab=1	_ga_ab=1	site:_ga_ab
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga_=1	site:_ga_
+set	t=foo	x%0A_ga_=1%0Ay	_ga_=1	edge
+set		a_ga_=1	_ga_=1	site:_ga_
+set	t=myx*,t=foo,t=aaa*,a=foo		ttcsid_X=1	tracking
+set	t=foo	x%0Attcsid_X=1%0Ay	ttcsid_X=1	tracking
+set		attcsid_X=1	ttcsid_X=1	tracking
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga	site:?
+set	t=foo	x%0A_ga%0Ay	_ga	edge
+set		a_ga	_ga	site:?
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga=a,b	site:?
+set	t=foo	x%0A_ga=a,b%0Ay	_ga=a,b	edge
+set		a_ga=a,b	_ga=a,b	site:?
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga,b=1	site:?
+set	t=foo	x%0A_ga,b=1%0Ay	_ga,b=1	edge
+set		a_ga,b=1	_ga,b=1	site:?
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga =1	tracking
+set	t=foo	x%0A_ga =1%0Ay	_ga =1	tracking
+set		a_ga =1	_ga =1	tracking
+set	t=myx*,t=foo,t=aaa*,a=foo		 _ga=1	tracking
+set	t=foo	x%0A _ga=1%0Ay	 _ga=1	tracking
+set		a _ga=1	 _ga=1	tracking
+set	t=myx*,t=foo,t=aaa*,a=foo		_ga;=1	site:?
+set	t=foo	x%0A_ga;=1%0Ay	_ga;=1	edge
+set		a_ga;=1	_ga;=1	site:?
+set	t=myx*,t=foo,t=aaa*,a=foo		myx=1	tracking
+set	t=foo	x%0Amyx=1%0Ay	myx=1	edge
+set		amyx=1	myx=1	site:myx
+set	t=myx*,t=foo,t=aaa*,a=foo		myxid=1	tracking
+set	t=foo	x%0Amyxid=1%0Ay	myxid=1	edge
+set		amyxid=1	myxid=1	site:myxid
+set	t=myx*,t=foo,t=aaa*,a=foo		myx_session=1	site:myx_session
+set	t=foo	x%0Amyx_session=1%0Ay	myx_session=1	edge
+set		amyx_session=1	myx_session=1	site:myx_session
+set	t=myx*,t=foo,t=aaa*,a=foo		myxcart=1	site:myxcart
+set	t=foo	x%0Amyxcart=1%0Ay	myxcart=1	edge
+set		amyxcart=1	myxcart=1	site:myxcart
+set	t=myx*,t=foo,t=aaa*,a=foo		myx%255f=1	site:?
+set	t=foo	x%0Amyx%255f=1%0Ay	myx%255f=1	edge
+set		amyx%255f=1	myx%255f=1	site:?
+set	t=myx*,t=foo,t=aaa*,a=foo		foo=1	site:foo
+set	t=foo	x%0Afoo=1%0Ay	foo=1	tracking
+set		afoo=1	foo=1	site:foo
+set	t=myx*,t=foo,t=aaa*,a=foo		fooauth=1	site:fooauth
+set	t=foo	x%0Afooauth=1%0Ay	fooauth=1	edge
+set		afooauth=1	fooauth=1	site:fooauth
+set	t=myx*,t=foo,t=aaa*,a=foo			site:?
+set	t=foo	x%0A%0Ay		site:?
+set		a		site:?
+set	t=myx*,t=foo,t=aaa*,a=foo		=	site:?
+set	t=foo	x%0A=%0Ay	=	edge
+set		a=	=	site:?
+set	t=myx*,t=foo,t=aaa*,a=foo		x y=1	site:?
+set	t=foo	x%0Ax y=1%0Ay	x y=1	edge
+set		ax y=1	x y=1	site:?
+set	t=myx*,t=foo,t=aaa*,a=foo		aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	tracking
+set	t=foo	x%0Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1%0Ay	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	edge
+set		aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	site:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+set	t=myx*,t=foo,t=aaa*,a=foo		aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	site:?
+set	t=foo	x%0Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1%0Ay	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	edge
+set		aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1	site:?
+# an answer
+store	200								ok
+store	301								status:301
+store	404								status:404
+store	503								status:503
+store	200	4999999							ok
+store	200	5000000							too-big
+store	200	9999999							too-big
+store	200	10000000							too-big
+store	200	05000000							ok
+store	200	5000000x							ok
+store	200		public, max-age=60						ok
+store	200		Private						cache-control
+store	200		NO-STORE						cache-control
+store	200		no-cache						cache-control
+store	200		s-maxage=0						cache-control
+store	200		s-maxage=00, x						cache-control
+store	200		s-maxage=05						ok
+store	200		s-maxage=						cache-control
+store	200		s-maxage=10						ok
+store	200		s-maxage=10, s-maxage=0						cache-control
+store	200			0					x-accel-expires
+store	200			000					x-accel-expires
+store	200			1					ok
+store	200			@5					x-accel-expires
+store	200			@					x-accel-expires
+store	200			0x					ok
+store	200				no				x-accel-buffering
+store	200				NO				x-accel-buffering
+store	200				no 				ok
+store	200				yes				ok
+store	200					*			vary
+store	200					Accept-Encoding			ok
+store	200					Cookie, *			vary
+store	200					xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx			ok
+store	200					xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx			vary
+store	200						x		session-header
+store	200							setcookie:foo	setcookie:foo
+store	404	9999999	private				x	setcookie:foo	status:404
+# how long a page is good for
+lifetime	0	5
+lifetime	1	5
+lifetime	4	5
+lifetime	5	5
+lifetime	6	6
+lifetime	37	37
+lifetime	300	300
+lifetime	301	301
+lifetime	3600	3600
+lifetime	86399	86399
+lifetime	86400	86400
+lifetime	86401	86400
+lifetime	9223372036	86400
+# a consent cookie (Complianz) a site lets by: its own entry, as the plugin spells it, no session shape; requests only
+page	t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow			*/*		ok
+page	s,t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow			*/*		ok
+page	t=cmplz_marketing	GET	/x		a.gr	cmplz_marketing=allow			*/*		ok
+page	t=cmplz_marketing	GET	/x		a.gr	cmplz_statistics=allow			*/*		auth:cmplz_statistics
+page	t=cmplz_mark*	GET	/x		a.gr	cmplz_marketing=deny; cmplz_policy_id=2			*/*		auth:cmplz_policy_id
+page	t=cmp*	GET	/x		a.gr	cmplz_marketing=allow			*/*		auth:cmplz_marketing
+page	t=cmplz*	GET	/x		a.gr	cmplz_marketing=allow			*/*		auth:cmplz_marketing
+page	t=CMPLZ_*	GET	/x		a.gr	CMPLZ_marketing=allow			*/*		auth:CMPLZ_marketing
+page	t=cmplz_*	GET	/x		a.gr	CMPLZ_marketing=allow			*/*		auth:CMPLZ_marketing
+page	t=cmplz_*	GET	/x		a.gr	cmplz%255Fmarketing=allow			*/*		auth:cmplz_5Fmarketing
+page	t=cmplz_*	GET	/x		a.gr	cmplz.marketing=allow			*/*		auth:cmplz.marketing
+page	t=cmplz_*	GET	/x		a.gr	cmplz_x[a]=1			*/*		auth:cmplz_x_a_
+page	t=cmplz_*	GET	/x		a.gr	__Secure-cmplz_x=1			*/*		auth:__Secure-cmplz_x
+page	t=cmplz_*	GET	/x		a.gr	cmplz_session=1			*/*		auth:cmplz_session
+page	t=cmplz_*	GET	/x		a.gr	cmplz_x_sid=1			*/*		auth:cmplz_x_sid
+page	t=cmplz_*	GET	/x		a.gr	cmplz_authx=1			*/*		auth:cmplz_authx
+page	t=cmplz_*	GET	/x		a.gr	cmplz_csrf=1			*/*		auth:cmplz_csrf
+page	t=cmplz_*,a=cmplz_id	GET	/x		a.gr	cmplz_id=1			*/*		auth:cmplz_id
+page	t=cmplz_*,a=CMPLZ_ID	GET	/x		a.gr	cmplz_id=1			*/*		auth:cmplz_id
+page	t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow; PHPSESSID=1			*/*		auth:PHPSESSID
+page	t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow; wordpress_logged_in_x=1			*/*		auth:wordpress_logged_in_x
+page	s,t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow; other=1			*/*		strict:other
+page	t=cmplz_*	GET	/x		a.gr	cmplz_=1			*/*		ok
+page	t=cmplz_*	GET	/x		a.gr	cmplz_marketing			*/*		ok
+page	t=cmplz_*	GET	/x		a.gr	cmplz_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1			*/*		ok
+page	t=cmplz_*	GET	/x		a.gr	cmplz_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1			*/*		auth:cmplz_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+page	t=_clck	GET	/x		a.gr	cmplz_marketing=allow			*/*		auth:cmplz_marketing
+page	t=age_gate*	GET	/x		a.gr	age_gate=1			*/*		auth:age_gate
+page	t=hu-consent	GET	/x		a.gr	hu-consent=1			*/*		auth:hu-consent
+set	t=cmplz_*		cmplz_marketing=allow; path=/	site:cmplz_marketing
+set	t=cmplz_marketing		cmplz_marketing=; expires=Thu, 01 Jan 1970 00:00:00 GMT	site:cmplz_marketing
+# WHMCS: its session is named WHMCS and what the install drew
+page	s	GET	/x		a.gr	whmcs=1			*/*		auth:whmcs
+page		GET	/x		a.gr	WHMCSx=1			*/*		auth:WHMCSx
+set	t=whmcs*		whmcs=1; path=/	site:whmcs
+page		GET	/x		a.gr	WHMCSa1B2c3D4e5F6=0123abc			*/*		auth:WHMCSa1B2c3D4e5F6
+page	t=WHMCS*	GET	/x		a.gr	WHMCSa1B2c3D4e5F6=1			*/*		auth:WHMCSa1B2c3D4e5F6
+page		GET	/x		a.gr	__Secure-WHMCSa1=1			*/*		auth:__Secure-WHMCSa1
+page		GET	/x		a.gr	my_whmcs=1			*/*		ok
+set	t=WHMCSa1B2c3D4e5F6		WHMCSa1B2c3D4e5F6=1; path=/; HttpOnly	site:WHMCSa1B2c3D4e5F6
+set	t=my_whmcs		my_whmcs=1; path=/	tracking
+# every name of CFM's cfm_panel_hosts.lua
+page		GET	/x		cpanel.a.gr				*/*		panel
+page		GET	/x		whm.a.gr				*/*		panel
+page		GET	/x		webdisk.a.gr				*/*		panel
+page		GET	/x		autodiscover.a.gr				*/*		panel
+page		GET	/x		cpcalendars.a.gr				*/*		panel
+page		GET	/x		cpcontacts.a.gr				*/*		panel
+# the consent (Complianz) hidden from the site: it keeps no page out, but where the site says that its pages differ by it
+page		GET	/x		a.gr	cmplz_marketing=allow; cmplz_consented_services=x			*/*	h	ok
+page	s	GET	/x		a.gr	cmplz_policy_id=2			*/*	h	ok
+page		GET	/x		a.gr	cmplz_marketing=allow			*/*		auth:cmplz_marketing
+page	a=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow			*/*	h	auth:cmplz_marketing
+page	a=cmplz_id	GET	/x		a.gr	cmplz_id=1			*/*	h	auth:cmplz_id
+page	a=cmplz_id	GET	/x		a.gr	cmplz_marketing=allow			*/*	h	ok
+page	t=cmplz_*,a=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow			*/*	h	auth:cmplz_marketing
+page		GET	/x		a.gr	CMPLZ_marketing=allow			*/*	h	auth:CMPLZ_marketing
+page		GET	/x		a.gr	cmplz.marketing=allow			*/*	h	auth:cmplz.marketing
+page		GET	/x		a.gr	cmplz%255Fmarketing=allow			*/*	h	auth:cmplz_5Fmarketing
+page		GET	/x		a.gr	__Secure-cmplz_x=1			*/*	h	auth:__Secure-cmplz_x
+page		GET	/x		a.gr	cmplz_session=1			*/*	h	auth:cmplz_session
+page		GET	/x		a.gr	cmplz_authx=1			*/*	h	auth:cmplz_authx
+page		GET	/x		a.gr	cmplz_marketing=allow; PHPSESSID=1			*/*	h	auth:PHPSESSID
+page		GET	/x		a.gr	hu-consent=1			*/*	h	auth:hu-consent
+page		GET	/x		a.gr	viewed_cookie_policy=yes			*/*	h	auth:viewed_cookie_policy
+page	s	GET	/x		a.gr	cmplz_marketing=allow; other=1			*/*	h	strict:other
+# what goes to the site then
+send	a=1; cmplz_marketing=allow; b=2	a=1; b=2
+send	cmplz_marketing=allow	
+send	a=1;cmplz_x=1;b=2=3; 	a=1; b=2=3
+send	a=1; b=2	as it is
+send		as it is
+send	cmplz_session=1; cmplz.x=1; CMPLZ_x=1	as it is
+send	cmplz_a=1; a=cmplz_b=2	a=cmplz_b=2
+send	  cmplz_x = 1 ; a=1	a=1
+# a cookie the site takes back for want of a consent that was hidden from it
+back			_clck=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/	tracking
+set			_clck=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/	site:_clck
+back			_clck=1; path=/	site:_clck
+back			_clck=1; Max-Age=03	site:_clck
+back			_clsk=; max-age = 0	site:_clsk
+back			_ym_uid=; MAX-AGE=-1	tracking
+back			PHPSESSID=deleted; Max-Age=0	site:PHPSESSID
+back			wordpress_logged_in_x=deleted; Max-Age=0	site:wordpress_logged_in_x
+back			cmplz_id=deleted; Max-Age=0	site:cmplz_id
+back			my_cart=deleted; Max-Age=0	site:my_cart
+back	a=_clck		_clck=deleted; Max-Age=0	site:_clck
+back		own=; Max-Age=0	own=; Max-Age=0	edge
+back			a b=deleted; Max-Age=0	site:?
+back			flash=deleted; Max-Age=0	site:flash
+back			lang=deleted; Max-Age=0	site:lang
+back			_hjSession_1=deleted; Max-Age=0; path=/	tracking
+# the same answer under other plugins' names: hidden with it, in any spelling
+page		GET	/x		a.gr	cmplz_marketing=allow; wp_consent_marketing=allow; wpgmza-api-consent-given=1			*/*	h	ok
+page	s	GET	/x		a.gr	wp_consent_marketing=allow; dont_track_me=1			*/*	h	ok
+page	s	GET	/x		a.gr	wp_consent_marketing=allow			*/*		strict:wp_consent_marketing
+page	a=wp_consent_marketing	GET	/x		a.gr	wp_consent_marketing=allow			*/*	h	auth:wp_consent_marketing
+page		GET	/x		a.gr	wp_consent_csrf=1			*/*	h	auth:wp_consent_csrf
+send	a=1; cmplz_marketing=allow; wp_consent_marketing=allow; wpgmza-api-consent-given=1; dont_track_me=0	a=1
+send	wp.consent_marketing=allow; wp%255Fconsent%255Fstatistics=allow; WP_CONSENT_x=1; __Secure-wp_consent_y=1; b=2	b=2
+send	wp_consent=1; xwp_consent_a=1	as it is
+# WooCommerce's "recently viewed" list: a session's, but where the site has it ignored (r) and is not sent it; the exact name only
+page		GET	/x		a.gr	woocommerce_recently_viewed=7%257C9			*/*	h	auth:woocommerce_recently_viewed
+page	r	GET	/x		a.gr	woocommerce_recently_viewed=7%257C9			*/*	h	ok
+page	r	GET	/x		a.gr	woocommerce_recently_viewed=7			*/*		auth:woocommerce_recently_viewed
+page	r,s	GET	/x		a.gr	woocommerce_recently_viewed=7			*/*	h	ok
+page	r	GET	/x		a.gr	woocommerce_recently_viewed=7; woocommerce_cart_hash=1			*/*	h	auth:woocommerce_cart_hash
+page	r	GET	/x		a.gr	woocommerce_recently_viewed=7; wp_woocommerce_session_1=1			*/*	h	auth:wp_woocommerce_session_1
+page	r	GET	/x		a.gr	woocommerce_items_in_cart=1; woocommerce_recently_viewed=7			*/*	h	auth:woocommerce_items_in_cart
+page	r	GET	/x		a.gr	woocommerce_recently_viewedx=7			*/*	h	auth:woocommerce_recently_viewedx
+page	r	GET	/x		a.gr	Woocommerce_Recently_Viewed=7			*/*	h	auth:Woocommerce_Recently_Viewed
+page	r	GET	/x		a.gr	woocommerce.recently_viewed=7			*/*	h	auth:woocommerce.recently_viewed
+page	r	GET	/x		a.gr	woocommerce_recently_viewed[1]=7			*/*	h	auth:woocommerce_recently_viewed_1_
+page	r	GET	/x		a.gr	__Secure-woocommerce_recently_viewed=7			*/*	h	auth:__Secure-woocommerce_recently_viewed
+page	r,a=woocommerce_recently_viewed	GET	/x		a.gr	woocommerce_recently_viewed=7			*/*	h	auth:woocommerce_recently_viewed
+page	t=woocommerce_recently_viewed	GET	/x		a.gr	woocommerce_recently_viewed=7			*/*	h	auth:woocommerce_recently_viewed
+set			woocommerce_recently_viewed=7; path=/	site:woocommerce_recently_viewed
+set	r		woocommerce_recently_viewed=7%257C9; path=/	tracking
+open	r		woocommerce_recently_viewed=7; path=/	site:woocommerce_recently_viewed
+back	r		woocommerce_recently_viewed=7; path=/	tracking
+set	r,a=woocommerce_recently_viewed		woocommerce_recently_viewed=7	site:woocommerce_recently_viewed
+set	r		__Host-woocommerce_recently_viewed=7	site:__Host-woocommerce_recently_viewed
+set	r		woocommerce_recently_viewedx=7	site:woocommerce_recently_viewedx
+set	r		wp_woocommerce_session_1=7	site:wp_woocommerce_session_1
+set	r		woocommerce_recently_viewed=7, a=1	site:?
+# hidden in every spelling that PHP reads as it, whatever the policy
+send	a=1; woocommerce_recently_viewed=7%257C9; b=2	a=1; b=2
+send	Woocommerce.recently_viewed=7; woocommerce_recently_viewed[1]=2; woocommerce_recently_viewedx=1	woocommerce_recently_viewedx=1

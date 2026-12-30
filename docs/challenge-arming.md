@@ -70,7 +70,7 @@ PASSES AN ARMED VHOST: bypass-list crawlers and CDNs, FCrDNS-verified good bots,
   the machine-endpoint paths, plain /.well-known/, static assets (css js fonts images map),
   IGNORE_IPS / IGNORE_NETS, a cfm.dnat_bypass peer (never reaches the edge),
   a client holding a clearance cookie (60 min in the reference conf, sliding).
-DOES NOT PASS: the fleet whitelist, cfm.allow and every other nft allow; a traffic-rule allow.
+DOES NOT PASS: the fleet whitelist, cfm.allow and every other nft allow; a NOBAN feed; a traffic-rule allow.
 
 ONE CLIENT (per-IP): malpath hit, rate / error / no-UA thresholds, 220 paths or 10 hosts
   in the 2-minute window, a busy /24; WAF challenge tiers and operator fp / geo policies.
@@ -382,7 +382,8 @@ in brackets when it differs).
 - **Skip gate** (`challengeSkip`, every log-driven per-IP rule, before
   anything is recorded since 2026-12-08): `IGNORE_IPS` / `IGNORE_NETS`;
   **an nft allow source** (fleet whitelist, `cfm.allow`, allow nets,
-  dyndns) unless the client reached a vhost in lockdown in the window;
+  dyndns) unless the client reached a vhost in lockdown in the window; a
+  `NOBAN` feed (`docs/noban-feeds.md`), with the same exception;
   **a Challenge exclude on the sample's host** (the host store,
   `MatchChallenge`); an exclude-file match (`action=skip` only;
   `skip_vhost_only` does not stop per-IP rules). None of these lifts a WAF
@@ -447,7 +448,7 @@ another lookup.
   itself, an IPv6 one is its /64; the ip policies take a CIDR).
 - **Unknown matches nothing**, the `not` forms included.
 - **Who matches what today:** the edge matches an armed Deny itself
-  (`cfm_client_deny.lua`); every challenge tier is still the daemon's decision.
+  (cfm-edge, `cfm_tables.lua`); every challenge tier is still the daemon's decision.
   Why that is so, and the plan for later: §1.11.
 - It makes a segment cheap to read, not safe to act on: a country or an ASN never
   arms alone (§5.1, §6.6).
@@ -509,7 +510,7 @@ address is in one of the seven networks:
 | Crawler files (`CrawlerFileLift`, budget) | lifts | no: ask |
 | FCrDNS good bot | lifts | no: ask |
 | Challenge Access-Control | lifts | no: ask |
-| Vhost lockdown | withdraws the three lifts above | yes (`cfm_lockdown.lua`) |
+| Vhost lockdown | withdraws the three lifts above | yes (`cfm_tables.lua`) |
 
   A wrong answer here challenges Googlebot, a payment callback or a client the
   operator let through. An edge that asks whenever one of them may apply asks
@@ -520,10 +521,9 @@ address is in one of the seven networks:
 1. **Count the lifts first** (daemon only, no edge change): for a request the
    policy floor covers, which row of the table above changed the answer. That
    says what an edge copy would get wrong, and it is useful by itself.
-2. **Shadow.** `GET /nginx/clientdeny` also carries the challenge tiers, in new
-   fields an older edge ignores. The edge matches with `cfm_native.lua`
-   `country()` / `asn()`, still asks, and compares. The rules are
-   `cfm_client_deny.lua`'s: an unknown country or ASN, an old list or an entry
+2. **Shadow.** The edge tables also carry the challenge tiers, in a list an
+   older cfm-edge ignores. The edge matches with `cfm_native.lua`
+   `country()` / `asn()`, still asks, and compares. The rules are the deny's: an unknown country or ASN, an old list or an entry
    about to expire is no answer.
 3. **Decide only what is certain.** The daemon also publishes, per vhost, that
    nothing there can lift or outrank the floor (no rule, no Access-Control
@@ -593,6 +593,7 @@ on `which=challenges_text` for days before 2026-12-09); count from
 | `IGNORE_IPS` / `IGNORE_NETS` | IP / CIDR | yes | yes (and no WAF autoblock) | — | still passes | detectors.conf save |
 | `challenge remove <vhost>` | the manual arm | the manual arm only | no | — | — | at once |
 | Fleet whitelist / `cfm.allow` / nft allows | IP | **no** | yes | no | per-IP skip withdrawn | — |
+| A `NOBAN` feed | IP / CIDR | **no** | yes | no | per-IP skip withdrawn | next fetch |
 | `cfm.dnat_bypass` | peer IP | yes: never reaches the edge | yes, and **no WAF** | — | still passes | `cfm dnat bypass add\|remove` applies at once while the DNAT is on; a hand edit of the file needs `cfm dnat on`. Own systems only |
 
 Prefer the narrowest: an exclude-file rule on the partner (or an
@@ -753,7 +754,7 @@ not the vhost. "Even a swarm of 5 000 IPs is 2–3 groups."
 - **Two relay readings are coming from the edge** (cfm-edge PR #37, built,
   read by nothing yet; [`challenge.md`](challenge.md) §11 / §14):
   `$cfm_tls_rtt` (a TCP relay shows its client leg as TLS − TCP; direct
-  clients and browsers 2–3 ms) and `$cfm_tcpfp` (JA4T of the SYN: UA OS
+  clients and browsers 2–3 ms) and `$cfm_syn` (the SYN: UA OS
   against SYN OS). Proxy-pool farms ride TCP relays, so both are
   candidate group tells, readable before the challenge. Each is a shadow
   key on the challenge lines first, then a read of farm rejects against
@@ -924,7 +925,7 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
 
 - **G1c (built 2026-12-13, shadow):** the pre-challenge key G1b lacked,
   the client's own stack, known at its first request: `cfm_decision.lua`
-  sends the connection's `$cfm_tls_rtt` and `$cfm_tcpfp` as `rtt=` / `tcp=`
+  sends the connection's `$cfm_tls_rtt` and `$cfm_syn` as `rtt=` / `tcp=`
   next to `fp=` (through `cfm_tlsfp`'s shape checks; never without `fp=`,
   since a trusted-proxy relay's stack is the proxy's). The
   `would_group_pre` line adds `c_relay=` and `c_syn_mis=` (`1`, `0`, or `-`
@@ -1953,4 +1954,4 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | standing | Batch `detectors.conf` edits: since P5b a save keeps the open arms (`auto_rehydrated reason=engine_rebuilt`, seen on the 12-12 noctx overlay), but a run of saves over an hour still drops them | staff |
 | on complaint | Semrush / Ahrefs FCrDNS crawlers into `internal/goodbot` | operator |
 | low | P7 (JA4 operator challenge) | operator |
-| after cfm-edge #37 ships | Relay readings (`$cfm_tls_rtt`, `$cfm_tcpfp`, §4.3): device readings on the test edge, then `tls_rtt=` / `tcpfp=` as shadow keys on the challenge lines and a week's read (farm rejects against people with input) before any group or arm use | operator |
+| after cfm-edge #37 ships | Relay readings (`$cfm_tls_rtt`, `$cfm_syn`, §4.3): device readings on the test edge, then `tls_rtt=` / `tcpfp=` as shadow keys on the challenge lines and a week's read (farm rejects against people with input) before any group or arm use | operator |

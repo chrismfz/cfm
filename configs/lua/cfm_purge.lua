@@ -6,15 +6,15 @@
 -- (scanned). These keys are the WAF enforcement/cache state that
 -- lives entirely inside nginx and is invisible to any firewall/blocklist search:
 --
---   tr|<profile>|<host>|<window>|<ip>          throttle window counters (cfm_rules)
+--   tr|<profile>|<host>|<window>|<ip>          throttle window counters (cfm_rules, where cfm-edge
+--                                               does not count: one of its own ends within 10 s)
 --     (legacy pre-F21: tr|<profile>|<host>|<ip>[:lock|:tok|:ts] — still matched)
 --   d|<ip>|<host>|<method>|<scheme>|<uri>      per-URL decision cache (cfm.lua)
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
 --   ok_touch|<ip>|<host>|<scope>               solved-IP touch gate
---   clrrv|<ip>                                 clearance revoked by a malpath challenge
 --   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field)
---   panel_cooldown|<ip>|<host>                 panel challenge cooldown (cfm_panel)
---   panel_ok|<ip>|<host>                       panel challenge passed/bypass
+--   panel_cooldown|<ip>|<host>                 panel challenge issued (cfm_panel; read by nothing)
+--   panel_ok|<ip>|<host>                       panel challenge passed (nothing writes it any more)
 --   panel_loop|<ip>|<host>                     panel challenge loop counter
 --
 -- Invoked from the `= /cfm-admin/purge-ip` location, which the cfm daemon
@@ -113,7 +113,7 @@ end
 
 -- purge_ip deletes all per-IP keys for `ip` and returns per-plane counts.
 function _M.purge_ip(ip)
-  local deleted = { throttle = 0, decision_cache = 0, ok_touch = 0, wafpush = 0, panel = 0, clearance_revoke = 0 }
+  local deleted = { throttle = 0, decision_cache = 0, ok_touch = 0, wafpush = 0, panel = 0 }
   local sh = ngx.shared[SHNAME]
   if not sh then
     return { ip = ip or "", deleted = deleted, scanned = 0, error = "shdict unavailable" }
@@ -158,10 +158,8 @@ function _M.purge_ip(ip)
       if parts[2] == ip then plane = "decision_cache" end
     elseif prefix == "ok_touch" then
       if parts[2] == ip then plane = "ok_touch" end
-    elseif prefix == "clrrv" then
-      if parts[2] == ip then plane = "clearance_revoke" end
     elseif prefix == "panel_ok" or prefix == "panel_cooldown" or prefix == "panel_loop" then
-      -- cfm_panel.lua: panel_*|<ip>|<host>. panel_cooldown is active
+      -- cfm_panel.lua: panel_*|<ip>|<host>. panel_loop is active
       -- "stuck behind a challenge" state, so it must be cleared on unblock.
       if parts[2] == ip then plane = "panel" end
     elseif prefix == "wafpush" then
@@ -183,6 +181,11 @@ function _M.purge_ip(ip)
       deleted[plane] = deleted[plane] + 1
     end
   end
+
+  -- cfm-edge's list of clearances taken back hears of the unblock a second
+  -- or two later: until then its word on this address does not count
+  -- (cfm_tables.lua, revoke_over).
+  if sh.set then sh:set("clrrv_over|" .. ip, 1, 5) end
 
   return { ip = ip, deleted = deleted, scanned = scanned }
 end

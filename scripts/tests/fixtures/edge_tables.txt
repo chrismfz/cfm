@@ -1,0 +1,120 @@
+# Questions to edge_tables.bin and their answers: internal/edgetables (Go, `ban` and
+# `revoked`) and cfm-edge's modules/cfm_tables (Rust, all) run it. Both repositories have
+# both files.
+#
+#   ban <now> <address> <answer>
+#   revoked <now> <address> <answer>
+#   lockdown <now> <host> <answer>
+#   deny <now> <address> <country or -> <ASN or -> <answer>
+#   alone <now> <address> yes|no                CFM leaves this client alone (loopback too)
+#   proxy <now> <address> yes|no                a trusted proxy's own address
+#   count <now> <address> <key>                 what it is counted as
+#
+# An answer: no, log, enforce, enforce/64 (by the client's IPv6 /64), unsure (a country or
+# an ASN that is not known is needed), none (the list is not reported, or too old).
+ban 1700000050 203.0.113.9 enforce
+ban 1700000099 203.0.113.9 enforce
+ban 1700000100 203.0.113.9 no
+ban 1700000050 ::ffff:203.0.113.9 enforce
+ban 1700000600 203.0.113.10 enforce
+ban 1700000050 203.0.113.11 no
+ban 1700000050 203.0.113.8 no
+ban 1700000050 0.0.0.0 no
+ban 1700000050 255.255.255.255 no
+ban 4 2001:db8:0:1::7 enforce/64
+ban 5 2001:db8:0:1::7 no
+ban 8 2001:db8::1 enforce
+ban 9 2001:db8::1 enforce/64
+ban 9 2001:db8:0:0:ffff:ffff:ffff:ffff enforce/64
+ban 9 2001:db8:0:2::1 no
+ban 9 ::1 no
+ban 9 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff no
+revoked 7 192.0.2.4 enforce
+revoked 7 ::ffff:192.0.2.4 enforce
+revoked 8 192.0.2.4 no
+revoked 7 192.0.2.5 no
+revoked 7 2001:db8::1 no
+lockdown 8 example.com enforce
+lockdown 9 example.com no
+lockdown 8 www.example.com enforce
+lockdown 8 xample.com no
+lockdown 8 example.co no
+lockdown 8 example.com. no
+lockdown 8 zz no
+lockdown 8 a no
+# every address, until 1
+deny 0 8.8.8.8 - - log
+deny 2 8.8.8.8 GR 1 no
+deny 2 8.8.8.8 - 1 unsure
+deny 2 8.8.8.8 GR - unsure
+deny 2 8.8.8.8 GR 0 no
+deny 2 8.8.8.8 ZZ - log
+deny 2 8.8.8.8 zz 1 log
+deny 4 8.8.8.8 AA 1 log
+deny 5 8.8.8.8 AA 1 no
+deny 2 8.8.8.8 - 64500 log
+deny 8 8.8.8.8 GR 4294967295 log
+deny 9 8.8.8.8 GR 4294967295 no
+deny 2 198.51.100.200 - - log
+deny 2 198.51.100.1 - - log
+deny 2 ::ffff:198.51.100.1 - - log
+deny 2 198.51.101.1 GR 1 no
+deny 2 2001:db8:ffff::1 - - log
+deny 3 2001:db8:ffff::1 GR 1 no
+deny 2 2001:db9::1 GR 1 no
+# the daemon last had this list at 1: believed for 600 s
+deny 601 198.51.100.1 - - log
+deny 602 198.51.100.1 - - none
+alone 0 0.0.0.0 yes
+alone 0 0.0.0.1 no
+alone 0 9.255.255.255 no
+alone 0 10.0.0.0 yes
+alone 0 10.255.255.255 yes
+alone 0 11.0.0.0 no
+alone 0 ::ffff:10.9.9.9 yes
+alone 0 192.0.2.127 yes
+alone 0 192.0.2.128 no
+alone 0 192.0.2.200 yes
+alone 0 255.255.255.255 yes
+alone 0 255.255.255.254 no
+alone 0 127.0.0.1 yes
+alone 0 127.200.0.1 yes
+alone 0 169.254.3.4 yes
+alone 0 169.255.0.1 no
+alone 0 ::1 yes
+alone 0 :: no
+alone 0 ::2 no
+alone 0 fe80::1 no
+alone 0 febf::1 no
+alone 0 fec0::1 no
+alone 0 2001:db8:0:5::7 yes
+alone 0 2001:db8:0:5::8 no
+alone 0 2001:db8:0:5::6 no
+alone 0 2001:db8:1:ffff::1 yes
+alone 0 2001:db8:2:: no
+alone 0 2001:db8:2:3:7fff:: no
+alone 0 2001:db8:2:3:8000:: yes
+alone 0 2001:db8:2:3:ffff:ffff:ffff:ffff yes
+alone 0 2001:db8:2:4:: no
+alone 0 198.51.100.7 no
+proxy 0 198.51.100.7 yes
+proxy 0 ::ffff:198.51.100.7 yes
+proxy 0 198.51.99.255 no
+proxy 0 198.51.101.0 no
+proxy 0 2001:db8:9:1::1 yes
+proxy 0 2001:db8:a:: no
+proxy 0 10.0.0.1 no
+proxy 0 127.0.0.1 no
+count 0 203.0.113.9 203.0.113.9
+count 0 ::ffff:203.0.113.9 203.0.113.9
+count 0 2001:db8:0:4::7 2001:db8:0:4::/64
+count 0 2001:db8:0:5::9 2001:db8:0:5::9
+count 0 2001:db8:1:77::1 2001:db8:1:77::1
+count 0 2001:db8:2:3::1 2001:db8:2:3::1
+count 0 2001:db8:2:2:ffff::1 2001:db8:2:2::/64
+count 0 2001:db8:2:4::1 2001:db8:2:4::/64
+count 0 2001:db8:2:5::1 2001:db8:2:5::1
+count 0 2001:db8:2:6::1 2001:db8:2:6::/64
+count 0 fe80::9 fe80::9
+count 0 ::1 ::1
+count 0 2002:0:0:1::5 2002:0:0:1::/64

@@ -34,12 +34,12 @@
 --   fp_policy           boolean (default true when file/field missing; the
 --                       fingerprint-policy edge gate — [webdetector] FP_POLICY.
 --                       false = cfm.lua skips Step 0c entirely: no tlsfp tuple,
---                       no md5, no dict, no /nginx/fppolicy lookups)
+--                       no lookup)
 --   site_cache          boolean (default TRUE when file/field missing; the
 --                       Site Cache master KILL SWITCH — [webdetector] SITE_CACHE.
 --                       Not an opt-in (the per-vhost policy store arms vhosts);
---                       false = cfm_cache.lua stops caching: no feed poll, no
---                       cache gate, no X-CFM-Cache header, no stats push)
+--                       false = cfm_cache.lua stops caching: no cache gate, no
+--                       X-CFM-Cache header)
 --   waf_test_ips        table, a set of address strings (empty when the
 --                       file/field is missing; [webdetector] WAF_TEST_IPS, the
 --                       operator's own WAF test addresses: cfm.lua logs every
@@ -49,10 +49,6 @@
 --                       MICRO_CACHE_ENFORCE, which the daemon defaults ON and
 --                       writes in every file: false = micro-cache dry run, true =
 --                       armed vhosts' anonymous HTML is micro-cached)
---   clearance_native    boolean (default FALSE when file/field missing;
---                       [webdetector] EDGE_CLEARANCE_NATIVE: true = cfm-edge's
---                       own check and mint of the clearance cookie decide,
---                       cfm_clearance.lua)
 
 local fc = require "cfm_filecache"
 
@@ -116,10 +112,6 @@ local OPTS = {
     -- micro gate ngx.exec to a cache location. Mirror-image of site_cache's
     -- fail-safe idiom: HTML caching never starts from a file the edge cannot read.
     out.micro_cache_enforce = (val.micro_cache_enforce == true)
-    -- Does cfm-edge decide on the clearance cookie ([webdetector]
-    -- EDGE_CLEARANCE_NATIVE, cfm_clearance.lua)? Only an EXPLICIT true: an older
-    -- daemon's file, or none, leaves it to the Lua.
-    out.clearance_native = (val.clearance_native == true)
     -- WAF test addresses ([webdetector] WAF_TEST_IPS): a set of strings.
     -- Anything else in the field is dropped (an older daemon has no field:
     -- an empty set, nobody is a test address).

@@ -62,6 +62,10 @@ local fp_seen = {}
 package.loaded.cfm_native = { fp_count = function(var, j, q)
   fp_seen[#fp_seen + 1] = tostring(j) .. "," .. tostring(q) .. "," .. tostring(var == ngx.var)
 end }
+-- cfm-edge's reader of a form
+local engine = require("cfm_waf_native_request")
+local read = dofile("scripts/tests/form_fields_stub.lua")
+engine.fields = function(...) return read(...) end
 local m = require("log-cfm")
 local gate, ff = m._form_gate, m._form_field
 
@@ -156,6 +160,15 @@ check(v == "b=1;ac=0;aj=1;j=0;f=your-email,your-message", "a CF7 REST submit (mu
 v = run("POST", "/register", '{"email":"a@b.c"}', { ["content-type"] = "application/json" }, {})
 check(v == "b=1;ac=0;aj=1;j=1;f=", "a JSON body: j=1, aj=1, no form fields: " .. tostring(v))
 
+-- No reader (an older cfm-edge), or one that raises: unknown, never "no fields".
+for what, f in pairs({ none = function() return nil end, raises = function() error("boom") end }) do
+  local real = read
+  read = f
+  v = run("POST", "/register", "email=a%40b.c", FORM, {})
+  check(v == "b=0;ac=0;aj=0;j=0;f=", what .. ": b=0 (" .. tostring(v) .. ")")
+  check(run("POST", "/wp-admin/admin-ajax.php", "action=wpforms_submit", FORM, {}) == nil, what .. ": no action, the line as it was")
+  read = real
+end
 -- A header read cut at 1000 lines is an unknown, never "no fields".
 do
   local saved = ngx.req.get_headers
@@ -374,28 +387,24 @@ do
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"px":1,"sf":10,"ck":2,"al":"n","ac":"n"}', "proxied, visitor on http: no TLS bit (" .. tostring(c[17]) .. ")")
   v.http_cf_visitor, v.http_sec_fetch_mode, v.http_sec_ch_ua, v.http_cookie = nil, nil, nil, nil
-  -- the stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's shapes
+  -- the stack (step 2): JA4N, $cfm_tls_rtt, $cfm_syn in cfm_tlsfp's shapes
   v.remote_addr, v.realip_remote_addr = "203.0.113.9", "203.0.113.9"
   v.connection_requests, v.https, v.ssl_session_reused = "1", "on", "."
   v.cfm_ja4, v.cfm_ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_bc9a4605e104"
-  v.cfm_tls_rtt, v.cfm_tcpfp = "4842/3953/1142/0", "64240_2-1-3-1-1-4_1452_8|123|d"
+  v.cfm_tls_rtt, v.cfm_syn = "4842/3953/1142/0", "mnwnns/64240/1452/8/123/d"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d","ck":0,"al":"n","ac":"n"}',
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"mnwnns/64240/1452/8/123/d","ck":0,"al":"n","ac":"n"}',
     "the stack in the object (" .. tostring(c[17]) .. ")")
   check(not c[17]:gsub('"[a-z]+":', ""):find("[;=\t]"), "no ';', '=' or TAB")
-  -- the same SYN in CFM's own layout, right after it (SHADOW)
-  v.cfm_syn = "mnwnns/64240/1452/8/123/d"
-  c = cols(line_for(v, nil, FORM, {}))
-  check(c[17]:find('"tcp":"64240_2-1-3-1-1-4_1452_8/123/d","syn":"mnwnns/64240/1452/8/123/d","ck":0', 1, true), "syn beside tcp (" .. tostring(c[17]) .. ")")
   v.connection_requests = "2"
   c = cols(line_for(v, nil, FORM, {}))
-  check(not c[17]:find('"syn"', 1, true), "a reused connection: no syn (" .. tostring(c[17]) .. ")")
-  v.connection_requests, v.cfm_syn = "1", nil
+  check(not c[17]:find('"tcp"', 1, true), "a reused connection: no SYN (" .. tostring(c[17]) .. ")")
+  v.connection_requests = "1"
   -- the HTTP/2 fingerprint, hashed (2026-12-14): on the connection's
   -- first request only, never the fingerprint itself
   v.cfm_h2fp = "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17]:find('"tcp":"64240_2%-1%-3%-1%-1%-4_1452_8/123/d","h2":"%x%x%x%x%x%x%x%x",'), "h2 hashed after the stack (" .. tostring(c[17]) .. ")")
+  check(c[17]:find('"tcp":"mnwnns/64240/1452/8/123/d","h2":"%x%x%x%x%x%x%x%x",'), "h2 hashed after the stack (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("65536", 1, true), "never the fingerprint in the clear")
   v.connection_requests = "2"
   c = cols(line_for(v, nil, FORM, {}))
@@ -453,11 +462,11 @@ do
   v.http_cookie = nil
   -- malformed values are left out, never guessed
   v.cfm_ja4n = "not-a-ja4"
-  v.cfm_tls_rtt, v.cfm_tcpfp = "1/2/3", "64240_2_1452_8|123|q"
+  v.cfm_tls_rtt, v.cfm_syn = "1/2/3", "m/64240/1452/8/123/q"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0,"al":"n","ac":"n"}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
   v.cfm_ja4, v.cfm_ja4n = nil, nil
-  v.cfm_tls_rtt, v.cfm_tcpfp = nil, nil
+  v.cfm_tls_rtt, v.cfm_syn = nil, nil
   -- $tcpinfo_rtt (step 5): microseconds, on a connection's first request only
   v.tcpinfo_rtt = "15234"
   c = cols(line_for(v, nil, FORM, {}))

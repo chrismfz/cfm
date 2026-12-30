@@ -310,11 +310,11 @@ grep -qx 'rc=0' <<<"$out" && [ ! -e "$el" ] || fail "a missing cfm-edge log dir:
 
 # Every config test in the installer is followed by a drop on a snapshot
 # taken before it (the report's own test included).
-for fn in adopt_cfm_edge ensure_edge_listen_v6 ensure_edge_geo print_next_steps; do
+for fn in adopt_cfm_edge ensure_edge_listen_v6 ensure_edge_geo ensure_edge_waf print_next_steps; do
   body="$(awk -v fn="$fn" '$0 ~ "^"fn"\\(\\) *\\{" {p=1} p {print} p && /^}/ {exit}' "$SCRIPT")"
   sn="$(grep -n 'snapshot_edge_logs' <<<"$body" | head -1 | cut -d: -f1 || true)"
-  ts="$(grep -nE 'edge_test |"\$script" prepare cfm-edge|cfm edge geo default \|\|' <<<"$body" | grep -v '^[0-9]*: *#' | head -1 | cut -d: -f1 || true)"
-  tl="$(grep -nE 'edge_test |"\$script" prepare cfm-edge|cfm edge geo default \|\|' <<<"$body" | grep -v '^[0-9]*: *#' | tail -1 | cut -d: -f1 || true)"
+  ts="$(grep -nE 'edge_test |"\$script" prepare cfm-edge|cfm edge (geo|waf) default \|\|' <<<"$body" | grep -v '^[0-9]*: *#' | head -1 | cut -d: -f1 || true)"
+  tl="$(grep -nE 'edge_test |"\$script" prepare cfm-edge|cfm edge (geo|waf) default \|\|' <<<"$body" | grep -v '^[0-9]*: *#' | tail -1 | cut -d: -f1 || true)"
   dr="$(grep -n 'drop_test_created_logs' <<<"$body" | tail -1 | cut -d: -f1 || true)"
   [ -n "$sn" ] && [ -n "$ts" ] && [ -n "$dr" ] && [ "$sn" -lt "$ts" ] && [ "$tl" -lt "$dr" ] \
     || fail "$SCRIPT $fn: the cfm-edge config test must sit between snapshot_edge_logs and drop_test_created_logs"
@@ -323,10 +323,19 @@ done
 # 5b. A cfm-edge without own= is refused before anything is staged.
 owfn="$(awk '/^require_own_store\(\)/,/^}/' "$SCRIPT")"
 [ -n "$owfn" ] || fail "$SCRIPT has no require_own_store"
-printf 'x cfm_certs_alone_v1\n' >"$tmp/old-edge"; printf 'x cfm_certs_own_v1\n' >"$tmp/new-edge"
+printf 'x cfm_certs_alone_v1\n' >"$tmp/old-edge"; printf 'x cfm_certs_own_v1\n' >"$tmp/no-clear-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1\n' >"$tmp/no-guard-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard\n' >"$tmp/no-throttle-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle\n' >"$tmp/new-edge"
 ow() { bash -c 'set -euo pipefail; die() { echo "$*" >&2; exit 1; }; EDGE_CONF_DIR=/x EDGE_SRC_CONF="$1" EDGE_BIN="$2"; eval "$3"; require_own_store' sh "$1" "$2" "$owfn"; }
 if out="$(ow configs/cfm-edge.conf "$tmp/old-edge" 2>&1)"; then fail "an old cfm-edge is not refused"; fi
 grep -qF 'upgrade cfm-edge' <<<"$out" || fail "the refusal does not say what to do: $out"
+if out="$(ow configs/cfm-edge.conf "$tmp/no-clear-edge" 2>&1)"; then fail "a cfm-edge that cannot check the clearance cookie is not refused"; fi
+grep -qF 'clearance cookie' <<<"$out" || fail "the refusal does not name the clearance cookie: $out"
+if out="$(ow configs/cfm-edge.conf "$tmp/no-guard-edge" 2>&1)"; then fail "a cfm-edge without cfm_clear_guard is not refused"; fi
+grep -qF 'no cfm_clear_guard' <<<"$out" || fail "the refusal does not name cfm_clear_guard: $out"
+if out="$(ow configs/cfm-edge.conf "$tmp/no-throttle-edge" 2>&1)"; then fail "a cfm-edge without cfm_throttle is not refused"; fi
+grep -qF 'no cfm_throttle' <<<"$out" || fail "the refusal does not name cfm_throttle: $out"
 ow configs/cfm-edge.conf "$tmp/new-edge" || fail "a cfm-edge with own= is refused"
 ow configs/cfm-edge.conf "$tmp/absent" 2>/dev/null || fail "an unreadable binary must be left to the config test"
 awk '/^adopt_cfm_edge\(\)/,/^}/' "$SCRIPT" | awk '/require_own_store/{a=NR} /mkdir -p "\$EDGE_CONF_DIR"/&&!m{m=NR} END{exit !(a&&m&&a<m)}' \

@@ -87,7 +87,7 @@ The key is the UA's first token (`curl`, `facebookexternalhit`), or, for a
 `(...)` groups (`meta-externalagent` from Meta's Chrome-UA crawler,
 `googlebot` from Googlebot desktop AND smartphone); a browser is `mozilla`.
 So a rule on `googlebot` or `bingbot` also covers that engine's mobile
-crawler. The daemon (`NormalizeUA`) and the edge (`cfm_ua_emergency.lua`)
+crawler. The daemon (`NormalizeUA`) and the edge (cfm-edge's `modules/cfm_tables`)
 compute it the same way (`scripts/tests/fixtures/ua_norm.txt`).
 
 ```bash
@@ -153,8 +153,8 @@ cfm bots remove observer
 **Where rules go**
 
 - In-memory store on the cfm daemon
-- JSON snapshot at `/var/lib/cfm/ua_emergency.json` (consumed by nginx
-  workers via 3s lazy refresh)
+- JSON snapshot at `/var/lib/cfm/ua_emergency.json` (the edge has the
+  rules from the edge tables, `cfm edge tables`, within about 2 s)
 - Audit log at `/var/log/cfm/ua_emergency.log` — one line per
   create / undo / TTL-expire event
 
@@ -311,6 +311,8 @@ cfm edge ipv6 on [engine] | off  # lift / set the EDGE_LISTEN_V6 kill switch in 
 cfm edge body [status]           # cfm-edge's request-body facts: on, off or not reported
 cfm edge body on | off           # write /etc/cfm-edge/cfm-body.conf / its OFF marker, test, reload a running edge (docs/edge-body-facts.md)
 cfm edge body default            # the package deploy's step: on only where nothing was decided (no file); tests, never reloads
+cfm edge waf [status] | on | off # cfm-edge's native WAF engine: write /etc/cfm-edge/cfm-waf.conf / its OFF marker, test, reload a running edge
+cfm edge waf default             # install-edge.sh's and the package deploy's step: on only where nothing was decided; tests, never reloads
 cfm edge check [--json] [--window N]      # the edge_health checks (docs/edge-health.md); exit 0 only when all ok
 ```
 

@@ -64,7 +64,7 @@ threshold**: setting `BAD_UA = 40` does nothing until the gate is relaxed.
 The family split is still needed inside one family, because families mix
 tiers (`WAF_RCE`: block 320 / 329 / 331 / 332 (331's ban held),
 challenge_v2 322-327; `WAF_BACKDOOR`: block 438 / 440, challenge_v2 431, 434, 436 and 437,
-logonly 439): keying on family alone would ban logonly recon. The Lua side keeps
+challenge 439): keying on family alone would ban logonly recon. The Lua side keeps
 the tiers apart as well (`should_push`, "Flow").
 
 **Why feeding challenge-tier hits would be safe (the Phase 2 design).**
@@ -164,10 +164,10 @@ Attribution lives at two levels:
 ## Arming — which families and rules can ban
 
 The default threshold of a family is `1` iff it has an edge-`block` rule
-(`webdetector.WAFFamilyHasBlockRule`: some `DefaultMode: "block"` in
-`internal/webdetector/waf_rule_ids.go`), except a family in
+(`webdetector.WAFFamilyHasBlockRule`: some `mode` or tag of `modes` at `block` in
+`configs/cfm-waf.rules`), except a family in
 `heldAutoblockFamilies`, which defaults to `0`. A rule with
-`HoldAutoblock: true` defaults its `RULE_<id>` to `0` while its family stays
+`"hold": true` there defaults its `RULE_<id>` to `0` while its family stays
 armed. An operator's family key or `RULE_<id>` in `detectors.conf` wins over
 both (`RULE_<id>` also wins over the family).
 
@@ -181,17 +181,24 @@ The registry today:
 | `RCE` | 320, 329, 331, 332, 333 | `RULE_331`, `RULE_333` | 1 |
 | `UPLOAD_FNAME` | 401, 414 | — | 1 |
 | `UPLOAD_CONTENT` | 402, 415, 419, 420 | `RULE_415`, `RULE_419`, `RULE_420` | 1 |
-| `WEBSHELL` | 413 | — | 1 |
-| `BACKDOOR` | 438, 440, and 431, 434, 436 and 437 for a cleared client (the edge turns that challenge into a block) | `RULE_431`, `RULE_434`, `RULE_436`, `RULE_440` | 1 |
+| `WEBSHELL` | 410, 413 | `RULE_410` | 1 |
+| `BACKDOOR` | 438, 440, and 431, 434, 436 and 437 for a cleared client (the edge turns that challenge into a block) | `RULE_431`, `RULE_434`, `RULE_436`, `RULE_439`, `RULE_440` | 1 |
 | `PHP_WRAPPER` | 305 | — | 1 |
 | `AUTH_BURST` | 510, 511, 512 | `RULE_511` | 1 |
-| `CVE` | 328 and every 10xxx rule (10001-10045; 10035 logonly, 10045's `TOKEN` challenge_v2 (logonly after clearance), and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_328`, `RULE_10007`, `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10038`, `RULE_10040`, `RULE_10041`, `RULE_10042`, `RULE_10043`, `RULE_10044` | 1 |
+| `CVE` | 328 and every 10xxx rule (10001-10045; 10045's `TOKEN` challenge_v2 (logonly after clearance), and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_328`, `RULE_10007`, `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10038`, `RULE_10040`, `RULE_10041`, `RULE_10042`, `RULE_10043`, `RULE_10044` | 1 |
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `SHELLSHOCK` | 308 | `RULE_308` | 1 |
 | `CMD_PARAM` | 310 | `RULE_310` | 1 |
 | `PROXY_HDR` | 321 | `RULE_321` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
-| `PHP_WEBSHELL_BODY` | 416, 417, 418 | `RULE_416`, `RULE_417`, `RULE_418` | 1 |
+| `PHP_WEBSHELL_BODY` | 404, 416, 417, 418 | `RULE_404`, `RULE_416`, `RULE_417`, `RULE_418` | 1 |
+| `UPLOAD_OBFUSCATION` | 403 | `RULE_403` | 1 |
+| `UA_QUOTED` | 202 | `RULE_202` | 1 |
+| `SQLI_SHAPE` | 334 | `RULE_334` | 1 |
+| `PROBE` | 335 (`VITE_FS`, `LFI_ABS`) | `RULE_335` | 1 |
+| `SCANNER_UA` | 336 | `RULE_336` | 1 |
+| `CTRL_CHARS` | 601 | `RULE_601` | 1 |
+| `C2` | 702 (`RENTRY`) | `RULE_702` | 1 |
 | `CT_ANOMALY` | 613 | `RULE_613` | 1 |
 | `TRAVERSAL` | 101, 103 | the family (`heldAutoblockFamilies`) | **0** |
 
@@ -326,7 +333,7 @@ PolyShell / PixelYourSite / vBulletin / Tatsu CVE legs (10018-10020, 10037, 1004
 10034, 10043, 10044, 10031, 10033, 10028, 10026), then the deferred 10042 (wp2shell's
 OVERSIZE), 10041 (SessionReaper's SESSION_OBJECT / SESSION_CONFIG) and 333 (329's object with a
 `wordpress_logged_in_` cookie), then 308, 310, 321, 328, 10007 and 10038 (detected at
-their own steps, their blocks kept by `hold()` and recorded here in that order of
+their own steps, their blocks kept by `record()`, as any held rule's before the late group, and recorded here in the order of
 detection), then 511, 201, 440, 319, 303, 415,
 419, 418, then traversal 101 / 103 (and the held 331, 417, 10032, 104, 420
 and, last, 613 after them). A held
@@ -363,7 +370,7 @@ rejected (a one-line spoof; `ALLOW_UA_CONTAINS` exempts every family). As a
 held block rule it is recorded late (`st.xmlrpc_pingback`, after the CVE
 legs and before 201, at `::done::`, and on a raise as for 201). What counts
 as a real pingback: the method IXR dispatches, the LAST `methodName`, is
-`pingback.ping`, in a body the edge saw whole (`body_was_cut`, the test 501
+`pingback.ping`, in a body the edge saw whole (the test 501
 uses). A real pingback that 511 STOPS (`block`, `challenge`,
 `challenge_v2`: a server never solves a challenge) skips 512 and leaves an
 IP decision of `block_ttl_sec` (10 s), not the 30 min that 403'd every
@@ -412,8 +419,8 @@ is held per rule (`RULE_319 = 0`): the 403 stops the request, and a ban would
 land on a home address that does not come back. Its family
 (`SQLI_UNION_VARIANT`) is armed by the block rule; the hold is what keeps it
 from banning. 319 was step 21bb, ahead of the armed CVE and upload rules; it
-now runs in the late group, before 303 (`cfm_waf_sqli_gaps_test.lua` pins an
-armed 332, which runs after the old step, keeping the headline). Panel ports:
+now runs in the late group, before 303 (`cfm_waf_engine_alone_test.lua` pins that
+the armed ones keep the headline). Panel ports:
 no 319 hit on any of the 9 panel nodes in the same 7 days
 (`waf_rule_detail`), so the panel gate's block adds nothing there today.
 
@@ -471,54 +478,16 @@ never imports from nft. The store persists in `/var/lib/cfm/edgeban.json`
 (one writer at a time) and answers nothing until the first reconcile after a
 start.
 
-**Enforcement at the edge.** `cfm_edgeban.lua` keeps the edge's own copy of
-the list, pulled from `GET /nginx/edgeban` (`edge_ban_feed.go`). The daemon
-keeps what the edge should hold (every address the store answers, less
-`IGNORE_IPS`, capped at 20 000) and a numbered journal of the changes to it
-(the last 4 096; an epoch per daemon start). It resyncs that list against
-the store only when the store's version moves (a write, a reconcile that
-changed something, a switch) or after 5 minutes: an idle poll is a version
-compare. An expiry alone does not move it: the edge drops an entry at its
-expiry by itself (the dict TTL), and the next resync deletes it from the
-list. A resync checks each ban against the nft allow sets merged into sorted
-intervals and searched, not scanned (a linear scan over ~23 000 bans took
-100-150 ms per resync on a busy node). The edge sends its position (`epoch`,
-`seq`) and gets the changes since (`set` / `del`), so a poll costs what
-changed; the whole list comes on its first poll, after a daemon restart,
-when it is further behind than the journal reaches, and every 10 minutes (a
-consistency check). A store that has not reconciled since a start replies
-`{"ready":false}` and the edge keeps its copy; a store CLEARED after three
-failed nft reads (the table gone after `cfm disable`) publishes an empty
-list, so the edge drops its copy.
-
-One worker at a time (a dict lock held while a poll is in flight) polls
-every 5 s from a timer started by any `cfm.lua` request. The list lives in
-two slots of the `cfm_edgeban` dict, each value the id of the whole list it
-belongs to: a whole list is written into the other slot and `eb:cur` flips
-to it in one set, so a lookup never sees half a list and a leftover never
-matches; changes are written into the live slot. Each entry lives as long
-as its ban (a permanent one has no TTL), as in nft, so a daemon outage does
-not lift bans at the edge. Two copies of the list must fit the dict (400
-bytes an entry, measured on nginx 1.24): a write into a full dict evicts the
-least recently used keys, the leftovers of older lists; past that size
-evictions would reach live entries silently (back with the next whole list),
-and a lost `eb:cur` makes the next poll ask for one. So every poll reports
-what fits (`cap=`, from the dict's capacity) and the daemon caps the list
-there, keeping the longest bans (permanent first); an edge that reports
-nothing (older Lua, the `cfm_decisions` fallback) gets the 16m dict's
-20 000. The reference confs carry 64m (~83 k): with 7-day WAF bans a busy
-node held 58 k (earth, 2026-11-25), and under the old fixed 20 000 cap two
-thirds of them never reached its edge. `cfm debug` / the bridge status show
-`cap` and `left_out`.
-
-The daemon keeps the published list current from the store's change log
-(`edgeban.ChangesSince`): a ban, an unban or a reconcile's drop is applied
-by looking up those keys only. The whole list is rebuilt on the first poll,
-on a change that moves every answer (the allow sets, `EDGE_BAN`, the
-trusted proxies, readiness), on a cap change, on a new ban while bans are
-left out, and every 5 minutes; before, every ban rebuilt it (453 times in 3
-hours on earth, ~150 ms each). An IPv4-mapped peer is looked
-up as IPv4.
+**Enforcement at the edge.** cfm-edge answers from the file the daemon writes
+(`internal/webdetector/edge_tables.go`, `cfm edge tables`; cfm-edge
+`NATIVE-TABLES.md`): every address the store answers, less `IGNORE_IPS`, 200,000
+at most (the longest bans kept). It is written within a second of a change and
+read a second later, and renewed every minute. Each entry carries its expiry,
+so a daemon outage does not lift bans at the edge, as in nft. A store that has
+not reconciled since a start keeps the file's bans; a store CLEARED after three
+failed nft reads (the table gone after `cfm disable`) writes none. An IPv4-mapped
+peer is looked up as IPv4. (Until 2026-12-29 the edge's Lua polled `GET
+/nginx/edgeban` into a shared dict: `edge-native/0007-edge-lists`.)
 
 `cfm.lua` checks it in **Step 0e**, right after the static IP/CIDR bypass
 (`cfm_bypass_ip`, the crawler / CDN list) and before every other exemption:
@@ -526,10 +495,8 @@ the panel targeted bypass, the local-origin bypass, `/.well-known/` (0a1),
 the cPanel proxy-subdomain passthrough (0d), the clearance cookie (2b) and
 the decision's cached clean allows (up to 90 s). A new exemption step goes
 AFTER it. The static-asset locations, which skip `cfm.lua`, call
-`cfm_edgeban.static_gate()` before the Site Cache gate. On a proxied request
-it is two dict gets; on a direct one, a variable compare. A ban or unban
-reaches the edge within one poll (5 s plus the RPC). `cfm_edgeban_test.lua`
-pins the module and where `cfm.lua` and both confs call it.
+`cfm_edgeban.static_gate()` before the Site Cache gate. A ban or unban
+reaches the edge within about 2 s. `cfm_tables_test.lua` pins the module.
 
 **Not covered:** the panel ports (2083/2087/2096), the challenge page and
 `/__cfm_verify`, `/cpanelwebcall` and `/cfm-admin`, which skip `cfm.lua` and
@@ -541,10 +508,10 @@ are not static assets.
 block. One `would_block edge_ban` / `block edge_ban` line per address per
 minute in the edge error log. Kill switch: `[webdetector] EDGE_BAN = 0`
 empties the list. `GET /api/v1/webdet/edge-ban` (admin; `edge-ban.json` in
-a `cfm debug` bundle) and the bridge status show the mode, the journal
-position, the list size, the last poll and full list, the would-block /
-blocked totals and the last resync time. The decision path answers bans
-regardless of the mode, so in `log` mode `would_block` also counts requests
+a `cfm debug` bundle) and the bridge status show the mode, the store's size and
+how many bans are in the edge's file; `edge_health` `native-tables` counts the
+requests one applied to. The decision path answers bans
+regardless of the mode, so in `log` mode that count also has requests
 Step 3 blocks anyway: it is an upper bound of what `enforce` adds.
 
 **Enforce became the default (2026-11-10)**, on all eight edge nodes, after

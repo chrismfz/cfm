@@ -26,6 +26,11 @@ local H = dofile("scripts/tests/cfm_lua_harness.lua")
 
 
 local LOG4 = { ["x-a"] = "${date:}" }  -- trips rule_log4shell's DATE tag (logonly at any mode)
+-- 328 has no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge
+H.real_waf()
+dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+  return { q.headers["x-a"] and { 328, "DATE:HDR:x-a" } or nil }
+end)
 local function desc(r)
   return ("ok=%s action=%s up=%s exit=%s rpcs=%s err=%s"):format(tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), r.rpcs, tostring(r.err))

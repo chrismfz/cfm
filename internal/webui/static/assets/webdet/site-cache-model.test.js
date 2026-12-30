@@ -6,7 +6,9 @@ import {
   STATIC_RECIPES,
   MICRO_RECIPES,
   MICRO_RECIPES_OFFERED,
-  MICRO_BUCKETS,
+  MICRO_MIN,
+  MICRO_MAX,
+  MICRO_TTLS,
   MAX_AUTH_COOKIES,
   MAX_TRACKING_COOKIES,
   MAX_HOST_LEN,
@@ -23,11 +25,28 @@ import {
   hostError,
   parseTTLSeconds,
   ttlError,
-  microBucketSeconds,
-  isBucketTTL,
+  microSeconds,
+  durationText,
+  PRESETS,
+  presetName,
+  historyView,
+  cookieRows,
+  ignoreText,
+  withTracking,
+  bytesText,
+  purgePathError,
+  runsAsStored,
   cookieNameError,
   parseAuthCookies,
   isOptOut,
+  candidateView,
+  trialView,
+  siteView,
+  longerText,
+  cacheTotals,
+  windowText,
+  cookieAdvice,
+  hoursText,
   emptyForm,
   formFromEntry,
   buildPatch,
@@ -50,11 +69,20 @@ const read = (p) => readFileSync(new URL(p, ROOT), "utf8");
 
 // ── Pinned to the sources it mirrors ──────────────────────────────────────
 
-test("MICRO_BUCKETS is cfm_cache.lua's MICRO_BUCKETS", () => {
-  const m = /^local MICRO_BUCKETS\s*=\s*\{([^}]*)\}/m.exec(read("configs/lua/cfm_cache.lua"));
-  assert.ok(m, "no MICRO_BUCKETS in cfm_cache.lua");
-  const lua = m[1].replace(/--.*$/gm, "").split(",").map((s) => s.trim()).filter(Boolean).map(Number);
-  assert.deepEqual([...MICRO_BUCKETS], lua);
+// cfm-edge's rules, as cases its cfm_cache crate is held to
+const EDGE_CASES = read("scripts/tests/fixtures/site_cache_cases.txt").split("\n").map((l) => l.split("\t"));
+
+test("the limits of a TTL are cfm-edge's", () => {
+  const life = EDGE_CASES.filter((f) => f[0] === "lifetime").map((f) => Number(f[2]));
+  assert.ok(life.length > 5, "no lifetime cases");
+  assert.deepEqual([MICRO_MIN, MICRO_MAX], [Math.min(...life), Math.max(...life)]);
+  for (const t of MICRO_TTLS) assert.ok(runsAsStored(t), t);
+});
+
+test("durations and purged paths", () => {
+  assert.deepEqual([5, 90, 120, 600, 3600, 5400, 86400].map(durationText), ["5 s", "90 s", "2 min", "10 min", "1 h", "90 min", "24 h"]);
+  for (const ok of ["", "  ", "/", "/a/*", "https://a.test/x"]) assert.equal(purgePathError(ok), "", ok);
+  for (const bad of ["a", "shop/*", "*"]) assert.notEqual(purgePathError(bad), "", bad);
 });
 
 function goMapKeys(src, name) {
@@ -101,7 +129,7 @@ function fixtureCases() {
   return out;
 }
 
-test("the shared ttl / bucket / host / cookie cases", () => {
+test("the shared ttl / lifetime / host / cookie cases", () => {
   const counts = {};
   for (const c of fixtureCases()) {
     counts[c.kind] = (counts[c.kind] || 0) + 1;
@@ -109,8 +137,8 @@ test("the shared ttl / bucket / host / cookie cases", () => {
     if (c.kind === "ttl") {
       const got = parseTTLSeconds(c.input);
       assert.equal(Number.isNaN(got) ? "invalid" : String(got), c.want, where);
-    } else if (c.kind === "bucket") {
-      assert.equal(String(microBucketSeconds(c.input)), c.want, where);
+    } else if (c.kind === "lifetime") {
+      assert.equal(String(microSeconds(c.input)), c.want, where);
     } else if (c.kind === "host") {
       assert.equal(hostError(c.input) === "" ? "ok" : "bad", c.want, where);
     } else if (c.kind === "tracking") {
@@ -127,7 +155,7 @@ test("the shared ttl / bucket / host / cookie cases", () => {
       assert.fail(`${where}: unknown kind`);
     }
   }
-  for (const k of ["ttl", "bucket", "host", "cookie", "cookieq", "tracking"]) assert.ok(counts[k] > 0, `no ${k} cases`);
+  for (const k of ["ttl", "lifetime", "host", "cookie", "cookieq", "tracking"]) assert.ok(counts[k] > 0, `no ${k} cases`);
 });
 
 // ── Host / TTL / cookie helpers ───────────────────────────────────────────
@@ -144,7 +172,7 @@ test("ttlError allows empty, refuses what the daemon refuses", () => {
   assert.equal(ttlError(""), "");
   assert.equal(ttlError("30s"), "");
   assert.match(ttlError("30"), /invalid TTL/);
-  assert.ok(isBucketTTL("5s") && isBucketTTL("1m") && !isBucketTTL("7s"));
+  assert.ok(runsAsStored("5s") && runsAsStored("7s") && runsAsStored("24h") && !runsAsStored("1s") && !runsAsStored("2d"));
 });
 
 test("cookieNameError refuses Go's whitespace, not JavaScript's", () => {
@@ -257,8 +285,12 @@ test("validateForm: warnings for what an operator should know", () => {
   const optout = validateForm({ ...emptyForm(), host: "api.example.com" });
   assert.deepEqual(optout.errors, []);
   assert.match(optout.warnings.join(" "), /opt-out/);
-  const snap = validateForm({ ...emptyForm(), host: "a.com", microOn: true, microTTL: "7s" });
-  assert.match(snap.warnings.join(" "), /snaps it to 5 s/);
+  const snap = validateForm({ ...emptyForm(), host: "a.com", microOn: true, microTTL: "2s" });
+  assert.match(snap.warnings.join(" "), /runs as 5 s/);
+  const free = validateForm({ ...emptyForm(), host: "a.com", microOn: true, microTTL: "37s" });
+  assert.ok(!/Micro TTL/.test(free.warnings.join(" ")), "any time in the range is as good as another");
+  const long = validateForm({ ...emptyForm(), host: "a.com", microOn: true, microTTL: "6h" });
+  assert.match(long.warnings.join(" "), /after a purge/);
   const strict = validateForm({ ...emptyForm(), host: "a.com", staticOn: true, strictCookies: true });
   assert.match(strict.warnings.join(" "), /micro tier only/);
   const original = { host: "a.com", static: { enabled: false }, micro: { enabled: false, recipe: "micro_safe" } };
@@ -307,7 +339,7 @@ test("buildRows joins the stats by policy key", () => {
   const rows = buildRows(ENTRIES, STATS);
   const byHost = Object.fromEntries(rows.map((r) => [r.host, r]));
   assert.equal(byHost["shop.example.com"].hitPct, 90);
-  assert.equal(byHost["shop.example.com"].microBucket, 5);
+  assert.equal(byHost["shop.example.com"].microSecs, 7);
   assert.equal(byHost["*.example.com"].hitPct, null, "nothing cacheable yet → no ratio");
   assert.ok(byHost["*.example.com"].wildcard);
   assert.ok(byHost["api.example.com"].optOut);
@@ -386,12 +418,16 @@ test("TRACKING_SESSION_WORDS is site_cache.go's siteCacheTrackingSessionWords", 
   assert.deepEqual([...TRACKING_SESSION_EXACT].sort(), [...e[1].matchAll(/"([^"]+)":/g)].map((x) => x[1]).sort());
 });
 
-test("BUILTIN_TRACKING lists cfm_cache.lua's built-in tracking names", () => {
-  const m = /^local MICRO_SETCOOKIE_TRACKING_EXACT = \{([\s\S]*?)\n\}/m.exec(read("configs/lua/cfm_cache.lua"));
-  assert.ok(m, "no MICRO_SETCOOKIE_TRACKING_EXACT in cfm_cache.lua");
-  const lua = [...m[1].matchAll(/\["([^"]+)"\]\s*=\s*true/g)].map((x) => x[1]).sort();
-  const page = BUILTIN_TRACKING.flatMap((b) => b.names).filter((n) => !n.includes("<")).sort();
-  assert.deepEqual(page, lua);
+test("BUILTIN_TRACKING lists cfm-edge's built-in tracking names", () => {
+  // the names a strict site lets by and any site has taken out of an answer; the ones it only lets by aside
+  const last = (f) => f[f.length - 1];
+  const strictOk = new Set(EDGE_CASES.filter((f) => f[0] === "page" && f[1] === "s" && last(f) === "ok").map((f) => f[6].split("=")[0]));
+  const letBy = ["__cmp", "_dc_gtm_", "_ga_", "_gac_", "_gcl_", "_hj", "euconsent", "euconsent-v2"];
+  const edge = EDGE_CASES.filter((f) => f[0] === "set" && last(f) === "tracking").map((f) => f[3].split("=")[0])
+    .filter((n) => strictOk.has(n) && !letBy.includes(n) && !n.startsWith("cmplz_"));
+  const page = BUILTIN_TRACKING.flatMap((b) => b.names).filter((n) => !n.includes("<"));
+  assert.ok(page.length > 15);
+  assert.deepEqual([...new Set(edge)].sort(), page.sort());
 });
 
 test("the presets are valid tracking names and none is built in", () => {
@@ -435,4 +471,138 @@ test("tracking cookies in the form: patch, validation, generation warning", () =
   const nf = { ...emptyForm(), host: "b.com", microOn: true, trackingCookies: "_clck" };
   assert.deepEqual(buildPatch(nf).tracking_cookies, ["_clck"]);
   assert.equal(buildPatch({ ...nf, trackingCookies: "" }).tracking_cookies, undefined);
+});
+
+test("old copy, auto-purge and presets in a patch", () => {
+  const f = { ...emptyForm(), host: "a.com", microOn: true, microTTL: "5m" };
+  assert.deepEqual(buildPatch(f), { host: "a.com", micro: { enabled: true, recipe: "micro_safe", ttl: "5m" } }, "what is not said is the daemon's");
+  const g = { ...f, microStale: "1H", autoPurge: "orders" };
+  assert.deepEqual(buildPatch(g), { host: "a.com", micro: { enabled: true, recipe: "micro_safe", ttl: "5m", stale: "1h" }, auto_purge: "orders" });
+  assert.ok(!("auto_purge" in buildPatch({ ...g, host: "*.a.com" })), "never for a wildcard");
+  const stored = { host: "a.com", static: { enabled: false }, micro: { enabled: true, recipe: "micro_safe", ttl: "5m", stale: "1h" }, auto_purge: "saves" };
+  assert.deepEqual(buildPatch(formFromEntry(stored), stored), { host: "a.com" }, "nothing changed, nothing sent");
+  assert.deepEqual(buildPatch({ ...formFromEntry(stored), microStale: "", autoPurge: "off" }, stored), { host: "a.com", micro: { stale: "" }, auto_purge: "off" });
+  for (const [stale, bad] of [["", false], ["1h", false], ["24h", true], ["4s", true], ["x", true], ["23h", false]]) {
+    assert.equal(validateForm({ ...f, microStale: stale }).errors.length > 0, bad, stale);
+  }
+  assert.equal(presetName({ ttl: "300s", stale: "60m", autoPurge: "saves" }), "normal");
+  assert.equal(presetName({ ttl: "1m", stale: "", autoPurge: "off" }), "safe");
+  assert.equal(presetName({ ttl: "7s", stale: "", autoPurge: "" }), "");
+  assert.equal(Object.keys(PRESETS).length, 4);
+  const [row] = buildRows([{ ...stored, generation: 1e12 + 5, page_generation: 1e12 + 9 }], []);
+  assert.equal(row.generation, 1e12 + 9);
+});
+
+test("a site's numbers", () => {
+  const v = historyView({ host: "a.com", auto_purges: 2, static: { people: { copy: 5 }, bots: { copy: 1 }, bytes: 500, saved_seconds: null },
+    pages: { people: { copy: 3, old: 1, fetched: 4, passed: 2 }, bots: { copy: 0, fetched: 7 }, bytes: 1000, people_copy_pct: 40, saved_seconds: 3.5, why: { auth: 2, zz: 1 } } });
+  assert.deepEqual(v, { host: "a.com", peopleCopies: 4, peopleOld: 1, peopleAll: 10, peoplePct: 40, botCopies: 0, botAll: 7, staticCopies: 6,
+    bytes: 1500, seconds: 3.5, purges: 2, why: ["logged in, or a cart: 2", "zz: 1"] });
+  assert.equal(historyView({ host: "b.com" }).seconds, null, "not measured is not 0");
+  assert.deepEqual([500, 2.5e6, 3e9].map(bytesText), ["1 kB", "2.5 MB", "3.0 GB"]);
+});
+
+test("the cookies that keep pages out", () => {
+  const rows = cookieRows([
+    { host: "a.com", cookies: [{ cookie: "PHPSESSID", how: "auth", pages: 5, why_not: "a login" }, { cookie: "_clck", how: "set", pages: 9, ignore: "_clck" }], cookies_other: 7 },
+    { host: "b.com", cookies: [{ cookie: "cmplz_*", how: "auth", pages: 8, ignore: "cmplz_*" }, { cookie: "_x", how: "strict", pages: 1, listed: true }] },
+    { host: "c.com" },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.host, r.cookie, r.pages, r.ignore, r.listed, r.whyNot]), [
+    ["a.com", "_clck", 9, "_clck", false, ""], ["b.com", "cmplz_*", 8, "cmplz_*", false, ""], ["a.com", "", 7, "", false, ""],
+    ["a.com", "PHPSESSID", 5, "", false, "a login"], ["b.com", "_x", 1, "", true, ""]]);
+  assert.deepEqual(cookieRows(null), []);
+  assert.match(ignoreText(rows[1]).button, /whatever the visitor answered/);
+  assert.match(ignoreText(rows[1]).ask, /ONLY if .*everything denied/);
+  assert.equal(ignoreText(rows[0]).button, "Ignore it");
+  assert.match(ignoreText(rows[0]).ask, /_clck on a\.com/);
+});
+
+test("one more tracking cookie keeps the ones that are there", () => {
+  const entry = { tracking_cookies: ["_clck", "_hj*"] };
+  assert.deepEqual(withTracking(entry, "cmplz_*"), ["_clck", "_hj*", "cmplz_*"]);
+  assert.deepEqual(withTracking(entry, "_clck"), ["_clck", "_hj*"]);
+  assert.deepEqual(withTracking({}, "x_y"), ["x_y"]);
+  assert.deepEqual(entry.tracking_cookies, ["_clck", "_hj*"], "the entry stays as it was");
+});
+
+// ── Who would gain, and the trials ───────────────────────────────────────
+
+test("candidateView: shares of people's pages, and who is logged in", () => {
+  const v = candidateView({ host: "a.gr", people: 200, people_could: 90, bots: 5, logged_in: 100, avg_ms: 1234, saved_seconds: 7560 });
+  assert.deepEqual(v, { host: "a.gr", people: 200, bots: 5, couldPct: 45, saved: "2.1 h", takes: "1.2 s", loggedInPct: 50, note: "50 % by people logged in" });
+  assert.equal(candidateView({ host: "b.gr", bots: 5 }).couldPct, null);
+  assert.deepEqual([hoursText(8), hoursText(90), hoursText(3600), hoursText(undefined)], ["8 s", "2 min", "1.0 h", "0 s"]);
+});
+
+test("trialView: where the pages went", () => {
+  const since = "2026-12-29T10:00:00Z";
+  const row = { host: "a.gr", trial: { since, copies: 50, first: 30, cookie: 100, other: 20, freed: 40, saved_seconds: 60, freed_seconds: 120, bots: 10, bots_copies: 3,
+    why: { auth: 80, "uncacheable/setcookie": 20 }, cookies: [{ cookie: "PHPSESSID", how: "set", pages: 60, why_not: "x" }] } };
+  const v = trialView(row, Date.parse("2026-12-30T11:00:00Z"));
+  assert.deepEqual([v.day, v.people, v.enough, v.copyPct, v.freedPct, v.saved, v.freed, v.botPct], [2, 200, true, 25, 45, "1 min", "3 min", 30]);
+  assert.deepEqual(v.parts.map((p) => p.pct), [25, 15, 50, 10]);
+  assert.equal(v.why[0], "logged in, or a cart: 80");
+  assert.match(v.cookies[0].advice, /opens a session/);
+  const empty = trialView({ host: "b.gr", trial: { since } }, Date.parse(since));
+  assert.deepEqual([empty.day, empty.people, empty.judged, empty.copyPct, empty.freedPct, empty.botPct], [1, 0, 0, null, null, null]);
+  const bots = trialView({ host: "c.gr", trial: { since, bots: 50, bots_copies: 30 } });
+  assert.deepEqual([bots.people, bots.judged, bots.botPct], [0, 50, 60]);
+});
+
+test("cookieAdvice never offers to ignore a session, a login or a cart", () => {
+  for (const cookie of ["PHPSESSID", "wordpress_logged_in_*", "wp_woocommerce_session_*", "woocommerce_cart_hash", "woocommerce_recently_viewed", "ocsessid"]) {
+    for (const how of ["auth", "set"]) assert.doesNotMatch(cookieAdvice({ cookie, how, why_not: "a session" }), /can go on/);
+  }
+  assert.match(cookieAdvice({ cookie: "_clck", how: "set", ignore: "_clck" }), /_clck can go on/);
+});
+
+test("a site on trial is no opt-out", () => {
+  const e = { host: "a.gr", static: { enabled: false }, micro: { enabled: false }, trial_since: "2026-12-29T10:00:00Z" };
+  assert.ok(!isOptOut(e));
+  const [r] = buildRows([e], []);
+  assert.deepEqual([r.trial, r.optOut, r.microOn], [true, false, false]);
+});
+
+test("the \"recently viewed\" switch: only when it changed, with the page cache, never for a wildcard", () => {
+  const f = formFromEntry(STORED);
+  assert.equal(f.ignoreViewed, false);
+  assert.deepEqual(buildPatch({ ...f, ignoreViewed: true }, STORED), { host: "shop.example.com", ignore_recently_viewed: true });
+  const on = { ...STORED, ignore_recently_viewed: true };
+  assert.deepEqual(buildPatch(formFromEntry(on), on), { host: "shop.example.com" });
+  assert.deepEqual(buildPatch({ ...formFromEntry(on), ignoreViewed: false }, on), { host: "shop.example.com", ignore_recently_viewed: false });
+  const fresh = { ...emptyForm(), host: "a.gr", microOn: true, ignoreViewed: true };
+  assert.equal(buildPatch(fresh).ignore_recently_viewed, true);
+  assert.ok(!("ignore_recently_viewed" in buildPatch({ ...fresh, host: "*.a.gr" })));
+  assert.ok(!("ignore_recently_viewed" in buildPatch({ ...fresh, microOn: false })));
+  assert.match(validateForm({ ...fresh, authCookies: "Woocommerce_recently_viewed" }).errors.join(), /take it off/);
+  assert.equal(validateForm(fresh).errors.length, 0);
+  assert.match(cookieAdvice({ cookie: "woocommerce_recently_viewed", how: "set", setting: "ignore_recently_viewed", why_not: "x" }), /can ignore it/);
+  assert.ok(validateForm({ ...formFromEntry(STORED), ignoreViewed: true }, { original: STORED }).warnings.some((w) => /recently viewed/.test(w)));
+  assert.equal(buildRows([on], [])[0].ignoreViewed, true);
+  const [c] = cookieRows([{ host: "a.gr", cookies: [{ cookie: "woocommerce_recently_viewed", how: "set", pages: 2, setting: "ignore_recently_viewed" }] }]);
+  assert.equal(c.setting, "ignore_recently_viewed");
+});
+
+test("cacheTotals adds up the window, and counts the sites that are on and on trial", () => {
+  const rows = [
+    { host: "a.gr", pages: { people: { copy: 30, old: 10, fetched: 40, passed: 520, parts: 500 }, bots: {}, bytes: 2e6, fetch_ms: 60000, saved_seconds: 90 }, static: { people: { copy: 5 }, bots: {}, bytes: 1e6, fetch_ms: 0, saved_seconds: null } },
+    { host: "b.gr", pages: { people: { fetched: 100 }, bots: {}, fetch_ms: 60000, saved_seconds: 0 } },
+  ];
+  const on = { micro: { enabled: true, recipe: "micro_safe" } };
+  const t = cacheTotals(rows, [{ host: "a.gr", ...on }, { host: "b.gr", ...on }, { host: "c.gr", trial_since: "2026-12-29T10:00:00Z" }, { host: "d.gr" }]);
+  assert.deepEqual([t.on, t.trial, t.copies, t.people, t.pct, t.savedText, t.fetchedText, t.bytesText], [2, 1, 40, 200, 20, "2 min", "2 min", "3.0 MB"]);
+  assert.equal(cacheTotals([], []).pct, null);
+  assert.deepEqual([24, 48, 168, 720].map(windowText), ["24 h", "48 h", "7 days", "30 days"]);
+});
+
+test("siteView shows the daemon's word with the site's numbers and lifetime", () => {
+  const e = { host: "a.gr", micro: { enabled: true, recipe: "micro_safe", ttl: "2m", stale: "10m" } };
+  const set = { host: "a.gr", micro: { ttl: "5m", stale: "1h" }, auto_purge: "saves" };
+  const v = siteView({ host: "a.gr", state: "little", pages: 10, copies: 1, hours: 48, policy_updated_at: "u", step: "longer", say: "x", set }, { host: "a.gr", pages: { people: { copy: 1, fetched: 9, passed: 90 }, people_copy_pct: 1, saved_seconds: 5400 } }, e);
+  assert.deepEqual([v.state, v.pill, v.copyPct, v.people, v.hours, v.updated, v.saved, v.live], ["gains little", "warn", 10, 10, 48, "u", "1.5 h", "2 min, old copy 10 min"]);
+  const quiet = siteView({ host: "a.gr", state: "quiet" }, undefined, e);
+  assert.deepEqual([quiet.copyPct, quiet.people, quiet.saved], [null, 0, null]);
+  assert.match(longerText(set), /a\.gr's pages: 5 min, and the old copy for up to 1 h more.*owner saves/);
+  assert.doesNotMatch(longerText({ host: "a.gr", micro: { ttl: "1h" } }), /old copy|owner saves/);
 });

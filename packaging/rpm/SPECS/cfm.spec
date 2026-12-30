@@ -24,10 +24,13 @@ Requires(post): systemd
 Requires(preun): systemd
 Requires(postun): systemd
 Requires(pre): shadow-utils
-# The edge config has cfm-edge's own certificate store (own=on) and no Lua one:
-# an older cfm-edge refuses it. The first build with own= (cfm-edge #116). Only
-# where cfm-edge is installed; dnf then upgrades both together.
-Conflicts: cfm-edge < 1.31.11-20261224.020610
+# The edge's Lua has cfm-edge check the clearance cookie and nothing behind it: over
+# an older cfm-edge whoever solves the challenge meets it again. The build of
+# 2026-12-27 has that, $cfm_syn, and the certificate store (own=on) the edge config
+# needs. The one after 2026-12-28 has cfm_tables with its spare= (the edge bans and the
+# other lists of the daemon). The one after 2026-12-29 19:00 has cfm_throttle and
+# cfm_cache_hide_consent, which the edge config needs too. Only where cfm-edge is installed; dnf then upgrades both together.
+Conflicts: cfm-edge < 1.31.11-20261229.191632
 # In one transaction cfm-edge goes first: %%post's config deploy looks at the
 # installed binary, and nothing runs it again after a refusal.
 OrderWithRequires: cfm-edge

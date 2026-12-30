@@ -3,10 +3,9 @@
 -- long run reads that run once per byte: seconds, for what one client may send.
 -- Each request below took cfm 2026.12.23 from 0.2 s to 30 s; read once, it
 -- takes a few ms. waf.check runs whole, with every rule in its default mode, so
--- the test holds whichever detector does the reading. (The scans rewritten
+-- the test holds whichever detector here does the reading (the rules without a Lua are read in
+-- cfm-edge, which has a budget of its own). (The scans rewritten
 -- before that: cfm_waf_linear_scan_test.lua.)
---
--- The rewritten matches must also still answer: the cases at the end.
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -99,34 +98,6 @@ do
   check(post("/a/files/b.phpx").reads == 1, "a POST below /files/ that names .php: read")
   check(post("/a/files/b.txt").reads == 0, "a POST below /files/ that does not: streamed")
   check(post("/a.phpx/files/b").reads == 0, "a POST with .php before /files/ only: streamed")
-end
-
--- ── The rewritten matches answer as they did ────────────────────────────────
-local function fname(cd) return { ct = MP, body = part(cd) } end
-for _, c in ipairs({
-  { { uri = "/a/b/c99.php" }, "WAF_WEBSHELL:PATH:c99.php" },
-  { { uri = "/c99.php/x" }, nil },
-  { { uri = "/x/.env~" }, "WAF_SECRET_FILE:ENV" },
-  { { uri = "/.env" }, "WAF_SECRET_FILE:ENV" },
-  { fname("name=f; filename * = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
-  { fname("name=f; filename = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
-  { { ct = FORM, te = "chunked, identity", body = "x" }, "WAF_HTTP_SMUGGLING:MULTI_TE" },
-  { { ct = FORM, te = "gzip, chunked ", body = "x" }, nil },
-  { { ct = FORM, te = "chunked, ,", body = "x" }, nil },
-  { { args = "q=<img src=x onerror =alert(1)>" }, "WAF_XSS" },
-  { { args = "q=1) and 1=(chr(113)||chr(106))" }, "WAF_SQLI_SHAPE:CHR_CONCAT" },
-  { { args = "q=1) and 1=(chr(113)|| ( chr(106)))" }, "WAF_SQLI_SHAPE:CHR_CONCAT" },
-  { { args = "q=1 and char(113) + ( char(106)" }, "WAF_SQLI_SHAPE:CHR_CONCAT" },
-  { { args = "q=1 and char(113)+char(106)" }, "WAF_SQLI_SHAPE:CHR_CONCAT" },
-  { { ct = FORM, body = "q=<?php $_SERVER ['HTTP_X'] ('id');" }, "WAF_BACKDOOR:SG_SERVER_HTTP_CALL" },
-  { { ct = FORM, body = "q=<?php $_SERVER['REQUEST_URI'] ('id');" }, nil },
-  { { ct = "multipart/form-data; boundary=----=_x", body = "x" }, nil },
-  { { ct = "multipart/form-data; boundary=--a<b", body = "x" }, "WAF_CT_ANOMALY:CT_BAD_BOUNDARY" },
-  { { args = "q=;echo+a+>+'/tmp/x/shell.php')];" }, "WAF_RCE:SHELL_REDIRECT_TO_EXEC" },
-}) do
-  local _, reason = waf.check(request(c[1]))
-  check(reason == c[2], ("%s %s %s: %s, not %s"):format(c[1].uri or "", c[1].args or "", c[1].body or "",
-    tostring(reason), tostring(c[2])))
 end
 
 if fails > 0 then

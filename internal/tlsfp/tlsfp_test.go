@@ -1,6 +1,7 @@
 package tlsfp
 
 import (
+	"flag"
 	"os"
 	"strings"
 	"testing"
@@ -41,6 +42,49 @@ func TestParseChromeTuple(t *testing.T) {
 	}
 	if p.Raw != chromeTuple {
 		t.Errorf("Raw = %q, want the header verbatim", p.Raw)
+	}
+}
+
+var updateIDs = flag.Bool("update-ids", false, "write scripts/tests/fixtures/tls_id.txt")
+
+// The ids as cfm-edge computes them too (its modules/cfm_tables, src/keys.rs):
+// both repositories have the file. An id that changes here changes there, and
+// disarms every armed fingerprint policy.
+func TestIDFixture(t *testing.T) {
+	const path = "../../scripts/tests/fixtures/tls_id.txt"
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	n := 0
+	for l := range strings.Lines(string(b)) {
+		l = strings.TrimSuffix(l, "\n")
+		if strings.HasPrefix(l, "#") {
+			out.WriteString(l + "\n")
+			continue
+		}
+		i := strings.LastIndexByte(l, '\t')
+		if i < 0 {
+			t.Fatalf("no tab: %q", l)
+		}
+		got := "-"
+		if p, ok := Parse(l[:i]); ok {
+			got = p.ID
+		}
+		if got != l[i+1:] && !*updateIDs {
+			t.Errorf("%q: %s", l, got)
+		}
+		out.WriteString(l[:i] + "\t" + got + "\n")
+		n++
+	}
+	if n < 25 {
+		t.Errorf("only %d", n)
+	}
+	if *updateIDs {
+		if err := os.WriteFile(path, []byte(out.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -499,10 +543,7 @@ func TestTLSRTTAndTCPFPFixture(t *testing.T) {
 		p, ok := Parse(hdr)
 		got := p.TLSRTT
 		if kind != "rtt" {
-			got, want = p.TCPFP, TCPFPField(want) // kept in CFM's own layout (syn_test.go)
-			if want == "" && f[2] != "" {
-				t.Errorf("%s %q: not read", kind, raw)
-			}
+			got = p.TCPFP
 		}
 		if want != "" && (!ok || got != want) {
 			t.Errorf("%s %q: Parse gave %q (ok=%v), want %q", kind, raw, got, ok, want)
@@ -525,7 +566,7 @@ func TestTLSRTTAndTCPFPFixture(t *testing.T) {
 // Fields 11 and 12 change neither the id nor the earlier fields.
 func TestTLSRTTAndTCPFPNotInTheID(t *testing.T) {
 	base, _ := Parse(chromeTuple)
-	full, ok := Parse(chromeTuple + "|||" + "|4842/3953/1142/0|64240_2-1-3-1-1-4_1452_8/123/d")
+	full, ok := Parse(chromeTuple + "|||" + "|4842/3953/1142/0|mnwnns/64240/1452/8/123/d")
 	if !ok || full.ID != base.ID || full.TLSRTT != "4842/3953/1142/0" || full.TCPFP != "mnwnns/64240/1452/8/123/d" {
 		t.Fatalf("full %+v base id %s", full, base.ID)
 	}

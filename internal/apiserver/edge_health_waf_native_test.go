@@ -59,12 +59,44 @@ func TestWAFNativeRules(t *testing.T) {
 	late := time.Now().Add(edgeHealthReloadGrace + time.Minute)
 	st, rules := wafNativeWorld(t)
 	f := runM(late)
-	wantM(t, "engine 1, 402 for engine 2", f, "ok", "(2 of 3); for a newer cfm-edge, so the Lua decides them: 402")
+	wantM(t, "engine 1, 402 for engine 2", f, "ok", "(2 of 3); for a newer cfm-edge, so its engine does not run them: 402")
 
 	st.engine = 2
 	wantM(t, "engine 2 without 402", runM(late), "warn", "left out rules it should run: 402")
 	st.loaded[402] = true
 	wantM(t, "engine 2, all", runM(late), "ok", "(3 of 3)")
+	// the engine had no answer, for a reason of ours
+	st.silent = map[string]int{"body": 19, "request": 19}
+	f = runM(late)
+	wantM(t, "a few around a reload", f, "ok", "(3 of 3); no answer in this hour and the last for 19 requests")
+	if f["evidence"].(map[string]any)["no_answer"] == nil {
+		t.Errorf("a few: evidence %v", f["evidence"])
+	}
+	st.silent = map[string]int{"body": 20, "rules": 1}
+	f = runM(late)
+	wantM(t, "bodies", f, "warn", "20 bodies it said nothing of")
+	wantM(t, "rules", f, "warn", "for 1 requests with rules it did not report, and for 20 bodies")
+	st.silent = map[string]int{"gave_up": 1}
+	wantM(t, "gave up", runM(late), "warn", "does not ask the engine any more")
+	// counts and kinds of another version
+	st.silent, st.silentBad = map[string]int{"new": 5000}, true
+	f = runM(late)
+	wantM(t, "cannot be read", f, "unknown", "cannot be read")
+	if s, _ := f["evidence"].(map[string]any)["no_answer"].(map[string]int); s["new"] != 5000 {
+		t.Errorf("a kind this does not know: evidence %v", f["evidence"])
+	}
+	st.silent, st.silentBad = nil, false
+	f = runM(late)
+	wantM(t, "a Lua that does not count", f, "ok", "(3 of 3)")
+	if f["evidence"].(map[string]any)["no_answer"] != "not reported" {
+		t.Errorf("not reported: evidence %v", f["evidence"])
+	}
+	st.silent = map[string]int{"gave_up": 9}
+	delete(st.loaded, 402)
+	f = runM(late)
+	wantM(t, "a rule left out, and no answers", f, "warn", "left out rules it should run: 402")
+	wantM(t, "a rule left out, and no answers", f, "warn", "9 requests in a worker that does not ask")
+	st.silent = nil
 	st.engine = 1
 	delete(st.loaded, 402)
 	delete(st.loaded, 416)
@@ -127,7 +159,7 @@ func TestWAFNativeRules_OffOrNoEdge(t *testing.T) {
 	if err := os.WriteFile(edgeHealthWAFDropIn, []byte("# cfm_waf_rules /x;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantM(t, "a comment", runM(time.Now()), "ok", "is off")
+	wantM(t, "a comment", runM(time.Now()), "warn", "is off")
 	if err := os.WriteFile(edgeHealthWAFDropIn, []byte("cfm_waf_rules /x /y;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +167,7 @@ func TestWAFNativeRules_OffOrNoEdge(t *testing.T) {
 	if err := os.Remove(edgeHealthWAFDropIn); err != nil {
 		t.Fatal(err)
 	}
-	wantM(t, "no drop-in", runM(time.Now()), "ok", "is off")
+	wantM(t, "no drop-in", runM(time.Now()), "warn", "is off")
 	// a drop-in that cannot be read is unknown, never off
 	if err := os.Mkdir(edgeHealthWAFDropIn, 0o755); err != nil {
 		t.Fatal(err)
@@ -163,8 +195,19 @@ func TestReadEdgeNativeWAFState(t *testing.T) {
 	if st, err := ask(); err != nil || st.state != "ok" || st.engine != 1 || !st.loaded[416] || st.loaded[402] {
 		t.Errorf("%+v %v", st, err)
 	}
-	body = "ready=1\nversion=v1\nwaf=ok\nwaf_engine=1\nwaf_loaded=\n"
-	if st, err := ask(); err != nil || st.state != "ok" || len(st.loaded) != 0 {
+	if st, _ := ask(); st.silent != nil {
+		t.Errorf("not reported: %v", st.silent)
+	}
+	body = "waf=ok\nwaf_engine=1\nwaf_loaded=416\nwaf_silent=body:3,rules:12,new:4\n"
+	if st, err := ask(); err != nil || st.silentBad || len(st.silent) != 3 || st.silent["body"] != 3 || st.silent["rules"] != 12 {
+		t.Errorf("silent: %+v %v", st, err)
+	}
+	body = "waf=ok\nwaf_engine=1\nwaf_loaded=416\nwaf_silent=body:3,rules:1e+15,x y:4\n"
+	if st, err := ask(); err != nil || !st.silentBad || len(st.silent) != 1 || st.silent["body"] != 3 {
+		t.Errorf("counts it cannot read: %+v %v", st, err)
+	}
+	body = "ready=1\nversion=v1\nwaf=ok\nwaf_engine=1\nwaf_loaded=\nwaf_silent=-\n"
+	if st, err := ask(); err != nil || st.state != "ok" || len(st.loaded) != 0 || st.silent == nil || len(st.silent) != 0 || st.silentBad {
 		t.Errorf("none loaded: %+v %v", st, err)
 	}
 	body = "ready=1\nversion=v1\n"

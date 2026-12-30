@@ -85,9 +85,11 @@ var edgeHealthCheckTitles = map[string]string{
 	"certs-serve":            "the edge's certificate store is missing, or cfm-edge cannot read its line",
 	"waf-native-rules":       "native WAF rules the edge does not run",
 	"native-geo":             "the edge's country and ASN table",
-	"client-deny":            "the edge and the daemon differ on an armed client deny",
 	"native-fp":              "the edge gives no TLS fingerprints",
-	"native-clearance":       "the edge's Lua and cfm-edge differ on a clearance cookie",
+	"native-clearance":       "cfm-edge does not check or make the clearance cookie",
+	"native-tables":          "the edge does not have the daemon's bans, denies and lockdowns, or has old ones",
+	"native-log":             "cfm-edge's line of a request is not the one the edge's Lua reports",
+	"native-cache":           "cfm-edge's own Site Cache rules are missing, old, or say something else than the Lua's",
 }
 
 func edgeHealthTitle(check string) string {

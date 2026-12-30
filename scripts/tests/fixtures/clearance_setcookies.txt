@@ -1,0 +1,44 @@
+# Set-Cookie lines of a site's answer, and what becomes of them (cfm-edge: modules/cfm_clear;
+# cfm: scripts/tests/cfm_clear_guard_conf_test.lua, the names). The same file in both repositories. Tab
+# separated: remove or keep, the lines the edge added itself, the line. "-": none. \t, \n: those.
+remove	-	cfm_clearance=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0
+remove	-	cfm_clearance=deleted; Max-Age=0; domain=.example.test
+remove	-	cfm_clearance=x
+remove	-	cfm_clearance=
+remove	-	cfm_ok=x
+remove	-	cfm_chal=x; Path=/
+remove	-	cfm_clearance_p2083=x
+remove	-	cfm_clearance_p1=x
+remove	-	CFM_CLEARANCE=1; Domain=.example.test
+remove	-	Cfm_Ok=1
+remove	-	cfm_CHAL=1
+remove	-	CFM_clearance_P2083=1
+remove	-	 cfm_clearance =x
+remove	-	\tcfm_clearance\t=x
+remove	-	cfm_clearance=deleted, foo=bar
+remove	-	cfm_clearance=a=b
+keep	-	cfm_mine=1
+keep	-	CFM_MINE=1
+keep	-	cfm_clearance_px=1
+keep	-	cfm_clearance_p=1
+keep	-	cfm_clearance_p20x3=1
+keep	-	cfm_clearance_p 2083=1
+keep	-	cfm_clearance2=1
+keep	-	cfm_okay=1
+keep	-	xcfm_clearance=1
+keep	-	a=cfm_clearance=1
+keep	-	foo=bar, cfm_clearance=deleted
+keep	-	foo=bar; cfm_clearance=deleted
+keep	-	cfm_clearance
+keep	-	cfm_clearance; x=1
+keep	-	=cfm_clearance
+keep	-	;cfm_clearance=1
+keep	-	"cfm_clearance"=1
+keep	-	PHPSESSID=0a1b2c; path=/; HttpOnly
+keep	cfm_clearance=new; Path=/; HttpOnly	cfm_clearance=new; Path=/; HttpOnly
+keep	cfm_prev=1\ncfm_clearance=new; Path=/	cfm_clearance=new; Path=/
+keep	cfm_clearance=new; Path=/\ncfm_next=1	cfm_clearance=new; Path=/
+remove	cfm_clearance=new; Path=/	cfm_clearance=new
+remove	cfm_clearance=new; Path=/	CFM_CLEARANCE=new; Path=/
+remove	cfm_clearance=new; Path=/	cfm_clearance=new; Path=/; Domain=.example.test
+remove	cfm_prev=1\ncfm_clearance=new; Path=/	cfm_clearance=deleted

@@ -6,8 +6,8 @@ verifying, stats, purge, turning Tier B on, incidents — is
 [`site-cache-runbook.md`](site-cache-runbook.md).
 
 - **Built:** the per-vhost store + API + CLI with scope checks
-  (`internal/webdetector/site_cache*.go`); the edge feed and decision module
-  (`configs/lua/cfm_cache.lua`); the `SITE_CACHE` kill switch; **Tier A**
+  (`internal/webdetector/site_cache*.go`); cfm-edge's own rules and
+  policies (its `NATIVE-CACHE.md`), asked by `configs/lua/cfm_cache.lua`; the `SITE_CACHE` kill switch; **Tier A**
   (static assets) for armed vhosts; **Tier B** (micro-cache of anonymous
   pages, HTML or not) with the full §4 rails, enforced for an armed vhost
   (`MICRO_CACHE_ENFORCE = 1`, the default); purge (generation bump);
@@ -23,6 +23,14 @@ state and effectiveness. Managed from the cfm-admin page (§7.3), the API and
 the CLI (`cfm webtop site-cache …`); read through MCP.
 
 ---
+
+**Who does what (2026-12-29).** The rules of §4 and §4.1 are cfm-edge's (its `cfm_cache` crate and
+`NATIVE-CACHE.md`), and so are the policies at the edge: the daemon writes them to a file
+(`internal/webdetector/edge_cache.go`) and cfm-edge reads it within a second. `cfm_cache.lua` asks and does what it says:
+which location, the gate variables, the marks of §5, the stamp. **A changed rule is a change of
+cfm-edge**, with its cases in `scripts/tests/fixtures/site_cache_cases.txt`, which both repositories hold alike. The Lua that
+had the rules, polled the policies and counted: `edge-native/0015-site-cache-rules`. Names such as `MICRO_AUTH_*` below are
+that Lua's; the crate has the same lists.
 
 ## 0. The governing principle (why this exists and how it stays safe)
 
@@ -74,8 +82,7 @@ can purge (§10) — never user A's session served to user B.
 - **Not** an integration with the `ngm1` MCP `site_cache_*` tools — a separate
   product. CFM's own read-only MCP tools happen to share the prefix
   (`site_cache_status`, `site_cache_stats`).
-- **Not** arbitrary per-request TTL to the second (nginx constraint, §5.4): a
-  menu of TTL buckets instead.
+- **Not** a TTL per request: one per vhost, any from 5 s to 24 h (§5.4).
 
 ---
 
@@ -84,8 +91,6 @@ can purge (§10) — never user A's session served to user B.
 The ripped-out global cache left code behind. What became of it, where it
 still guides a decision:
 
-- `cfm_cache_log.lua` (an orphaned counter) and the never-declared
-  `ngx.shared.cfm_cache_stats` are now the §11 stats path.
 - `/var/cache/nginx/cfm_micro` (one undivided micro dir) is **retired**: the
   zones are `cfm_micro_<n>s` per bucket. It may linger on older nodes
   (runbook §10).
@@ -116,11 +121,11 @@ Two tiers, one management model.
                      │ ┌ location @cfm_micro_<n>s  ×8  (internal) ──────────────────────┐  TIER B zones     │
                      │ │ proxy_cache cfm_micro_<n>s;  valid 200 <n>s; origin CC off     │                   │
                      │ └────────────────────────────────────────────────────────────────┘                   │
-                     │ log phase: cfm_cache_log counters · micro_note · stats push (1 worker/node)          │
-                     │   ▲ GET /nginx/cache/config  (each worker, every 60 s)                               │
-                     │   │ POST /nginx/cache/stats  (one worker per node, every ~60 s)  ▼                   │
+                     │ log phase: micro_note · the log line (cs / cy / cw: §11)                             │
+                     │   ▲ /var/lib/cfm/site-cache.policy  (cfm-edge looks every second)                    │
+                     │   │ ingest line per request  (/run/cfm/ingest.sock)              ▼                   │
                      └───┼──────────────────────────────────────────────────────────────┼───────────────────┘
-                         │   unix socket /var/run/cfm/cfm_nginx.sock, token-gated       │
+                         │                                                              │
                      ┌───┴─────────────────────── DAEMON (internal/webdetector) ────────┴───────────────────┐
                      │ siteCacheStore ←→ /var/lib/cfm/webdetector_site_cache.json · stats store (RAM)       │
                      │ API /api/v1/site-cache/*   CLI cfm webtop site-cache                                 │
@@ -162,19 +167,19 @@ request-time (Lua, `access` phase) and response-time (nginx-native + a thin
 | Status: **only `200` is stored** | `map $upstream_status $cfm_cache_non200` → `proxy_no_cache` (hard block, beats any origin `Cache-Control`), not just `proxy_cache_valid` | **3xx redirect / SSO loop cached** (the incident that removed CFM's global cache) |
 | Response has `Set-Cookie` → never store | Tier A: nginx default (`Set-Cookie` is never in its `proxy_ignore_headers`). Tier B: the micro locations ignore `Set-Cookie` for nginx's own decision and put `$cfm_sc_unsafe` on `proxy_no_cache` instead. It defaults to `"1"` at server level and only `cfm_cache.micro_setcookie_filter` (the HTTPS server's `header_filter_by_lua_block`) clears it, for a response with no `Set-Cookie` or whose `Set-Cookie` headers are ALL tracking cookies (`_fbp`, `_fbc`, `_ga`, `_ga_<ID>`, `_gid`, `_gat` (exact — `_gat_<id>` is not on the list), `_gcl_au/aw/dc/gb/gf/ha/gs`; since 2026-12-15 TikTok `_ttp`, `ttclid`, `ttcsid`, `ttcsid_<code>`, Pinterest `_pin_unauth`, `_epik`, `_derived_epik` and Microsoft UET `_uetsid`, `_uetvid`, `_uetmsclkid`, each from its vendor's cookie table; plus the vhost's own `tracking_cookies`, exact names or `prefix*`, which the edge ignores for any name its request-side session rules, the daemon's session words (`VHOST_TRACKING_SESSION_*`, pinned to `siteCacheTrackingSession*`), the vhost's `auth_cookies` or `cfm_*` match; the header filter strips with the list of the generation that picked the cache key (`micro_policy_for_response`, this feed's or the previous one's), so a refresh mid-request never strips a stored copy with a shorter list; under `strict_cookies` the same names are ignored on the request side, and whose change — or an `auth_cookies` change while it is set — issues a new generation while micro is on: a stored copy keeps the origin's line, which a shorter list would no longer strip on a HIT), which it then strips — on the fetch and on every HIT, since nginx stores the origin's headers. Any other or unreadable cookie keeps `"1"`: not stored, delivered untouched. The filter removes every tracking line from every micro response, whatever else it carries (a stored copy keeps the first fetch's line, and a cookie set before the micro exec must not turn a HIT into "not tracking-only"). Names are read as the browser stores them (`[A-Za-z0-9_-]`, case-sensitive — `_FBP` is not Meta's; only a `__Secure-` / `__Host-` prefix is matched in any case; `_ga_<ID>` only with Google's upper-case id; `_gcl_` only `au/aw/dc/gb/gf/ha/gs`); a line with a `,` in its name-value pair (several cookies joined) is unreadable → unsafe. The micro key is `g$cfm_cache_gen|sc1|…`, so a downgraded conf without the filter never HITs an entry that holds a tracking line. nginx tests `proxy_no_cache` after the header filters ran (`ngx_http_upstream_send_response` sends the header before testing `no_cache`; verified on nginx 1.24 + lua-nginx-module 0.10.26: `_fbp`-only and Google-only pages MISS → HIT with no cookie served; a session, a session + `_fbp`, a cookie without `=`, `_fbp` + `no-store` never stored, cookies delivered; HEAD-first, stale-on-502, lock waiters and a 300 KB body checked in review). Cost, by design: a visitor never gets the server-set `_fbp` / `_ga` from a micro response, so Safari (which caps script-set cookies at 7 days) keeps them shorter, and a Facebook pixel `eventID` rendered into a stored page is shared by the visitors of one TTL. Residual: storing is fail-closed (a filter error leaves `"1"`), but the strip on a HIT is not — a filter error on a HIT, or old Lua against this conf, would deliver the stored entry's tracking line (an analytics id, never a session) for up to the bucket TTL (plus stale-on-error) | user A's session served to user B; one visitor's analytics id handed to everyone (hence the strip) |
 | Request carries a **named app-session cookie** → `$cfm_cache_skip=1` (see §4.1 — **allowlist by name**, NOT "any cookie") | Lua cookie-name allowlist | **logged-in users get stale/foreign content** |
-| Origin `Cache-Control: private\|no-store\|no-cache` → never store | Tier A: nginx default (not ignored). Tier B: the micro locations set `proxy_ignore_headers Cache-Control Expires X-Accel-Expires` so the TTL is always the bucket's, and put the shared-cache "do not store" signals back on `proxy_no_cache` through two `volatile` maps: `$cfm_cc_nostore` (`private` / `no-store` / `no-cache` / `s-maxage=0`, anywhere in the header, any case — `no-cache="Set-Cookie"` counts) and `$cfm_xae_nocache` (`X-Accel-Expires` `0` or any absolute `@<time>`). **Deliberately not `max-age=0`**: it is aimed at browsers too, and the common `.htaccess` recipes (H5BP, WP Rocket: `ExpiresByType text/html "access plus 0 seconds"`) send it on every HTML page, so honouring it would switch micro off for exactly the sites it is for; `s-maxage=0` is the shared-cache opt-out and is honoured | origin keeps the final say on *whether* a page is stored; on Tier B not on *how long* (a `max-age=3600` or far-future `Expires` page would otherwise sit in a micro zone for an hour, or for as long as the date says). Residual: a page whose only "do not cache" signal is `max-age=0`, a past or invalid `Expires`, a malformed `Cache-Control` value nginx would refuse (`max-age="60"`, `max-age=-1`) or `Pragma: no-cache` (nginx never read `Pragma`) is micro-cached for the bucket TTL. Stricter the other way: `X-Accel-Expires: 60` + `Cache-Control: no-cache` (natively stored — `X-Accel-Expires` wins) is not stored |
+| Origin `Cache-Control: private\|no-store\|no-cache` → never store | Tier A: nginx default (not ignored). Tier B: the micro locations set `proxy_ignore_headers Cache-Control Expires X-Accel-Expires` so the TTL is always the site's, and put the shared-cache "do not store" signals back on `proxy_no_cache` through two `volatile` maps: `$cfm_cc_nostore` (`private` / `no-store` / `no-cache` / `s-maxage=0`, anywhere in the header, any case — `no-cache="Set-Cookie"` counts) and `$cfm_xae_nocache` (`X-Accel-Expires` `0` or any absolute `@<time>`). **Deliberately not `max-age=0`**: it is aimed at browsers too, and the common `.htaccess` recipes (H5BP, WP Rocket: `ExpiresByType text/html "access plus 0 seconds"`) send it on every HTML page, so honouring it would switch micro off for exactly the sites it is for; `s-maxage=0` is the shared-cache opt-out and is honoured | origin keeps the final say on *whether* a page is stored; on Tier B not on *how long* (a `max-age=3600` or far-future `Expires` page would otherwise sit in a micro zone for an hour, or for as long as the date says). Residual: a page whose only "do not cache" signal is `max-age=0`, a past or invalid `Expires`, a malformed `Cache-Control` value nginx would refuse (`max-age="60"`, `max-age=-1`) or `Pragma: no-cache` (nginx never read `Pragma`) is micro-cached for the bucket TTL. Stricter the other way: `X-Accel-Expires: 60` + `Cache-Control: no-cache` (natively stored — `X-Accel-Expires` wins) is not stored |
 | A response of **5 MB** or more → never micro-stored | `$cfm_micro_too_big` (a `volatile` map on `$upstream_http_content_length`: 7 digits from 5, or 8+) on every micro location's `proxy_no_cache`; `micro_note` marks the key, so the next requests skip micro. Residual: a chunked response (no `Content-Length`) is not caught; the zone's `max_size` bounds it. Tier A has its own 10 MB `$cfm_cache_too_big` | a dynamic download (a PHP-served zip / PDF / export through `location /`) filling a micro zone and evicting its pages |
-| Panel hosts/ports (`:2083/:2087/:2096`), webmail hosts, `/.well-known/`, `/acctxfer*`, cPanel/webmail bypass paths → never | The panel ports are separate listeners with no cache location; a plain `/.well-known/` fetch is routed at `cfm.lua` Step 0a1, and Tier B also skips the whole prefix (the rest of it reaches Step 4). `panel_host()` in `cfm_cache.lua` skips BOTH tiers for a host with a panel prefix — the `cfm_panel_hosts.lua` list `cfm.lua` and `cfm_panel.lua` share (`cpanel`, `whm`, `webmail`, `webdisk`, `mail`) plus the cache-only service prefixes `autodiscover`, `autoconfig`, `cpcalendars`, `cpcontacts` — whether the policy is a wildcard or the exact host; a missing module caches nothing (one WARN at load). Tier B also skips `/.well-known/`, `/acctxfer*`, `/wp-admin`, `/administrator/`, `/admin/`, `/sysadmin/`, `/___proxy_subdomain_*`, any path to a PHP script (`.php`, `.php<digit>`, `.phtml`, `.pht`, `.phar` at the end of the path or of a segment — `/index.php/cart` too), `?doing_wp_cron` and `?_envelope` (WordPress REST then moves the response headers — a `Cart-Token` — into the body) | **cPanel / webmail / SSO / AutoSSL broken** |
+| Panel hosts/ports (`:2083/:2087/:2096`), webmail hosts, `/.well-known/`, `/acctxfer*`, cPanel/webmail bypass paths → never | The panel ports are separate listeners with no cache location; a plain `/.well-known/` fetch is routed at `cfm.lua` Step 0a1, and Tier B also skips the whole prefix (the rest of it reaches Step 4). cfm-edge skips BOTH tiers for a host with a panel prefix — the `cfm_panel_hosts.lua` list `cfm.lua` and `cfm_panel.lua` share (`cpanel`, `whm`, `webmail`, `webdisk`, `mail`) plus the cache-only service prefixes `autodiscover`, `autoconfig`, `cpcalendars`, `cpcontacts` — whether the policy is a wildcard or the exact host. Tier B also skips `/.well-known/`, `/acctxfer*`, `/wp-admin`, `/administrator/`, `/admin/`, `/sysadmin/`, `/___proxy_subdomain_*`, any path to a PHP script (`.php`, `.php<digit>`, `.phtml`, `.pht`, `.phar` at the end of the path or of a segment — `/index.php/cart` too), `?doing_wp_cron` and `?_envelope` (WordPress REST then moves the response headers — a `Cart-Token` — into the body) | **cPanel / webmail / SSO / AutoSSL broken** |
 | Cache key excludes cookies; carries purge generation, **destination IP**, the **listener scheme** and the **scheme the origin is told** | `proxy_cache_key "g$cfm_cache_gen\|$server_addr\|$scheme\|$cf_xfp://$host$request_uri"` (Tier A); the micro locations add a `sc1` marker after the generation, `g$cfm_cache_gen\|sc1\|…` (Set-Cookie row), and `micro_gate` writes the generation behind a Lua key mark, `t2<gen>` (`MICRO_KEY_MARK`, bumped whenever the built-in tracking list grows: a Lua rolled back to a shorter list never HITs a copy holding a tracking line it would not strip) | per-user fragmentation / leakage; **multi-IP poisoning** — the origin is chosen by `$server_addr`, so without it a request to IP B with `Host: victim` stores B's default vhost under victim's key. **Both** schemes, not either: `$scheme` is the listener (:9080 → origin :80, :9043 → origin :443, which Apache may answer from different vhosts — e.g. a domain with no SSL vhost falls back to the IP's default SSL site), `$cf_xfp` is what the origin is told (differs from `$scheme` only behind a trusted peer such as Cloudflare Flexible SSL). Keying on `$cf_xfp` alone let a direct HTTPS client fill an entry that a Cloudflare visitor on :80 then hit (reproduced) |
 | Request the **WAF flagged or could not inspect** → never micro-cached | `cfm.lua` sets `ngx.ctx.cfm_no_micro` on a logonly WAF hit (except rules 337 and 531 when nothing else matched) and on a `waf_error` (fail_open); `micro_cache_target()` then returns no target, before `cfm_cache.micro_gate` runs (so the debug stamp may still read `would`). Tier B only | the response to a payload a rule flagged, or one the WAF never saw, served to other visitors. Includes logonly tells with no payload (rule 612, no `Sec-Fetch-*`) |
 | Request carries **`Authorization`** → never read, never store | `map $http_authorization $cfm_req_auth` (any non-empty value → `"1"`; a raw predicate would read `Authorization: 0` as false) on `proxy_cache_bypass` **and** `proxy_no_cache` in every cache location; Tier B `micro_decision` also reports `bypass:authorization` and does not route | **basic-auth (cPanel Directory Privacy) / bearer response served to anonymous visitors** — nginx does not bypass on `Authorization` by itself |
 | **Forwarded headers pinned** in cache locations | `proxy_set_header X-Forwarded-Host $host;` and `""` (not sent) for `X-Forwarded-Server/-Port/-Scheme/-Protocol/-Prefix/-Ssl/-Uri/-Path`, `X-Host`, `X-Original-Host`, `X-Original-URL`, `X-Original-Uri`, `X-Rewrite-URL`, `Forwarded`, `Front-End-Https`, `X-Url-Scheme`, `X-Scheme`, `X-HTTP-Method(-Override)`, `X-Method-Override`. Applies to **every** request through a cache location, armed vhost or not (all vhosts' static assets use the Tier A location) | cache poisoning — an app building absolute URLs / routes from these writes attacker input into a page cached for everyone. A denylist of the known URL-building headers, not a proof |
 | Lock wait set **per tier** | `proxy_cache_lock_timeout 1s` (Tier A) / `5s` (Tier B) | the timeout must outlast the fill, or a cold-key burst all reaches the origin (when it expires every waiter is sent upstream and nothing is stored); yet on an uncacheable key (Set-Cookie / no-store / non-200) waiters queue at 500 ms steps until it expires — nginx has no hit-for-pass. Static files fill in well under 1 s and a popular 404 is the usual uncacheable key → 1 s. HTML can take seconds to render → 5 s, and Tier B remembers its uncacheable keys (next row) |
-| Tier B **remembers an uncacheable key** | `cfm_cache.micro_note()` in the http-level `log_by_lua`: a micro request that fetched (`MISS`/`EXPIRED`) an answer nginx could not store (non-200, `$cfm_sc_unsafe` — any non-tracking `Set-Cookie` — `$cfm_cc_nostore`, `$cfm_xae_nocache`, a `*` in `Vary` or a `Vary` over 128 bytes) marks `md5($server_addr\|$scheme\|$cf_xfp://$host$request_uri)` in `lua_shared_dict cfm_cache_uncacheable`; `micro_gate` skips micro for a marked key (debug token `bypass:uncacheable:<why>`, `mwhy="uncacheable:<why>"`: the mark stores why — `micro_unstorable_reason`, e.g. `setcookie:<name>` from the header filter, `cache-control`, `status:302`; runbook §4 — and the fetch's own debug stamp says `store=no:<why>`; a mark an older Lua stored reads as bare `uncacheable`), then the next request after the mark probes again. A `MISS` marks for 60 s; an `EXPIRED` refresh (the page changed: it sets a cookie, went private, redirects, 401/403/404/410) for 420 s — longer than the largest micro zone's `inactive` (390 s; the guard pins the 30 s margin), so the old copy is evicted before the next probe. A 5xx or a request-level 4xx (400, 405, 406, 408, 411-417, 421, 429, 431) is origin trouble or about the request, not the page: on an `EXPIRED` key it **never marks** (the stale copy absorbs it — next row — and any client could provoke one), on a `MISS` it marks for 5 s, the lock timeout (the lock does not spare the origin — every waiter reaches it, as the next filler or when its wait times out — it only delays each visitor up to 5 s; measured on a cold 503 key, 20 req/s: every request reached the origin either way, p50 5.5 s through the lock vs 0.5 s direct). `X-Accel-Buffering: no` (nginx then streams and stores nothing) counts as not storable; an `X-Accel-Redirect` answer is served by an internal redirect and is neither stored nor remembered | the lock queue above: measured on a 1 s page that sets a cookie, 8 concurrent clients finished at 1, 2, 3.5, 4.5, 5.5, 6, 6, 6 s before the mark and all in ~1 s after it. The dict evicts least-recently-used marks when full (a lost mark costs one re-probe); a conf without the dict just does not remember. Residual (like Varnish hit-for-miss): one client's non-storable answer — a UA or language redirect, a cookie, an origin WAF's 403 — skips micro for that URL for everyone until the mark expires, so a client can keep micro off for one URL with a request per mark; the URL is then served as without micro, nothing wrong is stored |
+| Tier B **remembers an uncacheable key** | `cfm_cache.micro_note()` in the http-level `log_by_lua`: a micro request that fetched (`MISS`/`EXPIRED`) an answer nginx could not store (non-200, `$cfm_sc_unsafe` — any non-tracking `Set-Cookie` — `$cfm_cc_nostore`, `$cfm_xae_nocache`, a `*` in `Vary` or a `Vary` over 128 bytes) marks `md5($server_addr\|$scheme\|$cf_xfp://$host$request_uri)` in `lua_shared_dict cfm_cache_uncacheable`; `micro_gate` skips micro for a marked key (debug token `bypass:uncacheable:<why>`, `mwhy="uncacheable:<why>"`: the mark stores why, in cfm-edge's words, e.g. `setcookie:<name>`, `cache-control`, `status:302`; runbook §4 — and the fetch's own debug stamp says `store=no:<why>`), then the next request after the mark probes again. A `MISS` marks for 60 s; an `EXPIRED` refresh (the page changed: it sets a cookie, went private, redirects, 401/403/404/410) takes the old copy out and marks for 60 s too. A 5xx or a request-level 4xx (400, 405, 406, 408, 411-417, 421, 429, 431) is origin trouble or about the request, not the page: on an `EXPIRED` key it **never marks** (the stale copy absorbs it — next row — and any client could provoke one), on a `MISS` it marks for 5 s, the lock timeout (the lock does not spare the origin — every waiter reaches it, as the next filler or when its wait times out — it only delays each visitor up to 5 s; measured on a cold 503 key, 20 req/s: every request reached the origin either way, p50 5.5 s through the lock vs 0.5 s direct). `X-Accel-Buffering: no` (nginx then streams and stores nothing) counts as not storable; an `X-Accel-Redirect` answer is served by an internal redirect and is neither stored nor remembered | the lock queue above: measured on a 1 s page that sets a cookie, 8 concurrent clients finished at 1, 2, 3.5, 4.5, 5.5, 6, 6, 6 s before the mark and all in ~1 s after it. The dict evicts least-recently-used marks when full (a lost mark costs one re-probe); a conf without the dict just does not remember. Residual (like Varnish hit-for-miss): one client's non-storable answer — a UA or language redirect, a cookie, an origin WAF's 403 — skips micro for that URL for everyone until the mark expires, so a client can keep micro off for one URL with a request per mark; the URL is then served as without micro, nothing wrong is stored |
 | Tier B: a stale page is not kept alive by refreshes that cannot be stored; a failing origin is | `proxy_cache_background_update off` and `proxy_cache_use_stale updating error timeout http_500 http_502 http_503 http_504` in the micro locations (Tier A keeps background updates on) | with background updates on, an expired page is served stale while a background fetch refreshes it — and when that fetch cannot be stored (the page now sets a cookie, turned 404, went private) the stale copy is served on every request for as long as the key stays warm. Off, the request that finds the page expired fetches it itself and only requests arriving during that fetch get the stale copy; a page-changed answer then marks the key long enough for the copy to age out (previous row), so it is served for one fetch window. An origin that fails — connection error, timeout, or a 500/502/503/504 answer — keeps the stale copy served, the fetching request included (measured, 10 clients on a hot page whose origin answers 503 after 1 s: 4 origin hits and all clients 200 with this, 31 hits and 31 clients 503 when a 5xx marked the key). There is **no bound** on that while the origin keeps failing and the key gets a request within its zone's `inactive` (30-210 s): an intentional 503 (a maintenance page) is not shown on a warm key — purge the vhost, or set `MICRO_CACHE_ENFORCE = 0`, to show it. Other 5xx (501, 505, 507, CloudLinux's 508 "resource limit reached") are outside what nginx's `use_stale` can cover: the request that refreshes gets them, everyone arriving meanwhile the stale copy. A worker killed during a refresh can leave its entry locked stale: nginx then logs `ignore long locked inactive cache entry` every `inactive` until a restart or a hot binary upgrade makes a new zone (a purge only moves the vhost to a new key). The same line comes, harmlessly, from any fetch slower than its zone's `inactive`; runbook §12 tells the two apart |
 | Tier B **forwards no forgeable client-IP / geo / hint header** | micro locations: `X-Forwarded-For $remote_addr` (the real client alone — `mod_remoteip` reads it behind 127.0.0.1, so `REMOTE_ADDR` is unchanged), `CF-IPCountry` / `CF-Visitor` only from the trusted peer (`$cfm_cf_ipcountry` / `$cfm_cf_visitor`, the `$cf_xfp` gate), and `True-Client-IP`, `Client-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`, `X-Originating-IP`, `X-ProxyUser-Ip`, `X-Forwarded`, `X-Country-Code`, `HTTPS`, `X-Arr-Ssl`, `X-Proto`, `CloudFront-Forwarded-Proto`, `Surrogate-Capability`, `Proxy` (httpoxy), `Content-Type`, `Content-Encoding` not sent; `X-Real-IP` / `CF-Connecting-IP` are `$remote_addr` (guard-pinned) | WooCommerce geolocation takes `CF-IPCountry` before any IP lookup, PHP helpers read `Client-IP` / the `X-Forwarded-For` prefix, Flexible-SSL snippets read `CF-Visitor`: a direct client choosing any of them would store its forged answer for everyone. The client IP the origin sees is still a residual (above) — the real one |
 | Tier B **never forwards a request body** | `proxy_pass_request_body off` + `proxy_set_header Content-Length ""` in every micro location (micro serves only GET/HEAD) | fat-GET poisoning: a body on a GET is not in the key, yet an app may read it — the WordPress REST API reads a JSON body on any method, so `GET /wp-json/wp/v2/posts` with `{"search":…}` in the body would store an attacker-shaped listing for everyone (verified with Content-Length, chunked and HTTP/2 bodies). Tier A keeps forwarding bodies (static files, and a POST to a static-extension URL must keep working) |
-| Tier B request rails | `micro_decision`: a `Range` request, `Accept: text/event-stream` and a partial-page request (`X-Requested-With`, `X-PJAX`, `HX-Request`, `Turbo-Frame`, `X-Inertia` present, empty or not — apps answer those with a fragment, usually without `Vary`), a credential-style request header (`Cart-Token`, `WooCommerce-Session`, `X-WP-Nonce`, `X-Api-Key`, `X-Auth-Token`, `X-Access-Token`) and a `Cookie` header over 8 KB bypass; on the response side a micro location never stores an answer that hands out a session token in a header (`$upstream_http_cart_token` / `$upstream_http_woocommerce_session` on `proxy_no_cache`, mirrored by `micro_storable`, so the key is remembered) — the token-less `GET /wp-json/wc/store/v1/cart` is how a headless WooCommerce client obtains its `Cart-Token`, and a stored one would put every such shopper in one cart. `X-Requested-With` counts with any value: Android WebView (in-app browsers — Facebook, Instagram) sends its app package in it on every request, so that traffic is not micro-cached — an accepted hit-ratio cost, since an app that tests `!empty($_SERVER['HTTP_X_REQUESTED_WITH'])` would otherwise store the fragment it serves them; micro routes only from the HTTPS server's `location /` (the conf sentinel `set $cfm_micro_conf "1"`, `""` by default at server level; `micro_gate` requires `"1"`), never on an internal redirect (`ngx.req.is_internal()`: a named-location redirect keeps the sentinel; a redirect to a URI re-runs the `""` default), and only on an nginx core ≥ 1.23 (older ones expose only the first of several `Cache-Control` headers to the map). `rewrite … last`, `ngx.req.set_uri(…, true)` and every redirect also keep the sentinel, and all of them make the request internal (verified), so the check refuses them; the guard additionally keeps `location /` free of `rewrite` / `try_files` / `error_page` and of `rewrite_by_lua*` (in it, at its server and http level), and of buffering off there or inherited | a micro location buffers, so an SSE stream would be held back until it ends, and the no-buffer PHP/admin and streaming passthroughs would stop streaming; an older live conf (no sentinel) never gets newer Lua's micro routing |
+| Tier B request rails | `micro_decision`: a `Range` request, `Accept: text/event-stream` and a partial-page request (`X-Requested-With`, `X-PJAX`, `HX-Request`, `Turbo-Frame`, `X-Inertia` present, empty or not — apps answer those with a fragment, usually without `Vary`), a credential-style request header (`Cart-Token`, `WooCommerce-Session`, `X-WP-Nonce`, `X-Api-Key`, `X-Auth-Token`, `X-Access-Token`) and a `Cookie` header over 8 KB bypass; on the response side a micro location never stores an answer that hands out a session token in a header (`$upstream_http_cart_token` / `$upstream_http_woocommerce_session` on `proxy_no_cache`, and cfm-edge says so too, so the key is remembered) — the token-less `GET /wp-json/wc/store/v1/cart` is how a headless WooCommerce client obtains its `Cart-Token`, and a stored one would put every such shopper in one cart. `X-Requested-With` counts with any value: Android WebView (in-app browsers — Facebook, Instagram) sends its app package in it on every request, so that traffic is not micro-cached — an accepted hit-ratio cost, since an app that tests `!empty($_SERVER['HTTP_X_REQUESTED_WITH'])` would otherwise store the fragment it serves them; micro routes only from the HTTPS server's `location /` (the conf sentinel `set $cfm_micro_conf "1"`, `""` by default at server level; `micro_gate` requires `"1"`), never on an internal redirect (`ngx.req.is_internal()`: a named-location redirect keeps the sentinel; a redirect to a URI re-runs the `""` default), and only on an nginx core ≥ 1.23 (older ones expose only the first of several `Cache-Control` headers to the map). `rewrite … last`, `ngx.req.set_uri(…, true)` and every redirect also keep the sentinel, and all of them make the request internal (verified), so the check refuses them; the guard additionally keeps `location /` free of `rewrite` / `try_files` / `error_page` and of `rewrite_by_lua*` (in it, at its server and http level), and of buffering off there or inherited | a micro location buffers, so an SSE stream would be held back until it ends, and the no-buffer PHP/admin and streaming passthroughs would stop streaming; an older live conf (no sentinel) never gets newer Lua's micro routing |
 | Encoding rail (both tiers) | `map $http_accept_encoding $cfm_cache_no_ae` on every cache location's `proxy_no_cache`: a response is stored only for a request that accepts `br` or `gzip` (a plain token, or a `q` above zero; `gzip;q=0` is a refusal). The client is still served, a stored compressed copy carries `Vary` so nginx misses and fetches for it, it just never fills the cache. Residual: on a cold key such a request still takes the cache lock (decided before `proxy_no_cache`), so visitors arriving during its fetch wait for it, at most the lock timeout, then fetch themselves; a bypass would avoid it but send these clients to the origin for every stored image too. Not mirrored by `micro_storable` on purpose: such a fetch must not mark the key uncacheable, or any client without `Accept-Encoding` could switch micro off for a URL | LiteSpeed answers a request without `Accept-Encoding` with the identity body and **no `Vary`**; stored, that copy went to every visitor. Measured on orion 2026-11-24: 53% of the bytes of the 150 heaviest compressible URLs were Tier A HITs served uncompressed (a 485 KB css the origin sends as 42 KB of br) |
 | `cfm_clearance` is edge-set, not origin | `$cfm_edge_sc` records the edge's own lines; the filter leaves exactly those out of the store decision (§5.5.1) | edge cookie poisoning the cache, or a cleared visitor never cached |
 
@@ -197,21 +202,34 @@ that client:
   user-triggered fetchers (Read Aloud, Translate, link previews;
   `google-proxy-*`) are not on the bypass list since 2026-11-24, so they reach
   Step 4 as visitors, and a site cloaking spam for Google's ranges would get
-  it micro-cached for visitors for one bucket (decided: accepted, like the
+  it micro-cached for visitors for one lifetime (decided: accepted, like the
   UA residual; a crawler of the bypass list has its own keyspace, §5.3);
 - on Tier B, a **non-session preference cookie** the app reads server-side: the
   common WordPress consent / age-gate cookies bypass (Cookie Notice
   `cookie_notice_accepted` / `hu-consent`, CookieYes legacy
   `viewed_cookie_policy`, Moove `moove_gdpr_popup`,
-  Complianz `cmplz_*`, Age Gate `age_gate*` — as do the language / currency
+  Age Gate `age_gate*` — as do the language / currency
   cookies; CookieYes' `cookielawinfo-checkbox-*` do not, they are set for every
   visitor on the first view), so a consenting or age-verified visitor is served
-  uncached; any
+  uncached (Complianz' `cmplz_*` do not: the site is not sent them, next point); any
   other such cookie of the site goes in the vhost's `auth_cookies`. (A cheaper
   follow-up would key on the value of a short fixed list instead, as WP Rocket's
   "dynamic cookies" do.) WooCommerce Order Attribution's `sbjs_session` (set
   client-side on every page, never read server-side) is exempt from the
-  `*_session` rule, or every returning shopper would bypass;
+  `*_session` rule, or every returning shopper would bypass; so is PixelYourSite's `pys_start_session` (2026-12-29: `true`,
+  written by its script alone; read in Pro 12.6.15 and the free 11.4.10, whose PHP asks only whether it is there, for the words of a log
+  line). Its `pys_advanced_form_data` (name, email, phone) bypasses: versions up to 11.4.1 (Pro: 12.6.6 does, 12.6.8 does not) print it into the page;
+- on Tier B, **Complianz' answer** (`cmplz_*`; decided 2026-12-29: no site should need a setting for it). Such a request may get a
+  copy (`cfm_cache_hide_consent on`), and the micro locations send the site its cookies without them
+  (`proxy_set_header Cookie $cfm_cache_cookie`; the names that tell other plugins of the answer, `wp_consent_*` and two more, go
+  too), so what is stored is the page of a visitor who did not answer. Of 139
+  installs on the fleet 105 had a page cache of their own that knows nothing of the answer either. From a visitor who agreed the site takes nothing back for want of the
+  consent (`Max-Age=0` for known cookies of ads and statistics: the plugin's shredder); any other deletion keeps the page out. The cost: a
+  `[cmplz-consent-area]` stays blocked in a stored page; `auth_cookies` `cmplz_*` opts a site out;
+- on Tier B, `woocommerce_recently_viewed` where the site ignores it (`ignore_recently_viewed`; operator, 2026-12-29: per site, off at
+  first). The same safeguard as the consent's: `$cfm_cache_cookie` never has it, in any spelling PHP reads as it and whatever
+  the policy says (a request may wait for the cache lock while the policy changes), and the answer's own line is taken out.
+  Exact name only, never one on `auth_cookies`. The cost: the widget is empty in stored pages;
 - on Tier B, a credential in a **custom header** other than the ones that
   bypass (`Cart-Token` — the WooCommerce Store API's headless session, whose
   cart / checkout GETs send no `Cache-Control` before WooCommerce 10.6 —,
@@ -222,7 +240,7 @@ that client:
   rely on the response-side rails);
 - on Tier B, what a stored response **replays**: the origin's own headers as
   sent (an `Age`, a `Cache-Control: max-age` — so a browser may keep its copy
-  up to one bucket longer), a per-response CSP nonce, and an
+  up to one lifetime longer), a per-response CSP nonce, and an
   `Access-Control-Allow-Origin` echoed from the request `Origin` without
   `Vary: Origin` (the first caller's origin for everyone); and a per-visitor
   token a page renders from a cookie the lists do not know (a cookie whose
@@ -261,7 +279,7 @@ that strict mode treats as anonymous (`micro_cookie_verdict` in
 - **Auth allowlist (bypass):** the PHP / cPanel ecosystem (`PHPSESSID`,
   `wordpress_logged_in_*`, `wordpress_sec_*`, `wp-postpass_*`,
   `comment_author_*`, `woocommerce_*`, `cpsession`, `whmsession`,
-  `roundcube_sessid` / `roundcube_sessauth`, `horde*`, `PrestaShop-*`,
+  `roundcube_sessid` / `roundcube_sessauth`, `horde*`, `PrestaShop-*`, `WHMCS*`,
   `laravel_session`, `ci_session`, `XSRF-TOKEN`, …), other stacks' sessions,
   the `*_session` / `*_sid` families, any name containing `csrf` / `xsrf`, the
   language / currency cookies and the server-read consent / age-gate cookies
@@ -318,14 +336,12 @@ create):
 ```nginx
 # Static (disk): one zone
 proxy_cache_path /var/cache/nginx/cfm_static      levels=1:2 keys_zone=cfm_static:20m    max_size=10g  min_free=2g inactive=7d   use_temp_path=off;
-# Micro (tiny, short-lived; on disk): 5/10/30/60/90/120/300s — cfm_cache.lua MICRO_BUCKETS
-proxy_cache_path /var/cache/nginx/cfm_micro_5s   levels=1:2 keys_zone=cfm_micro_5s:10m  max_size=512m min_free=2g inactive=60s  use_temp_path=off;
-proxy_cache_path /var/cache/nginx/cfm_micro_10s  levels=1:2 keys_zone=cfm_micro_10s:10m max_size=512m min_free=2g inactive=60s  use_temp_path=off;
-proxy_cache_path /var/cache/nginx/cfm_micro_30s  levels=1:2 keys_zone=cfm_micro_30s:10m max_size=1g   min_free=2g inactive=120s use_temp_path=off;
-proxy_cache_path /var/cache/nginx/cfm_micro_60s  levels=1:2 keys_zone=cfm_micro_60s:10m max_size=1g   min_free=2g inactive=180s use_temp_path=off;
-proxy_cache_path /var/cache/nginx/cfm_micro_90s  levels=1:2 keys_zone=cfm_micro_90s:10m max_size=1g   min_free=2g inactive=180s use_temp_path=off;
-proxy_cache_path /var/cache/nginx/cfm_micro_120s levels=1:2 keys_zone=cfm_micro_120s:10m max_size=1g  min_free=2g inactive=210s use_temp_path=off;
-proxy_cache_path /var/cache/nginx/cfm_micro_300s levels=1:2 keys_zone=cfm_micro_300s:10m max_size=1g  min_free=2g inactive=390s use_temp_path=off;
+# Micro (on disk): four tiers by the longest lifetime in them — cfm_cache.lua MICRO_BUCKETS
+cfm_cache_keep on;   # each site's own lifetime (§5.4); a cfm-edge without it refuses this conf
+proxy_cache_path /var/cache/nginx/cfm_micro_60s    levels=1:2 keys_zone=cfm_micro_60s:20m    max_size=2g min_free=2g inactive=120s   use_temp_path=off;
+proxy_cache_path /var/cache/nginx/cfm_micro_300s   levels=1:2 keys_zone=cfm_micro_300s:20m   max_size=2g min_free=2g inactive=420s   use_temp_path=off;
+proxy_cache_path /var/cache/nginx/cfm_micro_3600s  levels=1:2 keys_zone=cfm_micro_3600s:20m  max_size=3g min_free=2g inactive=7200s  use_temp_path=off;
+proxy_cache_path /var/cache/nginx/cfm_micro_86400s levels=1:2 keys_zone=cfm_micro_86400s:20m max_size=3g min_free=2g inactive=90000s use_temp_path=off;
 ```
 
 Tier A has one zone and follows the origin's headers (§5.4); per-TTL static
@@ -360,24 +376,14 @@ $cfm_cache_skip $cfm_cache_non200 $cfm_req_auth …;` (§0, §4) and the key of
 §4 (Tier A `g$cfm_cache_gen|$server_addr|$scheme|$cf_xfp://$host$request_uri`,
 Tier B the same with `sc1|` after the generation). The guard pins every one.
 
-### 5.2 Per-request decision transport: edge-pull → per-worker table → local lookup
+### 5.2 Per-request decision: cfm-edge's own table
 
-The WAF-exclude / H3 model, **not** the fppolicy per-key RPC model:
-fingerprints are high-cardinality and need an RPC budget; cache policy is per
-vhost — low cardinality — so the edge **polls the whole table**
-(`GET /nginx/cache/config`) and each request does a local lookup. Zero RPC on
-the hot path, no budget to tune.
-
-`cfm_cache.lua` mirrors `cfm_h3_config.lua`: each worker keeps its own table
-(no shared dict), refreshed every 60 s (fixed, `_refresh_sec`) by an async
-`ngx.timer.at(0)` that the first request finding it stale schedules; a failed
-pull keeps the last table. `rebuild_cache` turns the feed into exact hosts +
-`*.suffix` wildcards (most specific first); `policy_for(host)` returns the raw
-policy `{gen, static, micro, strict_cookies, auth_cookies, tracking_cookies}` (or nil). The
-public entry points are `static_gate`, `micro_gate`, `observe`,
-`policy_key_for`, `maybe_flush_stats`, `micro_note` and
-`micro_setcookie_filter`. It is a `require`d module, not a file-local: an
-`access_by_lua_file` resets file-locals per request.
+Cache policy is per vhost, low cardinality, so the edge has the whole table and each request is a local lookup: no RPC
+on the hot path. The daemon writes `/var/lib/cfm/site-cache.policy` when a policy changes (a spare in `/run/cfm` while
+the disk is full); `cfm_cache_policy` in the conf has each worker of cfm-edge look at it once a second. A file it cannot read
+leaves the last one in place (`edge_health` `native-cache`). `cfm_cache.lua` asks through the
+`cfm_cache_*_v1` functions; its entry points are `static_gate`, `micro_gate`, `note_skip`, `micro_setcookie_filter`,
+`micro_note`, `observe` and `stats`. No answer is "do not cache".
 
 ### 5.3 Insertion points in `cfm.lua`
 
@@ -404,7 +410,7 @@ rail. `micro_cache_target()` calls `cfm_cache.micro_gate()` under a pcall;
 
 ```lua
 ngx.var.cfm_cache_skip = "0"
-ngx.var.cfm_cache_gen  = tostring(p.gen or 0)
+ngx.var.cfm_cache_gen  = "t2" .. gen
 return "@cfm_micro_" .. bucket .. "s"   -- cfm.lua then: return ngx.exec(target)
 ```
 
@@ -420,44 +426,50 @@ decision RPC, one table lookup; the latter returns at once when
 `SITE_CACHE = 0`. For an armed static tier (not a panel host) it sets
 `$cfm_cache_skip = "0"` and `$cfm_cache_gen`.
 
-### 5.4 TTL model (nginx constraint → TTL buckets)
+### 5.4 TTL model
 
-nginx computes a cached entry's validity from the **upstream** response
-headers, before any Lua `header_filter` runs — so `X-Accel-Expires` set from
-Lua is too late — and `proxy_cache_valid` is a per-location directive that is
-**not** variablizable. A variable `proxy_cache $zone` selects only the storage
-zone; one location applies one validity to every zone it caches into
-(verified: two locations at `1s` / `5s` expire independently, a variable-zone
-location shares one validity).
+`proxy_cache_valid` is a per-location directive that is **not** variablizable, so
+until 2026-12-29 each lifetime was a zone and a location of its own (seven buckets, 5 to 300 s). nginx
+sends an answer's headers *before* it works out how long the copy is valid, and keeps a time that is
+already set: cfm-edge sets it there (`cfm_cache_keep_v1`, called by `cfm_cache.lua`
+from the header filter), any from 5 s to 24 h.
 
-So each micro bucket is a **separate internal location** `@cfm_micro_<n>s`
-pinning `proxy_cache cfm_micro_<n>s;` + `proxy_cache_valid 200 <n>s;`, and
-Step 4 `ngx.exec`s to the bucket the policy snaps to. A HIT costs the same in
-any zone, so more buckets cost only a little startup memory.
-
-- **Buckets:** `MICRO_BUCKETS = {5, 10, 30, 60, 90, 120, 300}` s in
-  `cfm_cache.lua`; the guard pins the confs' zones and locations to it, and
-  each server's `$cfm_micro_max` to the largest. 1 s and 2 s were buckets
-  until 2026-11-20 (no fleet vhost used them; 300 s took their place).
-  Version skew: Step 4 never routes above the conf's `$cfm_micro_max`; a
-  conf without it stops at 120 s (with `$cfm_sc_unsafe`) or 60 s.
+- **Tiers:** `MICRO_BUCKETS = {60, 300, 3600, 86400}` s in `cfm_cache.lua`: a zone
+  `cfm_micro_<n>s` and an internal location `@cfm_micro_<n>s` each, a lifetime in the first that may
+  hold it. Four and not one because of `proxy_cache_use_stale updating`: whoever comes while a page is
+  fetched again gets the old copy, however old, and only a zone's `inactive` bounds that (at most twice
+  the tier's longest lifetime; the guard checks it). The locations' own
+  `proxy_cache_valid 200 5s` is what a page gets when nobody set its time.
+- **Another lifetime is a new generation**: a stored page keeps the one it was stored with.
+- **An old copy whose page may not be stored any more goes** (`cfm_cache_drop_v1`: a new cookie,
+  `private`, a 404), not for an origin in trouble. Its key's mark is the ordinary one.
+- **Version skew:** the conf says its largest tier in `$cfm_micro_max`. With another one than the Lua's (the package
+  deploys the conf only when `-t` passes) no page is cached until the conf is deployed.
 - **TTL source:** only the micro tier's `ttl` (`--micro-ttl`); a recipe name
-  does not set it. The stored TTL is parsed with the units the daemon accepts
-  (`s`/`m`/`h`/`d`, an optional leading `+`), snaps to the nearest bucket
-  (ties down), clamps above 300 s to 300 s; an empty or unparseable TTL gets
-  the 5 s bucket. For herd protection 7 s vs 8 s does not matter, so the
-  snapped menu behaves as continuous. A per-vhost choice is reload-free (a
-  policy value the edge pulls); a new bucket is a zone-list change + reload,
-  never a per-vhost event.
+  does not set it. It is read with the units the daemon accepts (`s`/`m`/`h`/`d`, an optional
+  leading `+`), as 5 s at least and 24 h at most; an empty or unparseable one is 5 s. A change
+  needs no reload.
 - **Static:** one zone, the origin's `Cache-Control` / `Expires` with a
   `proxy_cache_valid 200 1h` fallback. `static_gate` reads only the static
   tier's `on`: the stored static recipe and TTL are **labels** (the CLI and
   MCP descriptions say so). Static TTL buckets and a forced
   `Cache-Control: public, immutable` were not built.
 
-Truly arbitrary per-request TTL would need `srcache-nginx-module` in cfm-edge with a
-Lua-computed store TTL and a storage backend — heavier, deliberately deferred;
-the bucket model is the answer.
+### 5.4.1 Old copy, auto-purge, one row for two names (S4, 2026-12-29)
+
+- **`micro.stale`**: for so long after the lifetime whoever comes gets the old copy at once and the new page is fetched
+  behind (cfm-edge `cfm_cache_old_v1`). The fetch is a subrequest that shares the visitor's nginx variables,
+  so `micro_setcookie_filter` puts `$cfm_sc_unsafe` back to `"1"` each time it runs: what it said of
+  the copy must not let the fetched page's own cookie be stored. An answer that may not be
+  stored takes the old copy with it (§5.4). `proxy_cache_background_update` stays off for the
+  locations: only a vhost that asked has this.
+- **`auto_purge`** (`site_cache_autopurge.go`): `saves` or `orders`; the edge's `$cfm_cache_wrote` in the ingest line (`cw`).
+  It issues `page_generation`, the pages' version; the static files keep the site's. Whoever fakes a
+  save empties a cache at most once in 10 s, and is shown nothing.
+- **`www.x` and `x`** (`twinLocked`): the feed has a second row for the other name of an armed exact host, with the same
+  generation, unless something stored speaks of that name: a row of its own, one this build cannot load, or any
+  wildcard over it. Stats and history are the owner's row.
+- **History** (`site_cache_history.go`): counted from the ingest lines (`cs`, `cy`), by the hour for 48 hours and the UTC day for 30.
 
 ### 5.5 Open edge items
 
@@ -498,8 +510,9 @@ cost:
   per-worker table lookup (`cfm_cache.policy_for`); the table is pulled in a
   timer (§5.2). No request ever waits on the daemon.
 - **Invariant 2 — near-zero cost when unused.** A `has_any` flag gates both
-  tiers (`has_micro` likewise for Tier B): with `SITE_CACHE = 0` or no armed
-  vhost, the static-location gate and the Step 4 hook return on one boolean.
+  tiers: with `SITE_CACHE = 0` or no armed vhost, the static-location gate and
+  the Step 4 hook return on one boolean (while cfm-edge's rules are compared, or
+  decide, after one lookup of the host there).
   A node that does not use caching pays nothing.
 - **Invariant 3 — the request path never blocks on the daemon.** A failed,
   slow or absent pull keeps the last table, or (never pulled) leaves caching
@@ -524,11 +537,9 @@ through a 5 s-lock micro location). Hence Tier B remembers an uncacheable key
 
 | Cost | Magnitude | Notes |
 |---|---|---|
-| policy lookup (per-worker table) | µs | normalize_host + one table lookup + a scan of the wildcard list |
+| policy lookup (cfm-edge's per-worker table) | µs | |
 | cache key md5 + lookup | µs | nginx-native, only in cache locations |
-| stats `incr` (log phase) | ~0.5 µs, off the serving path | counted responses of armed vhosts only |
-| background config pull | once / 60 s / worker | not per request |
-| stats push | once / ~60 s / node | ~40 ms in a timer at 5000 vhosts (§11.1) |
+| counting | in the daemon, from the log line | §11 |
 | **on HIT** | **− origin round-trip, − PHP exec** | the saving |
 | on MISS | + key hash + store | trivial vs the origin fetch it wraps |
 
@@ -560,7 +571,7 @@ access log (`ucache=` and `up=cfm_apache_micro` vs `up=cfm_apache`).
    (`/etc/cfm-edge/nginx.conf`):
    `set $cfm_micro_conf "1";` once (in the HTTPS `location /`) and
    `set $cfm_micro_conf "";` once (its server level),
-   `proxy_cache_background_update off;` once per bucket (seven), `lua_shared_dict
+   `cfm_cache_keep on;`, `proxy_cache_background_update off;` once per tier (four), `lua_shared_dict
    cfm_cache_uncacheable`, the `$cfm_cc_nostore`, `$cfm_xae_nocache` and
    `$cfm_micro_too_big` maps;
    the nginx core is ≥ 1.23 (`cfm-edge -V`); then `-t` and a
@@ -584,9 +595,8 @@ access log (`ucache=` and `up=cfm_apache_micro` vs `up=cfm_apache`).
    daemon applies an edited `detectors.conf` on its own within a few seconds (it
    polls the file) and the edge picks it up ~10 s later (no proxy reload).
 5. **From the outside client**, request a plain page three times: the access
-   log shows `ucache="MISS"` then `"HIT"`, `up=cfm_apache_micro`. After the
-   next stats push (~60 s) `cfm webtop site-cache stats <host>` counts the
-   HITs (per vhost; the tier split is in the edge's `/cfm-admin/lua-stats`).
+   log shows `ucache="MISS"` then `"HIT"`, `up=cfm_apache_micro`. `cfm webtop
+   site-cache stats <host>` counts the HITs (by tier: `history <host>`).
 6. **Remembered-uncacheable:** a page that cannot be stored (one that sets
    a cookie, or WooCommerce `/cart/`, which sends no-cache headers) twice
    from outside: first
@@ -600,7 +610,7 @@ access log (`ucache=` and `up=cfm_apache_micro` vs `up=cfm_apache`).
    anonymous pages are HITs again. (A browser that passed a challenge holds
    `cfm_clearance` and never takes the micro path: use a fresh profile.)
 8. **Origin TTL is not honoured:** a page with a long `Cache-Control: max-age`
-   still shows `ucache="EXPIRED"` after the bucket TTL.
+   still shows `ucache="EXPIRED"` after the TTL.
 9. **Error log clean:** no `cfm_cache` / Lua errors and no `using
    uninitialized variable` warnings in the edge error log (a debug request of
    yours that the edge itself rejects with a 400 logs one; that is not it).
@@ -624,10 +634,11 @@ access log (`ucache=` and `up=cfm_apache_micro` vs `up=cfm_apache`).
   "scope_hosts": ["myip.gr"],          // audit only: [host] if a scoped token created it, absent if an admin did
   "generation": 1758585600123,           // wall-clock ms, replaced by Purge (§10); part of the cache key
   "static": { "enabled": true,  "recipe": "static_aggressive", "ttl": "7d" },  // recipe/ttl: labels at the edge (§5.4)
-  "micro":  { "enabled": false, "recipe": "micro_safe",        "ttl": "5s" },  // ttl snaps to a bucket (§5.4)
+  "micro":  { "enabled": false, "recipe": "micro_safe",        "ttl": "5s" },  // 5 s to 24 h (§5.4)
   "strict_cookies": false,               // §4.1: bypass on ANY non-ignored cookie
   "auth_cookies": [],                    // §4.1: per-vhost extra app-session cookie names
   "tracking_cookies": [],                // §4 Set-Cookie row: per-vhost extra tracking cookies (micro), exact or prefix*
+  "ignore_recently_viewed": false,       // §4: WooCommerce's "recently viewed" cookie keeps no page out (micro); not for a wildcard
   "created_at": "2026-09-21T...", "updated_at": "2026-09-21T..."
 }
 ```
@@ -653,10 +664,9 @@ tenant's domain list to other tenants; legacy entries are trimmed on load and
 the file rewritten, as for a stored `:port` or a duplicate host.) Access is
 gated by the live token scope at the API, never by this field.
 
-**Feed (`/nginx/cache/config`) and wildcards.** The feed carries every vhost
+**What the edge gets (`PolicyFeed`) and wildcards.** It has every vhost
 with an armed tier: exact hosts first, then `*.suffix` wildcards most
-specific (longest) first — `cfm_cache.lua` sorts the same way and takes the
-first matching wildcard, so `x.shop.example.com` gets `*.shop.example.com`
+specific (longest) first — cfm-edge takes the most specific, so `x.shop.example.com` gets `*.shop.example.com`
 over `*.example.com`. An all-off EXACT host that an armed wildcard covers is
 sent as an **opt-out row** (no tier): the exact match wins, so that host
 caches nothing — a tenant can opt its vhost out of an admin wildcard. An
@@ -723,6 +733,7 @@ prefix (the edge strips it); refused when it looks like a session cookie
 / `_sid` end) or is on the vhost's `auth_cookies`. The edge's own rule is the
 real guard (`setcookie_vhost_tracking`): it never treats as tracking a name
 its request-side session lists, the vhost's `auth_cookies` or `cfm_*` match.
+`cmplz_*` (Complianz) may be listed too, and need not be (§4).
 Names are deduplicated case-insensitively as the edge compares them (ASCII
 only). Anything else is accepted, RFC 6265 token or not (PHP array cookies
 such as `cart[id]`, commas, quotes). A stored row with a name the edge cannot
@@ -738,9 +749,10 @@ match freezes on upgrade — fail closed until the name is fixed.
 |---|---|---|
 | GET  | `/api/v1/site-cache/list` | scope-filtered; every stored entry (armed, and all-off opt-outs), sorted by host; `unloadable` names hosts whose stored row this build cannot load (treated as opted out, §6); `switches` is the node's `{site_cache, micro_cache_enforce}` as last handed to the edge (§12), returned to every caller (node-wide, not tenant data) |
 | GET  | `/api/v1/site-cache/get?host=` | one vhost |
-| POST | `/api/v1/site-cache/set` | `requirePOST`; **merge**-upsert (host in body); scoped→own host only. One entry per vhost, so a single upsert replaces the add/update pair — the host is the immutable key. Only the fields present change (`{"host":"x","micro":{"ttl":"30s"}}` retunes one TTL and keeps the static tier and cookie settings; `enabled:false`, `strict_cookies:false` and an empty `auth_cookies` / `tracking_cookies` list are applied, JSON `null` keeps); a new host must enable a tier or turn BOTH tiers off (an opt-out, §6). `scope_hosts` comes from the token (§6) |
+| POST | `/api/v1/site-cache/set` | `requirePOST`; **merge**-upsert (host in body); scoped→own host only. One entry per vhost, so a single upsert replaces the add/update pair — the host is the immutable key. Only the fields present change (`{"host":"x","micro":{"ttl":"30s"}}` retunes one TTL and keeps the static tier and cookie settings; `enabled:false`, `strict_cookies:false`, `ignore_recently_viewed:false` and an empty `auth_cookies` / `tracking_cookies` list are applied, JSON `null` keeps); a new host must enable a tier or turn BOTH tiers off (an opt-out, §6). `scope_hosts` comes from the token (§6) |
 | POST | `/api/v1/site-cache/remove?host=` | deletes the vhost's policy (host in the query, not the body); the host then follows a covering armed wildcard (§6 "Off vs remove") |
-| POST | `/api/v1/site-cache/purge?host=` \| `?all=1` | per-vhost → `{"status":"ok","generation":N}`; `?all=1` (admin only) → `{"status":"ok","purged":N}` (N counts opt-out entries too) |
+| POST | `/api/v1/site-cache/purge?host=[&path=]` \| `?all=1` | per-vhost → `{"status":"ok","generation":N}`; `?all=1` (admin only) → `{"status":"ok","purged":N}` (N counts opt-out entries too) |
+| GET  | `/api/v1/site-cache/history[?host=][&hours=1..720]` | what the cache gave, per site, tier, people and bots (§5.4.1); scope as stats; `?host=` adds `points`; `sites`: every site with the page cache on, its state and next step (§11.2) |
 | GET  | `/api/v1/site-cache/stats[?host=]` | per-vhost cache stats (§11) → `{rows:[…]}`, scope-filtered (own vhosts / all); `?host=` resolves like the edge (§11.3) |
 
 Prefix `site-cache` added to `SharedAPIPrefixes()` so the shared apiserver
@@ -765,6 +777,7 @@ cfm webtop site-cache list
 cfm webtop site-cache get <host>
 cfm webtop site-cache set <host> [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D]
                                   [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b|--no-auth-cookies]
+                                  [--ignore-recently-viewed|--no-ignore-recently-viewed]
                                   # sends ONLY the flags given (merge)
 cfm webtop site-cache off <host>          # both tiers off, kept: an opt-out (alias: disable)
 cfm webtop site-cache remove <host>       # delete the policy; follows a covering wildcard (alias: rm)
@@ -783,10 +796,10 @@ directory-routed page modelled on Challenge-Access; files in §15. It has:
   the micro tier reads "enforced" or "dry run". When the page cannot tell it
   says to treat an armed micro tier as live; a `SITE_CACHE = 0` node gets a
   danger banner;
-- an **editor** (host, static tier + recipe label, micro tier + TTL bucket
+- an **editor** (host, static tier + recipe label, micro tier + its TTL
   menu + recipe label + auth cookies + strict) with a plain-language review
   sentence. The model validates what the daemon validates (host, TTL, recipe,
-  cookie names, the 32-name cap) and warns about an opt-out, a TTL that snaps,
+  cookie names, the 32-name cap) and warns about an opt-out, a TTL out of range,
   a re-enable that starts the cache over, a host a wildcard covers;
 - **Check one URL**: the §11.3 debug-stamp `curl` for a vhost and path;
 - the **policy table** (filters, search, sort incl. HIT %; per row Edit,
@@ -819,28 +832,19 @@ confirm says an operator wildcard may cover the host. The backend fails closed r
 
 **Parity:** the model is a second copy of daemon and edge rules, so it is
 pinned. `site-cache-model.test.js` reads the recipe vocabularies and limits
-from `site_cache.go` and `MICRO_BUCKETS` from `cfm_cache.lua`;
-`scripts/tests/fixtures/site_cache_ui_parity.txt` holds TTL, bucket, host and
+from `site_cache.go` and the limits of a TTL from `cfm_cache.lua`;
+`scripts/tests/fixtures/site_cache_ui_parity.txt` holds TTL, lifetime, host and
 cookie cases, run by the JS model (all), the daemon
 (`site_cache_ui_parity_test.go`: host and cookie through the real set path,
 TTL through `parseCacheTTL`) and the edge (`cfm_cache_ui_parity_test.lua`:
-buckets).
+lifetimes).
 
-### 7.4 Bridge (daemon↔edge, `nginx_bridge.go`)
+### 7.4 To the edge (`edge_cache.go`)
 
-- `GET /nginx/cache/config` (`handleCacheConfig`) →
-  `{"entries":[{host, gen, static?:{on,recipe,ttl}, micro?:{…}, strict_cookies?, auth_cookies?, tracking_cookies?}, …]}`
-  (`tracking_cookies` only on a row whose micro tier is on)
-  — a disabled tier is omitted, an opt-out row has no tier; token-gated,
-  **explicit Content-Length** (the minimal Lua reader needs it);
-  `{"entries":[]}`, never null, when empty. Backed by the `ListCachePolicy`
-  bridge hook (`siteCacheStore.PolicyFeed`). Pinned against the edge by
-  `site_cache_edge_parity_test.go` + `cfm_cache_edge_parity_test.lua`.
-- `POST /nginx/cache/stats` (`handleCacheStats`) ← the edge's stats push,
-  `{"rows":[{host, counts:{STATUS:n}}]}`, token-gated, 4 MiB body cap, one
-  hook event per push (§11).
-- **Purge is not a push.** It is the `generation` in the pulled config: each
-  worker applies it on its next poll (≤ ~60 s).
+`/var/lib/cfm/site-cache.policy`: a first line with a number, the time and a checksum, then a line per host (the letters are in
+`edgeCacheRows`). Written on every change, atomically, and checked against the store every minute. cfm-edge refuses a damaged file and
+goes on with the last. Pinned by `TestEdgeCacheFixture` and cfm-edge's crate (`fixtures/site_cache.policy`, `.hosts`). The bridge
+has no part in it any more.
 
 ---
 
@@ -849,10 +853,10 @@ buckets).
 **A recipe is a label.** The daemon accepts the names below
 (`staticCacheRecipes` / `microCacheRecipes` in `site_cache.go`) and the edge
 uses one only in the debug stamp. What decides caching is the tier's `on`
-and, for micro, its `ttl` snapped to a bucket (empty = 5 s; §5.4) — so
+and, for micro, its `ttl` 5 s to 24 h (empty = 5 s; §5.4) — so
 `micro_aggressive` without `--micro-ttl` behaves as 5 s, every static recipe
 behaves the same (origin headers, 1 h fallback), and `fullpage_advanced` is
-an ordinary micro label, clamped to 300 s. The page's recipes therefore
+an ordinary micro label. The page's recipes therefore
 always send the micro TTL.
 
 Stored vocabulary: `static_lean`, `static_aggressive` (static);
@@ -869,7 +873,7 @@ the tier it names:
 |---|---|---|
 | Cache static assets | static on, `static_lean` | the usual first step |
 | Burst shield (micro-cache 5 s) | micro on, `micro_safe`, `5s` | heavy pages / bursts (`myip.gr`) |
-| Near-static pages (micro-cache 10–300 s) | micro on, `micro_aggressive`, `10s`, `30s`, `60s`, `90s`, `120s` or `300s` | pages that rarely change |
+| Near-static pages (micro-cache 10 s to 1 h) | micro on, `micro_aggressive`, `10s`, `30s`, `1m`, `2m`, `5m`, `10m`, `30m` or `1h` | pages that rarely change |
 | Static assets + burst shield | both of the above | |
 | Never cache this host (opt-out) | both tiers off | a sub-host under an armed wildcard |
 
@@ -928,20 +932,19 @@ admin-only.
 
 ## 10. Purge / invalidation
 
-- **Micro-cache is self-healing** (5–300 s buckets); it rarely needs a purge.
+- **Micro-cache is self-healing** up to its lifetime; a long one (over 5 min) needs a
+  purge when the site changes.
 - **Static needs purge.** Mechanism: the **generation bump** (§6). The key
   includes the generation; a purge stores a new, never-used one → new key
   space → old entries age out under `inactive`. No filesystem walk, no
   `proxy_cache_purge` (commercial) dependency.
-- **Surfaces:** `POST /api/v1/site-cache/purge?host=` (admin or the owning
+- **One path** (`site_cache_purge.go`): a version of its own for `/a/page`, or for all that starts
+  with `/a/`, in the entry's `purged` (at most 64, then the site is purged; no end by time, for a copy from before may outlive any). A request's
+  version is the greatest of its site's and those it falls under: versions only go up.
+- **Surfaces:** `POST /api/v1/site-cache/purge?host=[&path=]` (admin or the owning
   scoped user) and `?all=1` (admin); CLI `purge <host>` / `purge --all`;
   cfm-admin per-row **Purge** and, for an admin, **Purge all**.
-- **Latency:** each edge worker applies the new generation on its next feed
-  poll, within ~60 s (the poll is triggered by traffic); until then that
-  worker serves the old objects. An edge reload applies it at once. While
-  `SITE_CACHE = 0` no worker polls, so after a purge reload the edge while the
-  switch is still `0`, then restore it (runbook §8); reloading after the
-  restore leaves an old worker serving the old generation until its next poll.
+- **Latency:** about 2 s, whatever `SITE_CACHE` says.
 - **Disk:** old objects stay until `inactive` (static: 7 d) or the zone's LRU
   (`max_size`, static 10 GB) removes them — unreachable, not served.
 - **A purge covers ONE policy key.** The edge keys a request on the
@@ -961,72 +964,54 @@ admin-only.
 ## 11. Cache statistics & observability
 
 Per-vhost cache effectiveness for the admin (all vhosts) and a scoped user
-(their own). Every counter is incremented in the http-level `log_by_lua`,
-after the response is served. It is a **live totals view**; nothing is
-persisted.
+(their own), counted by the daemon from the edge's log lines (`cs`: `$upstream_cache_status`; `cy`: why a page was not
+asked of the cache; `cw`: a save or an order), `noteSiteCache` in `site_cache_history.go`. Until 2026-12-29 the edge had a
+shared dict of counters and pushed it.
 
-### 11.1 Edge counters (live, in-memory)
+### 11.1 Live totals (`site_cache_stats.go`)
 
-- `lua_shared_dict cfm_cache_stats 8m` (the edge conf), written by
-  `cfm_cache_log.lua`.
 - **Counted:** a response with status 200 or 304 that went through a cache
   location — the static-asset locations, and `@cfm_micro_<n>s` (reached only
-  while `MICRO_CACHE_ENFORCE = 1`) — for a host that `policy_key_for` maps to
-  an ARMED policy key (the exact host or the matching `*.suffix`, never the
-  raw request Host, so a client cannot explode the dict with sub-hosts).
+  while `MICRO_CACHE_ENFORCE = 1`) — for a host with an ARMED policy, under that policy's
+  key (the exact host or the matching `*.suffix`, never the raw request Host).
   A non-cacheable 404/3xx MISS is not counted, so a broken asset URL cannot
   depress a vhost's hit ratio.
-- **Keys:** per armed key, `cvh:<md5(policy key)>:<STATUS>` for the seven
-  `$upstream_cache_status` values — both tiers in one set. A digest key
-  (≤ 48 bytes) takes the same small slot whatever the host's length, so the
-  8m dict holds ~65 000 counters: the 5000-policy limit × 7 statuses with
-  room to spare (measured on nginx 1.24 with 5000 armed vhosts + 3000
-  disarmed: every row complete with 25- to 253-character hosts). Past
-  capacity, LRU evicts the least recently touched counters, a disarmed
-  vhost's first. Plus per-zone totals over the same armed keys,
-  `cache:zone:{cfm_static|cfm_micro}:status:<S>` / `…:total`, `cache:total`
-  and `cache:last_seen_ts`, which `cfm_stats.lua` exposes in the
-  `/cfm-admin/lua-stats` JSON under `cache.zones`.
-- **Counting** goes through `cfm_shdict.incr` (`incr` without init, then
-  `add`): `incr(key, n, init)` in lua-nginx-module 0.10.26 loses counters when
-  two keys' crc32 collide (~13% odds per node at 35 000 counters).
 - **BYPASS** is a counted request that could not use the cache: a static
   asset of an armed policy whose static tier is off (a micro-only vhost shows
   its assets as BYPASS — expected), a cache-location request with an
   `Authorization` header, a panel / service host under an armed wildcard, or
-  anything while `SITE_CACHE = 0` (counted, not pushed). It is **not** the
+  anything while `SITE_CACHE = 0`. It is **not** the
   §4.1 cookie rails nor any Tier B request-side decline: those requests stay
-  in `location /`, which has no `proxy_cache`, so they are not counted at all
-  — the debug stamp (§11.3) is the view of those.
-- A reload keeps the counters (a `lua_shared_dict` survives it unless its
-  size changes); a restart resets them.
+  in `location /`, which has no `proxy_cache` — the debug stamp (§11.3), `mwhy=` and the history show those.
+- In memory since the daemon's start (a config reload keeps them), at most one row per stored policy; the
+  rows of keys disarmed since are hidden at once and dropped every 5 minutes.
+- The seven statuses + a derived STRICT hit ratio (hit ÷
+  (hit+miss+expired+stale+updating+revalidated); BYPASS excluded), per policy
+  key, both tiers together. STALE / UPDATING / REVALIDATED are served from cache
+  but sit in the denominator, so read the full breakdown.
 
-### 11.2 Daemon live-totals store (in-memory, scoped)
+### 11.2 History (`site_cache_history.go`)
 
-The edge **pushes** its snapshot: one worker per node (a cross-worker lock),
-about every 60 s, from the HTTP-level `log_by_lua` (`maybe_flush_stats`, so
-an HTTP-only box pushes too): `POST /nginx/cache/stats` with
-`{"rows":[{host, counts:{STATUS:n}}]}` for every armed key the feed names
-(`stats_keys`), read by name, so every armed vhost is pushed complete. The
-body is ≤ ~2.2 MB at the 5000-policy limit (cap 4 MiB; a count cjson writes
-in exponent form is read as a number, clamped to 2^53). The daemon
-(`site_cache_stats.go`) keeps the latest row per key — only for a key armed
-at that moment (`armedCacheKeys`), only the seven statuses, at most one row
-per stored policy — and prunes the rows of keys disarmed since, every 5
-minutes. A push is one hook event.
+Per tier, people and bots, by the hour for 48 hours and the day for 30, across restarts (§5.4.1).
 
-The counts are absolute since the edge last restarted, so a daemon restart
-empties the view only until the next push. So does any save of
-`detectors.conf` or a `detectors.d/*.conf` overlay, and the rotation of a log
-a detector tails: each config reload builds a new webdetector `Engine`, and
-with it a new, empty store. This store is what the API and MCP read, so
-scoping is enforced daemon-side.
+**The cookies that keep pages out** (`site_cache_cookies.go`): by name, never a value. The edge sends the name as `cn`
+(`log-cfm.lua` `cache_ext`): the one the visitor sent, or the one the page set, also for the answer itself that was then not
+stored. A client chooses the names it sends, so an hour or a day keeps 24 and a site's row gives 12, the rest are "other"; with no
+room the one seen least goes, so made-up names push each other out. A random part is `*` (`wordpress_logged_in_*`), Complianz'
+cookies are one row. `ignorable` decides what the site's tracking-cookie list can do about one, by the same check as a save
+(`normalizeTrackingCookieNames`): cfm-admin's button, the CLI and MCP only show it. It offers `siteCacheKnownTracking` only: no list of words tells every app's
+session (`fe_typo_user`, `osCsid`), so any other name is for the operator to list by hand. Never a consent cookie the page itself sets.
 
-As built: the seven statuses + a derived STRICT hit ratio (hit ÷
-(hit+miss+expired+stale+updating+revalidated); BYPASS excluded), per policy
-key, both tiers together. STALE / UPDATING / REVALIDATED are served from cache
-but sit in the denominator, so read the full breakdown. No last-seen, no
-per-tier split (only the per-zone totals, §11.1), no history (§14).
+**Each site's state and next step** (`site_cache_advice.go`, `sites` in the answer; the page, the CLI and MCP only show it). Every site with the
+page cache on, by the share of the pages people opened that came from a copy: 40 % works well, 15 % gains some, less is little; under 200 pages nothing
+is said. It has numbers of its own (`Opened`, in the hours): people only, each page in one place, over 48 hours at most and only since
+the policy last changed, so a step is never proposed on what another policy gave. Requests for no whole page (`fragment`, `path`, `range`, …) do not
+count. For a page that was fetched and could not be stored the edge says why (`cy` next to `cs`, since the same release), else a site
+that sends `private` would look like one whose copies end too soon,
+and so would one whose pages differ by `Cookie` or `User-Agent` (`Vary`: nginx keeps a copy for each, §5.5; `vary-cookie`). The step is the largest cause from 10 % on that somebody can do something about: a cookie, a
+session opened for everyone, the site's headers, or copies that end too soon. **Longer copies are proposed in two steps, 5 minutes and 1 hour, never more**
+(operator, 2026-12-29), not within a day of a change, and not where the owner's saves empty the pages more often than they end. "No traffic here" is no
+request at all, of any status, in a week in which the node counted. Nothing acts on any of it.
 
 ### 11.3 Surfaces
 
@@ -1039,9 +1024,7 @@ per-tier split (only the per-zone totals, §11.1), no history (§14).
   (and `site_cache_status` for the policies).
 - **cfm-admin:** a HIT % column in the policy table and the Hit counts table
   (§7.3).
-- **Debug stamp** `X-CFM-Cache: observe [opt-out ]static=<r>/<ttl>
-  micro=<r>/<ttl> gen=<n> [status=<cache status>] [microcache=would/<n>s |
-  microcache=bypass:<reason>]`, only on a request that sends
+- **Debug stamp** `X-CFM-Cache: observe static=on|off micro=<ttl>s[+<old>s]|off gen=<n> …`, only on a request that sends
   `X-CFM-Cache-Debug` from a trusted source (loopback / link-local, the box's
   own IPs, `IGNORE_IPS` / `IGNORE_NETS`), and only on the HTTPS listener
   (:9043; `observe` runs in that server's header filter). The reason
@@ -1050,7 +1033,7 @@ per-tier split (only the per-zone totals, §11.1), no history (§14).
   `up=cfm_apache_static|cfm_apache_micro|cfm_apache` on every request
   (`edge_access_tail`).
 
-Counting has no knob; `SITE_CACHE = 0` stops the push.
+Counting has no knob.
 
 ---
 
@@ -1058,14 +1041,14 @@ Counting has no knob; `SITE_CACHE = 0` stops the push.
 
 | Knob | Default | Meaning |
 |---|---|---|
-| `SITE_CACHE` | `1` (ON) | node-wide **kill switch** (not an opt-in — the per-vhost store arms vhosts); `0` = no caching, no stamp, no stats push on this node within ~15 s of saving `detectors.conf`, policies kept. Published via `webdetector_bridge_config.go` → `cfm_bridge_config.lua` (read by `cfm_bridge_cfg.lua`, absent = on) |
-| `MICRO_CACHE_ENFORCE` | `1` (ON; `0` until 2026-09-23) | Tier B **kill switch**: `1` = an armed, anonymous, cacheable GET/HEAD through the HTTPS `location /` (HTML or not) is served from its micro bucket, `0` = a dry run on this node (the debug stamp shows the verdict, nothing is micro-cached, no vhost disarmed). Arming a vhost's micro tier is the opt-in (§5.7 before a new kind of app). Same publication path; the edge reads an absent field as off (fail-safe: the daemon always writes it) |
+| `SITE_CACHE` | `1` (ON) | node-wide **kill switch** (not an opt-in — the per-vhost store arms vhosts); `0` = no caching, no stamp on this node within ~15 s of saving `detectors.conf`, policies kept. Published via `webdetector_bridge_config.go` → `cfm_bridge_config.lua` (read by `cfm_bridge_cfg.lua`, absent = on) |
+| `MICRO_CACHE_ENFORCE` | `1` (ON; `0` until 2026-09-23) | Tier B **kill switch**: `1` = an armed, anonymous, cacheable GET/HEAD through the HTTPS `location /` (HTML or not) is served from its micro tier, `0` = a dry run on this node (the debug stamp shows the verdict, nothing is micro-cached, no vhost disarmed). Arming a vhost's micro tier is the opt-in (§5.7 before a new kind of app). Same publication path; the edge reads an absent field as off (fail-safe: the daemon always writes it) |
 | `SITE_CACHE_STORE_PATH` | `/var/lib/cfm/webdetector_site_cache.json` | the per-vhost store (§6) |
 
 The defaults are pinned by `webdetector_bridge_config_test.go` (code, the
 reference `detectors.conf`, the rendered file) and `cfm_bridge_cfg_test.lua`
 (the reader). There is no daemon-side gate: with `SITE_CACHE = 0` the API and
-the feed keep working and only the edge ignores the feed. The daemon logs
+the policies keep working and only `cfm_cache.lua` does not ask. The daemon logs
 `cfm_bridge_config.lua written … site_cache=… micro_cache_enforce=…` on every
 publish. `GET /api/v1/site-cache/list` (and so `site_cache_status`, the CLI
 `list` and the page) returns the published pair as `switches`: recorded after
@@ -1078,9 +1061,8 @@ also readable through MCP `detectors_config` and `GET /api/v1/detectors/config`.
 
 Not built (the behaviour is fixed in code instead):
 `SITE_CACHE_SCOPED` (self-service is always on, §9),
-`SITE_CACHE_CFG_REFRESH_SEC` (the feed poll is a fixed 60 s),
 `SITE_CACHE_STATS` (counting has no switch), `SITE_CACHE_AUTH_COOKIES` (the
-built-in list is `MICRO_AUTH_*` in `cfm_cache.lua`; per-vhost `auth_cookies`
+built-in list is cfm-edge's; per-vhost `auth_cookies`
 extends it).
 
 ---
@@ -1110,25 +1092,39 @@ keep it strict and mutation-test any change. In short:
 3. **Tier B structure:** the `$cfm_micro_conf` sentinel once in a
    redirect-free, buffering `location /` (with its server-level `""`
    default); `background_update off`, the exact `use_stale` list, one
-   `proxy_cache_valid 200 <N>s` per bucket, no request body, the client-IP /
+   `proxy_cache_valid 200 5s` in each tier, no request body, the client-IP /
    geo / hint header pins, the session-token response predicates;
    `lua_shared_dict cfm_cache_uncacheable` exists and every micro `inactive`
-   sits at least 30 s below `MICRO_UNCACHEABLE_STALE_TTL`.
-4. **Bucket parity:** the conf's zones and locations are exactly
+   is above its zone's longest lifetime and at most twice that;
+   `cfm_cache_keep on` is there once.
+4. **Tier parity:** the conf's zones and locations are exactly
    `MICRO_BUCKETS`, and its cache dirs are checked against the daemon's and
    `cfm-cache-dirs.sh`'s lists too. (The conf-to-conf parity went with
    OpenResty on 2026-12-13: one conf.)
 5. **Beyond the conf:** `cfm_micro_entry_structure_test.lua` (micro only at
-   Step 4); the Go↔Lua feed / stats-key parity through a generated fixture
-   (`site_cache_edge_parity_test.go` → `fixtures/site_cache_edge_parity.lua`
-   → `cfm_cache_edge_parity_test.lua`; regenerate with `-update-edge-parity`
-   and review the diff) and `TestCachePolicyRowWireFields`; the UI parity of
-   §7.3. The edge uses a recipe name only as a label, so the recipe
-   vocabulary needs no Lua mirror.
-6. **Logrotate:** stats live in a shdict; a new `/var/log/cfm/…` cache log
+   Step 4); `cfm_cache_test.lua` (what the Lua does with cfm-edge's word); the policy file's fixture
+   (`TestEdgeCacheFixture`, regenerate with `-update-edge-parity`; cfm-edge's CI compares its copy); the rules' cases
+   (`site_cache_cases.txt`, cfm-edge's); the tracking names a vhost may list against them
+   (`TestSiteCacheTrackingNamesAreTheEdges`); the UI parity of §7.3.
+6. **Logrotate:** a new `/var/log/cfm/…` cache log
    would need a rotation entry (`check_logrotate_coverage.sh`).
 
 ---
+
+### 11.1 Candidates and trials (2026-12-30)
+
+Until then a site without the page cache had no numbers, and which one to turn on was a guess. `site_cache_gain.go` counts two things apart:
+- **from the log line, for every site**: pages asked for, and how many of them had their URL asked for less than an hour before. No cookies in
+  it, so an upper bound. URLs are kept as hashes with a random seed, in memory, for two hours; the numbers by the hour, for 24, in
+  `/var/lib/cfm/site_cache_gain.json.gz`.
+- **a trial** (`trial_since` in the policy, `m 1` in the edge's file): cfm-edge judges by the rules and never says yes (`trial` in its place), the Lua asks
+  it about the answer too, and both words go in the log line that was there (`mwhy=`, `cy`, `cn`). Judging every site all the time was the
+  alternative: it costs each request a question for numbers nobody reads.
+
+**Decided (operator, 2026-12-30): the lifetime stays low.** A longer limit than 24 h was measured (two nodes, 8 days: 24 h serves 71 and 80 % of people's
+repeatable pages, 7 days 89 and 87 %) and turned down: old pages are what an owner notices, and WordPress' form codes end in 12 to 24 h. The gain is in going from
+seconds to an hour (18 to 38 %, 30 to 59 %), and in turning it on for more sites. The size limits (5 MB, 10 MB) refused under 60 requests
+in a day on 8 nodes: they stay.
 
 ## 14. As shipped, decisions, open items
 
@@ -1223,7 +1219,7 @@ rows, and tracking-cookie storage + the 90 s / 120 s buckets.
   agents 0.7–19 % per node, highest on virgo and orion) is not the key:
   - **bots:** ~63 % of the MISSes carry a crawler or bot user agent (a
     rough regex; 40–83 % per node), walking the long tail one URL at a
-    time, far apart compared with a 5–300 s TTL;
+    time, far apart compared with a TTL of minutes;
   - **facets:** the permutations of shop filters, which no normalisation
     joins.
 
@@ -1246,7 +1242,7 @@ rows, and tracking-cookie storage + the 90 s / 120 s buckets.
   - the list gets a parity fixture like the other rails (§7).
 - **A longer TTL for crawlers** (idea, from the same measurement). Crawlers
   already have their own keyspace (`gc<gen>|…`, §5.3), and a copy a few
-  minutes old does them no harm. A longer bucket for that class would serve
+  minutes old does them no harm. A longer lifetime for that class would serve
   the bot share of the MISSes above from the cache. This is the cache's
   part of `docs/ROADMAP.md` §9f "Load-aware protection: shed the bots, not
   the people": under origin pressure, bots are served older copies before
@@ -1271,21 +1267,18 @@ runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
 - **Daemon** (`internal/webdetector/`): `site_cache.go` (store, model,
   validation, `PolicyFeed`, `StatsKeyFor`), `site_cache_api_handlers.go` (API,
   audit, `switches`), `site_cache_stats.go` (live stats, prune),
-  `cli_site_cache.go` (+ the `cli.go` dispatch), `nginx_bridge.go`
-  (`handleCacheConfig`, `handleCacheStats`), `engine.go`, `http_api.go`
+  `cli_site_cache.go` (+ the `cli.go` dispatch), `edge_cache.go` (the policy file),
+  `site_cache_history.go`, `site_cache_autopurge.go`, `site_cache_purge.go`, `engine.go`, `http_api.go`
   (routes, `SharedAPIPrefixes`), `webdetector_config.go`. Elsewhere:
   `internal/detectors/webdetector_bridge_config.go` (the two switches) and
   `webdetector_register.go` (`SITE_CACHE_STORE_PATH`),
   `internal/sslcollector/token.go` (bridge-config fields),
   `internal/mcpserver/status_reads.go` (MCP tools, registered in `tools.go`),
   `cmd/cfm/site_cache_dirs.go` (cache dirs on every start).
-- **Edge:** `configs/lua/cfm_cache.lua` (feed, gates, rails, stamp, stats
-  push, remembered-uncacheable, Set-Cookie filter), `cfm_cache_log.lua`
-  (counters), `cfm_shdict.lua`, `cfm_hostmatch.lua`, `cfm_panel_hosts.lua`,
-  `cfm_selfip.lua` (trusted debug sources), `cfm_bridge_cfg.lua`,
-  `cfm_stats.lua` (zone totals), `cfm.lua` (the Step 4 entry only). Both
-  confs: zones, the two shared dicts, the rail maps, the static-asset and
-  `@cfm_micro_<n>s` locations, the `location /` sentinel, the HTTPS header
+- **Edge:** cfm-edge (`modules/cfm_cache`, `modules/ngx_cfm/src/cache.rs`; its `NATIVE-CACHE.md`);
+  `configs/lua/cfm_cache.lua` (gates, marks, stamp), `cfm_selfip.lua` (trusted debug sources), `cfm_bridge_cfg.lua`,
+  `cfm.lua` (the micro entries), `log-cfm.lua` (`cs`, `cy`, `cw`). The conf: zones, the marks' shared dict, the rail
+  maps, the static-asset and `@cfm_micro_<n>s` locations, the `location /` sentinel, the HTTPS header
   filter, the log-phase hook.
 - **UI:** `internal/webui/static/webdetector/site-cache/index.html`,
   `assets/webdet/pages/site-cache.js`, `feature-site-cache.js`,
@@ -1293,16 +1286,14 @@ runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
   hooks.
 - **Install:** `scripts/cfm-cache-dirs.sh` (deb postinst, rpm `%post`, both
   installers); `configs/detectors.conf` (`[webdetector]` knobs).
-- **Tests:** Go `site_cache_test.go`, `site_cache_stats_test.go`,
-  `site_cache_edge_parity_test.go`, `site_cache_ui_parity_test.go`,
+- **Tests:** Go `site_cache*_test.go`, `edge_cache_test.go`,
   `cli_site_cache_test.go`, `webdetector_bridge_config_test.go`,
   `token_test.go`, `site_cache_dirs_test.go`; Lua `cfm_cache_test.lua`,
-  `cfm_cache_log_test.lua`, `cfm_cache_edge_parity_test.lua`,
-  `cfm_cache_ui_parity_test.lua`, `cfm_micro_entry_structure_test.lua`,
-  `cfm_bridge_cfg_test.lua`, `cfm_hostmatch_test.lua`,
-  `cfm_cache_load_test.lua`; JS `site-cache-model.test.js`,
-  `site-cache-recipes.test.js`; fixtures `site_cache_edge_parity.lua`,
-  `site_cache_ui_parity.txt`; CI `check_site_cache_config.sh` (§13).
+  `cfm_cache_load_test.lua`, `cfm_micro_entry_structure_test.lua`,
+  `cfm_log_cache_test.lua`, `cfm_bridge_cfg_test.lua`; JS `site-cache-model.test.js`,
+  `site-cache-recipes.test.js`; fixtures `site_cache_cases.txt`, `site_cache.policy`, `site_cache.hosts`,
+  `site_cache_ui_parity.txt`; CI `check_site_cache_config.sh` (§13); cfm-edge's crate tests, `tests/t/cfm_cache.t`,
+  `tests/cfm-conf.sh`.
 
 ---
 

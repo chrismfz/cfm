@@ -86,6 +86,9 @@ func outcomeBlocked(extra map[string]string) string {
 			}
 
 		case "", "no":
+			if l := extra["noban"]; l != "" {
+				blocked = "No (never auto-banned: " + l + ")"
+			}
 			// The firewall refused the block (autoblock_sink sets block_err).
 			if e := strings.Join(strings.Fields(extra["block_err"]), " "); e != "" {
 				// One line (nft errors carry the script and a caret line),

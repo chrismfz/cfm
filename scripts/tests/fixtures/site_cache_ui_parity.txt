@@ -2,7 +2,7 @@
 # One case per line, TAB-separated: <kind>	<input>	<expected>. <empty> is the empty string.
 # Read by three tests, so the page cannot drift from what it mirrors:
 #   ttl, host, cookie, cookieq, tracking - internal/webdetector/site_cache_ui_parity_test.go (the daemon);
-#   bucket            - scripts/tests/cfm_cache_ui_parity_test.lua (the edge);
+#   lifetime          - scripts/tests/cfm_cache_ui_parity_test.lua (the edge);
 #   all of them       - site-cache-model.test.js (the page).
 #
 # ttl: parseCacheTTL -> seconds, or invalid.
@@ -24,36 +24,26 @@ ttl	1.5s	invalid
 ttl	99999999999999999999s	invalid
 ttl	<empty>	invalid
 #
-# bucket: the micro TTL the edge snaps a stored TTL to (cfm_cache.lua micro_bucket_seconds).
-bucket	1s	5
-bucket	2s	5
-bucket	3s	5
-bucket	7s	5
-bucket	8s	10
-bucket	20s	10
-bucket	45s	30
-bucket	46s	60
-bucket	1m	60
-bucket	75s	60
-bucket	76s	90
-bucket	90s	90
-bucket	100s	90
-bucket	105s	90
-bucket	106s	120
-bucket	2m	120
-bucket	210s	120
-bucket	211s	300
-bucket	5m	300
-bucket	2h	300
-bucket	1d	300
-bucket	+5s	5
-bucket	5	5
-bucket	5 s	5
-bucket	5x	5
-bucket	0s	5
-bucket	-5s	5
-bucket	garbage	5
-bucket	<empty>	5
+# lifetime: how long a page is good for at the edge with a stored TTL (cfm-edge's cfm_cache, lifetime).
+lifetime	1s	5
+lifetime	5s	5
+lifetime	7s	7
+lifetime	37s	37
+lifetime	90s	90
+lifetime	1m	60
+lifetime	10m	600
+lifetime	2h	7200
+lifetime	24h	86400
+lifetime	1d	86400
+lifetime	2d	86400
+lifetime	+30s	30
+lifetime	30	30
+lifetime	30 s	30
+lifetime	5x	5
+lifetime	0s	5
+lifetime	-5s	5
+lifetime	garbage	5
+lifetime	<empty>	5
 #
 # host: the set API accepts the host (ok) or refuses it (bad).
 host	shop.example.com	ok
@@ -146,11 +136,24 @@ tracking	auth	bad
 tracking	cfm_clearance	bad
 tracking	remember_me	bad
 tracking	ünicode	bad
-tracking	cmplz_statistics	bad
+tracking	cmplz_statistics	ok
+tracking	cmplz_*	ok
+tracking	CMPLZ_*	bad
+tracking	cmplz*	bad
+tracking	cmplz_session	bad
+tracking	cmplz_auth*	bad
 tracking	age_gate	bad
 tracking	Sid	bad
 tracking	sidebar_x	ok
 tracking	frontend	bad
 tracking	mage-cache-sessid	bad
 tracking	prestashop-*	bad
+tracking	WHMCSa1B2c3	bad
+tracking	whmcs*	bad
+tracking	my_whmcs	ok
+tracking	whm*	bad
+tracking	WHMC*	bad
+tracking	whm_x*	ok
+tracking	pys_advanced_form_data	bad
+tracking	pys_*	ok
 tracking	viewed_cookie_policy	bad

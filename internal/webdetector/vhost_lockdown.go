@@ -1,9 +1,7 @@
 package webdetector
 
 import (
-	"encoding/json"
-	"net/http"
-	"strconv"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -25,7 +23,7 @@ import (
 // (default 30 min, at most 6 h, never past the arm's). While it holds, the
 // vhost's challenge has no client exemption:
 //   - cfm.lua Step 0 withdraws the bypass of the crawler ("1") prefixes for a
-//     locked host (cfm_lockdown.lua, fed from /nginx/lockdown). CDN prefixes
+//     locked host (cfm_tables.lua, from the edge tables). CDN prefixes
 //     ("2", QUIC.cloud) keep it: their requests are a site's visitors;
 //   - handleDecision skips the good-bot downgrade, Access-Control and the
 //     exclude-file lift;
@@ -164,6 +162,7 @@ func lockdownPtr(until time.Time) *time.Time {
 type bridgeLockdown struct {
 	mu    sync.RWMutex
 	until map[string]time.Time
+	gen   uint64 // goes up with every change (edge_tables.go)
 }
 
 // hasVhostLockdowns reports whether the bridge holds any lockdown entry.
@@ -181,6 +180,10 @@ func (b *NginxBridge) setVhostLockdowns(m map[string]time.Time) {
 		return
 	}
 	b.lockdown.mu.Lock()
+	// Called again on every tick while a lockdown holds: gen is for a change.
+	if !maps.EqualFunc(b.lockdown.until, m, time.Time.Equal) {
+		b.lockdown.gen++
+	}
 	b.lockdown.until = m
 	b.lockdown.mu.Unlock()
 }
@@ -198,37 +201,4 @@ func (b *NginxBridge) vhostLockedDown(host string, now time.Time) bool {
 	}
 	t, ok := b.lockdown.until[normalizeHost(host)]
 	return ok && now.Before(t)
-}
-
-// handleLockdownFeed serves the active lockdowns to the edge
-// (configs/lua/cfm_lockdown.lua, polled every few seconds): {"hosts":
-// {"<host>": <expiry unix>}}. Each entry carries its expiry, so the edge stops
-// honouring it on time even if a later poll fails. An explicit
-// Content-Length, as the minimal Lua cosocket reader needs (handleCacheConfig).
-func (b *NginxBridge) handleLockdownFeed(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	now := time.Now()
-	hosts := map[string]int64{}
-	b.lockdown.mu.RLock()
-	for h, t := range b.lockdown.until {
-		if now.Before(t) {
-			hosts[h] = t.Unix()
-		}
-	}
-	b.lockdown.mu.RUnlock()
-	body, err := json.Marshal(map[string]any{"hosts": hosts})
-	if err != nil {
-		http.Error(w, "marshal", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	_, _ = w.Write(body)
 }

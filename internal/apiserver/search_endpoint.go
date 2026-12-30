@@ -24,6 +24,7 @@ import (
 	"cfm/internal/firewall"
 	"cfm/internal/locate"
 	"cfm/internal/logging"
+	"cfm/internal/proxyipfilter"
 )
 
 var locateFind = locate.Find
@@ -78,13 +79,19 @@ func makeSearchHandler(be firewall.Backend, cfgDir string) http.HandlerFunc {
 			res.Locations = []locate.Location{} // [] not null in JSON
 		}
 
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		out := map[string]any{
 			"ok":          true,
 			"hostname":    localNodeID(),
 			"query":       res.Query,
 			"locations":   res.Locations,
 			"skipped":     res.Skipped,
 			"duration_ms": time.Since(start).Milliseconds(),
-		})
+		}
+		// Not a location: a NOBAN feed blocks nothing and opens nothing. It
+		// is in this daemon's memory only, so `cfm search` cannot show it.
+		if l := proxyipfilter.NoBan(arg); len(l) > 0 {
+			out["no_ban"] = l
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	}
 }

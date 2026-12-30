@@ -84,7 +84,7 @@ func TestLoadProblem(t *testing.T) {
 	}
 	// nothing for this engine: `on` would switch nothing on
 	only2, _ := Parse([]byte(`{"rules":[{"id":402,"engine_min":2}]}`))
-	if got, _ := only2.LoadProblem([]byte(line(only2, "1", "loaded=0 not_loaded=402:x"))); !strings.Contains(got, "loaded no rule") {
+	if got, _ := only2.LoadProblem([]byte(line(only2, "1", "loaded=0 not_loaded=402:x"))); !strings.Contains(got, "upgrade cfm-edge") {
 		t.Errorf("no rule for the engine: %q", got)
 	}
 }
@@ -119,76 +119,60 @@ func TestReadTheShippedFile(t *testing.T) {
 	if err != nil || len(r.Rules) == 0 {
 		t.Fatalf("%v %v", r, err)
 	}
-	// What each released engine prints of it: a rule's engine_min, and whether it has
-	// legs, in the file's order.
-	shipped := []struct {
-		id   string
-		min  int
-		legs bool
-	}{
-		{"416", 1, false}, {"402", 2, true}, {"415", 3, true}, {"426", 2, true}, {"438", 2, false}, {"437", 2, false},
-		{"434", 2, true}, {"431", 4, false}, {"436", 4, false},
-		{"403", 5, false}, {"404", 5, true}, {"405", 5, false}, {"412", 5, true}, {"417", 5, true}, {"439", 5, false},
-		{"401", 6, true}, {"414", 6, false}, {"104", 7, true}, {"336", 7, false}, {"410", 7, false}, {"413", 7, false},
-		{"602", 7, false}, {"612", 7, true}, {"102", 8, false}, {"103", 8, false}, {"201", 8, true}, {"202", 7, false},
-		{"308", 8, false}, {"321", 7, true}, {"411", 7, false}, {"603", 8, true}, {"604", 8, true}, {"607", 8, false},
-		{"608", 8, false}, {"609", 8, false}, {"613", 8, false}, {"10012", 8, false}, {"10023", 8, true},
-		{"10032", 8, false}, {"101", 9, true}, {"302", 9, true}, {"306", 9, true}, {"310", 9, false}, {"312", 9, false}, {"313", 9, false},
-		{"314", 9, false}, {"315", 9, false}, {"316", 9, false}, {"317", 9, false}, {"320", 9, true}, {"332", 9, false}, {"335", 9, true}, {"801", 9, false},
-		{"301", 10, true}, {"303", 10, true}, {"304", 10, false}, {"305", 10, false}, {"307", 10, false}, {"309", 10, true}, {"318", 10, true}, {"319", 10, true},
-		{"322", 10, true}, {"323", 10, false}, {"324", 10, true}, {"325", 10, false}, {"326", 10, true}, {"327", 10, true}, {"328", 10, true}, {"330", 10, false},
-		{"331", 10, false}, {"334", 10, true}, {"601", 10, true}, {"605", 10, false}, {"606", 10, true}, {"701", 15, false}, {"702", 10, true},
-		{"329", 11, false}, {"333", 11, false}, {"440", 11, false}, {"530", 11, false}, {"10004", 11, false}, {"10005", 11, false},
-		{"10006", 11, true}, {"10007", 11, false}, {"10008", 11, false}, {"10009", 11, false}, {"10010", 11, false}, {"10011", 11, false}, {"10013", 11, false},
-		{"10017", 11, false}, {"10018", 11, false}, {"10019", 11, false}, {"10020", 11, false}, {"10025", 11, false}, {"10026", 11, false}, {"10029", 11, false},
-		{"10030", 11, false}, {"10034", 11, false}, {"10035", 11, false}, {"10036", 11, false}, {"10037", 11, false}, {"10042", 11, false}, {"10043", 11, false},
-		{"10001", 12, false}, {"10002", 12, false}, {"10003", 12, false}, {"10014", 12, false}, {"10016", 12, false}, {"10021", 12, false}, {"10022", 12, false}, {"10024", 12, false}, {"10027", 12, false},
-		{"10028", 12, false}, {"10031", 12, false}, {"10033", 12, false}, {"10038", 12, false}, {"10039", 12, false}, {"10040", 12, false}, {"10041", 12, false}, {"10044", 12, false},
-		{"338", 13, false}, {"339", 13, false}, {"10045", 13, false},
-		{"337", 14, false}, {"418", 14, false}, {"419", 14, false}, {"420", 14, false}, {"501", 14, false}, {"502", 14, false}, {"510", 14, false}, {"511", 14, false}, {"512", 14, false}, {"531", 14, false},
-	}
-	left := func(engine int) (loaded int, reasons, ids string) {
-		var rs, is []string
-		for _, r := range shipped {
-			if r.min <= engine {
-				loaded++
-				continue
-			}
-			why := fmt.Sprintf("engine_min%%20%d%%3A%%20this%%20engine%%20is%%20%d", r.min, engine)
-			if r.legs && engine == 1 {
-				why = "rule%3A%20unknown%20field%20legs"
-			}
-			rs, is = append(rs, r.id+":"+why), append(is, r.id)
+	// Every rule has a `mode`, which engine 16 is the first to know: an older one names
+	// each as one for a later engine and loads none.
+	// 441 to 443 open base64, which engine 17 is the first to do.
+	var ids, left, later, left16 []string
+	for _, x := range r.Rules {
+		want := 16
+		if x.ID >= 441 && x.ID <= 443 {
+			want = 17
+		} else if x.ID == 614 { // phase unanswered
+			want = 18
 		}
-		return loaded, strings.Join(rs, ","), strings.Join(is, ",")
-	}
-	// Engine 1 (cfm-edge before 2026-12-24) names a field it does not know before
-	// engine_min, and nginx may cut the line anywhere: every rule but 416 is left out as
-	// expected, and `waf on` goes on.
-	_, reasons, newer1 := left(1)
-	whole := line(r, "1", "loaded=1 not_loaded="+reasons)
-	for n := strings.Index(whole, " not_loaded="); n < strings.IndexByte(whole, '\n'); n++ {
-		if got, newer := r.LoadProblem([]byte(whole[:n] + "\n")); got != "" || IDs(newer) != newer1 {
-			t.Errorf("engine 1, cut to %q: %q, newer %v", whole[:n], got, newer)
+		if x.EngineMin != want {
+			t.Errorf("rule %d: engine_min %d, want %d", x.ID, x.EngineMin, want)
+		}
+		id := strconv.Itoa(x.ID)
+		ids = append(ids, id)
+		left = append(left, fmt.Sprintf("%s:engine_min%%20%d%%3A%%20this%%20engine%%20is%%2015", id, want))
+		if want > 16 {
+			later = append(later, id)
+			left16 = append(left16, fmt.Sprintf("%s:engine_min%%20%d%%3A%%20this%%20engine%%20is%%2016", id, want))
 		}
 	}
-	// how many rules an engine loads of this file
-	for engine, want := range map[int]int{1: 1, 2: 6, 3: 7, 4: 9, 5: 15, 6: 17, 7: 26, 8: 39, 9: 53, 10: 75, 11: 102, 12: 119, 13: 122, 14: 132, 15: 133} {
-		loaded, reasons, ids := left(engine)
-		tail := fmt.Sprintf("loaded=%d", loaded)
-		if reasons != "" {
-			tail += " not_loaded=" + reasons
-		}
-		got, newer := r.LoadProblem([]byte(line(r, strconv.Itoa(engine), tail)))
-		if loaded != want || got != "" || IDs(newer) != ids {
-			t.Errorf("engine %d: %d loaded, want %d; %q, newer %v, want %s", engine, loaded, want, got, newer, ids)
+	n := len(ids)
+	got, newer := r.LoadProblem([]byte(line(r, "15", "loaded=0 not_loaded="+strings.Join(left, ","))))
+	if !strings.Contains(got, "upgrade cfm-edge") || IDs(newer) != strings.Join(ids, ",") {
+		t.Errorf("engine 15: %q, newer %v", got, newer)
+	}
+	for tail, want := range map[string]string{
+		fmt.Sprintf("loaded=%d", n):              "",
+		fmt.Sprintf("loaded=%d disabled=202", n): "",
+		// an engine that leaves one of its own out is a fault
+		fmt.Sprintf("loaded=%d not_loaded=431:x", n-1): "left rules out: not_loaded=431",
+		fmt.Sprintf("loaded=%d", n-1):                  "of the file's are for it",
+	} {
+		if got, newer := r.LoadProblem([]byte(line(r, "18", tail))); (want == "") != (got == "") || !strings.Contains(got, want) || len(newer) != 0 {
+			t.Errorf("engine 18, %s: %q, newer %v, want %q", tail, got, newer, want)
 		}
 	}
-	// an engine that leaves one of its own out is a fault
-	if got, _ := r.LoadProblem([]byte(line(r, "6", "loaded=25 not_loaded=431:x"))); got == "" {
-		t.Error("engine 6 without 431: no problem reported")
+	// engine 16 leaves the four newer ones out, and that is no fault
+	tail := fmt.Sprintf("loaded=%d not_loaded=%s", n-len(later), strings.Join(left16, ","))
+	if got, newer := r.LoadProblem([]byte(line(r, "16", tail))); got != "" || IDs(newer) != strings.Join(later, ",") {
+		t.Errorf("engine 16: %q, newer %v, want none and %v", got, newer, later)
 	}
-	big := filepath.Join(t.TempDir(), "big")
+	// a line that nginx cut anywhere says the same of engine 15
+	whole := line(r, "15", "loaded=0 not_loaded="+strings.Join(left, ","))
+	for n := strings.Index(whole, " not_loaded="); n < strings.IndexByte(whole, '\n'); n += 7 {
+		if cut, newer := r.LoadProblem([]byte(whole[:n] + "\n")); cut != got || IDs(newer) != strings.Join(ids, ",") {
+			t.Errorf("engine 15, cut to %q: %q, newer %v", whole[:n], cut, newer)
+		}
+	}
+}
+
+func TestReadRefusesAFilePastTheEnginesLimit(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "big.rules")
 	if err := os.WriteFile(big, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

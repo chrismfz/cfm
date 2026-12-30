@@ -49,6 +49,8 @@ for k, _ in pairs(snap) do
 end
 waf.set_rule("rule_xss", "challenge_v2")
 waf.set_rule("rule_fetch_metadata_missing", "logonly")
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.says({ { 302, "XSS" }, { 612, "NO_FETCH_META_NO_ACCEPT_LANG" } })
 local hit, reason, _, action, hits, rule_id = waf.check({
   uri = "/search", raw_uri = "/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E",
   args = "q=%3Cscript%3Ealert(1)%3C%2Fscript%3E", method = "GET", ip = "203.0.113.90", body = "",

@@ -129,6 +129,14 @@ func TestLifecycle_DriftDetected_TearsDownStaleState(t *testing.T) {
 		t.Skip("pinned ringbuf exists on this host; drift branch needs an absent pin to exercise")
 	}
 
+	quietKmsg(t)
+	enabledConf(t)
+	opens := 0
+	stubOpenLoader(t, func(*Lifecycle, context.Context, *Conf) (*Loader, bool, error) {
+		opens++
+		return nil, false, errRefreshDeferred
+	})
+
 	lc := NewLifecycle(BuildMarker{})
 	lc.started = true
 	lc.pinnedRingbufIno = 0xDEADBEEF // sentinel non-zero, definitely won't match anything
@@ -137,10 +145,14 @@ func TestLifecycle_DriftDetected_TearsDownStaleState(t *testing.T) {
 	//   - see started=true
 	//   - drift-check: pinnedRingbufIno() returns ENOENT, so curIno != lc.pinnedRingbufIno
 	//   - tear down (no loader/cancel/done set, so the cleanup is a no-op)
-	//   - re-acquire mutex, fall through to LoadConf which will most likely
-	//     fail because the test env has no /etc/cfm/lsm.conf — silent return.
+	//   - re-acquire mutex, fall through to LoadConf and start a new
+	//     activation in its own goroutine, which the stub defers.
 	lc.ApplyConfig(nil)
+	waitActivation(t, lc)
 
+	if opens != 1 {
+		t.Errorf("drift teardown should fall through to one new activation; got %d", opens)
+	}
 	if lc.started {
 		t.Error("drift detection should have flipped started back to false")
 	}

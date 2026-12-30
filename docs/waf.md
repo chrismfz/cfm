@@ -2,9 +2,9 @@
 
 The in-path Lua WAF: what it checks, how to run and tune it, why its rules are
 shaped the way they are. The rule list and each rule's default mode live in
-code, not here: `internal/webdetector/waf_rule_ids.go` (Go registry, mirrored
-by `RULE_IDS` and the CFG defaults in `configs/lua/cfm_waf.lua`, parity
-enforced by tests). Read them with `cfm webtop waf rules` or
+code, not here: the ids in `internal/webdetector/waf_rule_ids.go` (Go registry, mirrored
+by `RULE_IDS` in `configs/lua/cfm_waf.lua`, parity enforced by tests), the modes in
+`configs/cfm-waf.rules` ("Promoting a rule"). Read them with `cfm webtop waf rules` or
 `GET /api/v1/waf/rules`. Autoblock of block-tier hits: `docs/waf-autoblock-design.md`.
 CVE rules (10000+): `WAF_CVE.md`.
 
@@ -25,10 +25,28 @@ Threat surface (shared hosting): outdated WordPress/Joomla/Drupal, vulnerable pl
 Every WAF rule produces an action:
 
 ```
-disabled (0) < logonly (1) < challenge (2) < challenge_v2 (3) < block (4)
+disabled (0) < logonly (1) < challenge (2) < challenge_v2 (3) < challenge_click (4) < block (5)
 ```
 
 `_M.check` collects every match into a `hits` array and returns the strongest action. A `block` hit short-circuits later detectors (block is the cap; a `challenge_v2` hit does **not** short-circuit). Rule order no longer affects enforcement.
+
+### The `challenge_click` mode
+
+`challenge_v2`, and the solve must also **click the page's button**, whatever input it
+reports: the first solve is asked (403, `result=v2_confirm confirm=arm v2_confirm_arm=waf`),
+and its re-post passes only with the click. The same as cfm-web's "Challenge + click", asked
+by a WAF rule (`confirmArm`, `challenge_v2.go`). For a rule that people hit too, but rarely,
+and where a script should have more to do than wait: between `challenge_v2` and `block`.
+
+- **Set it** as `"mode": "challenge_click"` (or by tag in `modes`) in `configs/cfm-waf.rules`,
+  with `engine_min` 17, or per node as `rule_<name> = "challenge_click"`.
+- The mark is per IP and lives 15 minutes, like the v2 mark beside it: in that time **every**
+  challenge the IP solves asks for the click, on any site of the node. A verified good bot is
+  not spared, as under any mark.
+- A client with a clearance is not asked again: as at `challenge_v2`, its hit is logged, or a
+  block in the high-risk families.
+- It never bans. No rule ships at it. Where a rule has a cap of its own it stays: 501 is
+  `auth_burst_direct_mode` (`challenge_v2`) at most for a direct client.
 
 ### The `challenge_v2` tier
 
@@ -125,8 +143,34 @@ the hint, look up the rule, decide what to do:
 
 ### Promoting a rule
 
-There is no CLI to change a rule's mode. A rule's mode is its CFG default in
-`cfm_waf.lua`, overridden by the operator file `/etc/cfm/cfm_waf_config.lua`:
+There is no CLI to change a rule's mode. It stands in one place, the rule's own entry in
+`configs/cfm-waf.rules`:
+
+```json
+{"id": 702, "name": "rule_c2_tunnel", "mode": "challenge_v2",
+ "modes": {"RENTRY": "block"}, "hold": true, …}
+```
+
+- `mode`: `disabled`, `logonly`, `challenge_v2` or `block`.
+- `modes`: the mode of a hit by its tag, where
+  one part of a rule is ready and another is not. A tag at or under the rule's `mode` is a
+  cap: it stays there on a node that raises the rule. One above it follows a node that
+  lowers the rule.
+  A tag is what stands behind the family in the reason (`WAF_C2:TUNNEL:RENTRY`). Limits
+  that are not by tag stay in `cfm_waf.lua`: 201 from a score of 99 and on a secret's path
+  (block), 404 for a logged-in visitor of wp-admin (its challenge), 333 (never above 329), 416 in a multipart body (`php_file_body_multipart_mode`),
+  418's fields and calls, 438 on admin-ajax / admin-post, 501 for a direct client
+  (`auth_burst_direct_mode`), 510's `HIDDEN_METHOD`, 607, 10011's burn-in tags, 10028 off
+  the cart routes, 10036's `_HOOK` tags, 10042 for a logged-in visitor, 10045's `TOKEN`.
+- `hold`: a block is a 403 without a ban (`RULE_<id> = 1` in `[waf_security]` arms it on a
+  node). Its hit is recorded behind every armed block.
+
+After a change: `make waf-modes`, which writes the two files that the edge's Lua
+(`cfm_waf_modes.lua`) and the daemon (`waf_modes_gen.go`) read, then a look at their diff.
+CI fails when they are not what the rules file says. cfm-edge needs engine 16 to read these
+fields; on an older one every rule stays the Lua's.
+
+On one node, the operator file `/etc/cfm/cfm_waf_config.lua` overrides it:
 
 ```lua
 -- /etc/cfm/cfm_waf_config.lua
@@ -151,8 +195,7 @@ edge error log.
 (Until 2026-11-18 nothing read `/etc/cfm/cfm_waf_config.lua`, although the
 docs and release notes pointed there; no node had one.)
 
-Changing a default for the fleet is a code change (Lua CFG default and the Go
-`DefaultMode` together, `TestWAFRuleIDs_DefaultModeLuaParity`).
+Changing a mode for the fleet is a change of the rules file, as above.
 
 **The playbook (don't skip steps):**
 
@@ -223,7 +266,7 @@ print(string.format("hit=%s reason=%s action=%s rule_id=%s",
 Output:
 
 ```
-hit=true reason=WAF_PHP_WEBSHELL_BODY:RAW_DYN_INCLUDE action=challenge rule_id=404
+hit=true reason=WAF_PHP_WEBSHELL_BODY:RAW_DYN_INCLUDE action=block rule_id=404
 ```
 
 This is exactly what `cfm.lua` would see at access-phase time. Useful for:
@@ -302,277 +345,6 @@ grep '"reason":"WAF_DYN_INCLUDE' /var/log/cfm/cfm.waf.log | jq
 grep '"host":"example.com"' /var/log/cfm/cfm.waf.log | jq
 ```
 
-### Body coverage measurement (`[cfm_body_facts]`, log only)
-
-The rules see at most the first `waf_body_max_len` bytes of a body (32 KB),
-and the read gate leaves some bodies unread. Three reasons, the outcomes
-below:
-- an uninspectable Content-Type (`skip_ct`);
-- no Content-Length where the location streams (`skip_nocl`);
-- more than `waf_body_read_max_cl` (1 MB) where the location streams
-  (`skip_big`): every PUT / PATCH, and a POST off the read allowlist. `cfm_body_facts.lua` measures how
-often that happens and what `check()` costs. It decides nothing. It answers
-whether inspecting more of the body (a whole-body pass in Lua, or C in
-cfm-edge) is worth building, and for which traffic.
-
-Every 10 minutes the edge error log gets two WARN lines per node, written
-30 seconds after the window closes. Each worker counts in its own memory, and
-a per-worker timer adds the counts to the shared dict every 10 seconds, so a
-request takes no shared-dict lock and a quiet node still writes its windows:
-
-```
-[cfm_body_facts] kind=bodies v=2 window=600 start=<unix> cand=<n> <outcome>=<size>:<n>,… spool=<n> burnin=<n>
-[cfm_body_facts] kind=timing v=2 window=600 start=<unix> clock=mono nb=n:…,sum_us:…,max_us:…,<bucket>:<n>,… sm=… cut=…
-```
-
-- `cand`: requests that carry a body (Content-Length > 0, or a POST / PUT /
-  PATCH without one), counted in the log phase whatever ran for them.
-- Outcomes, each split by size: `le32k`, `le256k`, `le1m`, `le8m`, `le64m`,
-  `gt64m`, `nocl` (unread, no Content-Length).
-  - `nowaf_<why>`: the request never reached the WAF's body decision. The
-    log phase tells why (`cfm_body_facts.nowaf_reason`), from a mark that
-    cfm.lua and cfm_panel.lua each set in `ngx.ctx` (`cfm_bf_ran`),
-    `$cfm_bypass_ip`, `$upstream_addr` and `$cfm_pass`, in this order:
-    - `nowaf_panel`: a panel port (cfm_panel.lua ran). It reads no body by
-      design: cpsrvd authenticates, and the panel WAF checks headers and
-      URI only.
-    - `nowaf_nolua`: a location that runs neither handler (the challenge
-      endpoints, a panel port's rsync / dsync transfer tunnel, any location
-      with its own `access_by_lua`), and a request nginx itself refused
-      before the access phase (the server-level `limit_req` / `limit_conn`,
-      a panel port's `error_page 497` for plain HTTP). A bypass-listed
-      client there counts here too.
-    - `nowaf_bypass`: cfm.lua ran and the client is on the crawler (`1`) or
-      CDN (`2`) bypass list, a crawler held by a vhost lockdown included
-      (it skips the WAF too).
-    - `nowaf_answered`: cfm.lua ran and the edge answered itself: no
-      upstream, and `$cfm_pass` empty (an edge ban, a fingerprint deny, a
-      UA rule's 444 / 429). Not a gap: the body never reached an origin.
-      (Every challenge comes after the WAF, so a challenged body is counted
-      by the WAF's own outcome.)
-    - `nowaf_exempt`: cfm.lua ran and passed the request to the origin
-      without the WAF (an exemption step: `/.well-known/`, the panel proxy
-      subdomains' API, …), or a fail_open error before the WAF sent it to
-      the origin. The one to read when it is large. An upload to
-      such a step that the client dropped mid-body counts here too: nginx
-      had not reached the origin yet (no upstream; it logs 400 on HTTP/1.1,
-      499 on HTTP/2), but `$cfm_pass` names it.
-
-    `v=1` lines (before the split) carry a single `nowaf`. In the one
-    window that spans the upgrade's reload, an old worker still draining
-    can flush `nowaf` counts that the `v=2` line does not print, so the
-    outcomes add up to less than `cand` there.
-
-    An internal redirect after cfm.lua (an `error_page`, such as
-    cfm-admin's on an upstream 5xx, or the micro-cache `ngx.exec`) loses
-    `ngx.ctx`: a body the WAF already counted is then counted a second time,
-    as `nowaf_nolua`.
-  - `wafoff`: the whole WAF is excluded for the host / path, or is off on
-    the node (or did not load).
-  - `full`: read, the rules saw all of it.
-  - `cut`: read, the rules saw only the first 32 KB. **This is the gap.**
-  - `empty`: read, nothing in it.
-  - `err`: the read failed.
-  - `skip_ct` / `skip_nocl` / `skip_big`: not read, for the gate's reason
-    (`cfm_waf_util.waf_body_gate_reason`, the gate's own truth table).
-  - `skip_method`: a body on a method the WAF never reads.
-  - `skip_other`: cfm_waf_util did not load.
-- `spool`: read bodies nginx had written to a temp file (over
-  `client_body_buffer_size`, 1 MB). `burnin`: bodies read only because the
-  location buffers them.
-- `kind=timing`: the time of `waf.check()` alone (both passes when there is
-  a burn-in pass; "Which request bodies the WAF reads"), on the monotonic clock, in microseconds. Unlike `luams=`,
-  it does not include the client's upload. Three classes:
-  - `nb`: no body inspected;
-  - `sm`: a body seen whole;
-  - `cut`.
-
-  Each has its count, sum, max and a histogram (`lt100us` … `ge100ms`).
-  `clock=none` means the clock did not load, and the classes are then empty.
-
-Up to 40 `kind=sample` lines per node per window, at most one per outcome
-and host, name the host, port, method, path, media type, Content-Length,
-the length read, the bytes the rules saw and, from the log phase, the
-response status (`st=`). Only bodies over 32 KB or of unknown size are
-sampled, and only for `cut`, `err`, `wafoff`, the `skip_*` outcomes and the
-`nowaf_*` ones but `nowaf_answered`. `nowaf_exempt` and `nowaf_nolua` are
-sampled at any size, because there the question is which step or location:
-up to 10 more lines a window, under a cap of their own, one per outcome and
-path rather than per host (every challenge solve is a small POST to
-`/__cfm_verify` on its own host).
-
-**Where a cut body's check spends its time** (`kind=prof`). While the
-check of a `cut` body runs (both passes), every function of
-`cfm_waf_detectors` and `cfm_waf_util` is swapped for a timed wrapper, and
-swapped back right after (the log phase swaps back a check that raised).
-No other request pays anything, and no rule code changed for it. Only the
-outermost call is timed: a detector that calls another through the module
-table counts once, under its own name, with the inner call's time included.
-`rest_us` is the time in no wrapped function: cfm_waf's inline rules and the
-util helpers it binds as locals at load (`normalize`, `cap`, `scan_str`,
-`lower`, `strip_data_uri`, `header_string` and two upload checks), which
-therefore never appear by name; a util helper a detector uses counts in that
-detector's time. It also holds time in other modules a rule calls
-(`cfm_shdict`, …) and the wrappers' clock reads. A call that raised is not
-counted, nor are the calls after it in that pass, so a check where a rule
-raised has an inflated `rest_us` (no line marks it). The wrappers add a
-clock read per call, so a profiled `waf_us` reads slightly high.
-
-```text
-[cfm_body_facts] kind=prof v=1 window=600 start=<unix> n=<bodies> total_us=<sum of waf_us> rest_us=<sum> top=det.<fn>:<us>:<calls>,…
-[cfm_body_facts] kind=prof_req host=<host> uri=<path> ct=<media type> len=<bytes> waf_us=<us> rest_us=<us> top=det.<fn>:<us>:<calls>,…
-```
-
-It is on by default. `body_prof = false` in `/etc/cfm/cfm_waf_config.lua`
-turns it off: then no function is wrapped and no `kind=prof` line is written.
-Reload the edge to apply it, as for any `cfm_waf_config.lua` change.
-
-The window line lists the 15 functions with the most time over every
-profiled body. Up to 10 `kind=prof_req` lines per node per window give one
-body each, with its top 6.
-
-```text
-# MCP, per node: the summaries, then the samples
-edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
-edge_error_tail grep="kind=sample o=cut" lines=200000
-edge_error_tail grep="kind=sample o=nowaf_exempt" lines=200000
-edge_error_tail grep="[cfm_body_facts] kind=prof" lines=200000   # the window lines and the per-body ones
-```
-
-**Attack markers past the window** (`kind=markers`, shadow). Padding puts a
-payload past the 32 KB the rules read (wp2shell, 2026-11-15: 2.7–3.1 MB of
-it; PHP's session decoder skips any padding before `_|O:`), and today only
-per-CVE size rules (the `OVERSIZE` legs of 10042, 10028, 10039) answer it.
-Every `cut` body is scanned once, right after the edge reads it: its first
-1 MB (from memory, or from nginx's temp file for a spooled body) is
-lowercased and searched with plain `string.find` for a short list of
-high-signal markers, in the forms PHP and the apps decode:
-
-- PHP tags, raw, %-encoded and JSON `\u`-escaped;
-- PHP calls a shell or dropper uses (`eval(`, `base64_decode`, `system(`,
-  `file_put_contents`, …);
-- a serialized object (`O:<n>:"`, `C:<n>:"`) and a session object (`_|O:`);
-- `${jndi` (raw and %-encoded);
-- the `gopher://`, `phar://`, `php://` and `expect://` wrappers;
-- `UNION SELECT` (three spellings) and `information_schema`;
-- well-known webshell names;
-- in multipart only, a file part whose stored name (the basename of
-  `filename=`, double-quoted, single-quoted or bare, close to how PHP reads
-  it) has a PHP-executable extension (`fn_php`) or starts with `sess_` (`fn_sess`).
-
-Each marker is recorded as `head` when it lies inside the first 32 KB (what
-the rules see) and as `past` at the offset of its first occurrence that does
-not. One straddling the boundary counts as past. Nothing decides on it. The
-`past` counts are the padding question: how often, where, and which markers.
-The `head` counts are what a later speed gate (skip a detector whose markers
-are absent) would need. In the harness (Xeon 2.3 GHz) the scan costs, per
-MB: 1–5 ms for binary data, about 12 ms for text or base64, and up to about
-25 ms for a body built against it (one byte repeated, the first byte of many
-needles: `pppp…`, `uuuu…`). It grows linearly with the body; `us_sum` /
-`us_max` and the histogram `t=` measure it on the node. Three bounds keep a
-body built against the scan from costing more:
-
-- a verified needle (`o:`, `c:`) gives up after 4096 hits that fail the
-  check (`cap_v`);
-- the 257th `filename=` is not looked at (`cap_fn`). A filename value ends
-  at its quote or the line end, and only its last 255 bytes are read, with
-  byte loops (no pattern on the client's value). File part names are
-  scanned first, outside the time budget, so a loaded node never skips
-  them on a big upload;
-- the needle loop stops between markers once the scan has run 30 ms
-  (`over`): a safety net for a slow or loaded node, since nothing found in
-  the harness reaches it.
-
-Either way the body still counts, with what was found until then. It also
-costs memory: a lowercase copy of up to 1 MB per cut body, plus the 1 MB
-read from the temp file for a spooled one (page cache in practice). Only
-cut bodies pay any of it.
-
-```text
-[cfm_body_facts] kind=markers v=1 window=600 start=<unix> n=<bodies> bytes=<scanned> trunc=<over 1 MB> cap_v=<n> cap_fn=<n> over=<n> us_sum=<us> us_max=<us> t=<us buckets> past_bodies=<n> past=<marker>:<bodies>,… head=<marker>:<bodies>,…
-[cfm_body_facts] kind=marker_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 cap_v=0|1 cap_fn=0|1 over=0|1 past=<marker>@<offset>,… head=<marker>,…|-
-```
-
-Up to 20 `kind=marker_req` lines per node per window name a body with a
-marker past the window. It is on by default; `body_markers = false` in
-`/etc/cfm/cfm_waf_config.lua` turns it off (reload the edge). Markers past
-1 MB, and bodies the edge streams unread (`skip_*`), are not scanned: those
-are C's case (a body filter in cfm-edge), not this pass's.
-
-```text
-edge_error_tail grep="[cfm_body_facts] kind=marker" lines=200000   # the window lines and the per-body ones
-```
-
-**First reading (2026-12-14, 8 edge nodes, the scan's first ~24 h, read
-from the rotated error logs over SSH: `zcat -f /var/log/cfm-edge/error.log*
-| grep -a`; the binary bytes in the log need `-a`).** ~4 100 cut bodies
-scanned (the scan's first day; the six-day `kind=bodies` count in
-`docs/ROADMAP.md` §9f, ~6 000 a day, is a different window and is not
-reconciled with it), 25 with a marker past 32 KB (titan 22, rigel 2, orion 1):
-
-- **1 attack.** rigel, a WordPress theme-editor save (`admin-ajax.php`,
-  urlencoded, 220 KB, referer `theme-editor.php?file=404.php`) from a
-  hijacked admin session: `php_tag_pct` in the head, `move_uploaded_file`,
-  `shell_exec` and `base64_decode` past the window. The edge answered 200;
-  nothing on disk changed (being investigated apart).
-- **24 legitimate uploads.** Plugin / theme `.zip` uploads
-  (`update.php?action=upload-plugin`: `php_tag` inside the archive) and
-  media uploads (`async-upload.php`: `php_echo`, i.e. `<?=`, three bytes
-  that turn up by chance in binary data).
-- **Cost:** under 1 ms per body as a rule, 31 ms at most (virgo, six
-  `over`); ~60 bodies over 1 MB were scanned only up to 1 MB (`trunc`).
-
-What it says: the padding question is real (an attack past the window, on
-day one), and a marker without context is noise in uploads. The part's
-content decides what to do with it: binary or an archive (magic bytes) is
-ClamAV's (`docs/clamav.md`), text is scanned; `<?=` alone means nothing in
-binary data.
-
-**What a cut body is made of** (`kind=parts`, shadow, a reading for the body
-scanner in `docs/ROADMAP.md` §9f, Order step 0). The same pass, on the same scanned bytes,
-reads what the body carries, so the scanner's design rests on what arrives
-rather than on guesses. A multipart body: each part's kind (`F` a file part,
-`f` a field), field name, file extension, declared Content-Type, the class of
-its first 512 bytes (`zip`, `gzip`, `pdf`, `jpeg`, `png`, `webp`,
-`heif_mp4`, `exe`, `elf`, `php`, `svg`, `html`, `text`, `bin`, `empty`, …:
-`cfm_body_facts.MAGIC_NAMES`), its size (`+` when the scan ended inside it),
-`~mm` when its extension (first) or declared type names a binary class
-(image, archive, pdf, media) its bytes are not, and the past-window markers
-that fall inside it (`!`; each marker's first occurrence past the window, as
-`kind=markers` records it). An urlencoded body: the field count, the three
-largest fields and the field each past-window marker sits in. The boundary
-comes from the header (`bsrc=hdr`), else the body's first line (`body`),
-else `none`; `_nodelim` when the body never uses it. The multipart
-filename markers (`fn_php`, `fn_sess`) are not placed in a part. Bounded: 64 parts, 16 header lines /
-4 KB a part, 4096 fields; one pass (a real 1 MB body well under a
-millisecond, a hostile one up to ~16 ms, so it is skipped for a body
-whose marker pass ran `over` its budget). A line keeps under 1.8 KB
-whatever its host and path (the parts it names shrink to fit; 6 markers a
-part; `more=` / `+more`): nginx cuts a log line at 2 KB.
-
-```
-[cfm_body_facts] kind=parts v=1 window=600 start=<unix> mp=<bodies> ue=<bodies> parts=<n> fields=<n> cap=<n> badhdr=<n> open=<n> mm=<n> us_sum=<us> us_max=<us> bsrc=<src>:<n>,… file=<class>:<parts>,… field=<class>:<parts>,… past_in=<class>:<markers>,… past_ue=<markers> err=<n>
-[cfm_body_facts] kind=parts_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 us=<us> enc=mp bsrc=<src> n=<parts> closed=0|1 cap=0|1 parts=<F|f>:<name>:<.ext|->:<declared ct|->:<class|->:<size>[+][~mm][~badhdr][!<marker>+…[+more]];… [more=<n>]
-[cfm_body_facts] kind=parts_req host=… enc=ue n=<fields> cap=0|1 big=<field>:<bytes>,… mk=<marker>@<field>,…[,more]|-
-```
-
-Up to 20 `kind=parts_req` lines per node per window, each naming up to 16
-parts; no filename, no field value is written, only names, extensions,
-declared types and sizes. `err` counts a parts scan that raised (its
-marker facts are kept); it should read 0. Nothing reads them: they
-answer what to send to ClamAV, what to scan as text, and which field names
-carry the large text (`edge_error_tail grep="[cfm_body_facts] kind=parts"`).
-
-The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
-(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample,
-`kind=prof_req`, `kind=marker_req` and `kind=parts_req` rate limits are the only shared-dict
-work done on a request.
-Tests: `scripts/tests/cfm_body_facts_test.lua` (the module),
-`cfm_body_facts_prof_test.lua` (the per-function timing),
-`cfm_body_facts_markers_test.lua` (the marker scan),
-`cfm_body_facts_parts_test.lua` (the parts scan) and
-`cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
-
 ---
 
 ## False-positive case studies
@@ -622,7 +394,7 @@ dereferences as a relative URL; SP Page Builder emits an unquoted
 rule ("one path segment ≥ 800 bytes = stuffed payload") had no notion of a
 template artifact.
 
-**Fix (PR #912):** `detect_long_path_segment` skips when the path contains
+**Fix (PR #912):** rule 102 (then `detect_long_path_segment`) skips when the path contains
 `;base64,` or `data:<type>/<subtype>[,;]` anywhere. Path-wide, because base64
 contains `/` and splits into many segments. Loophole, accepted: prefixing
 `;base64,` suppresses **only** this rule; RCE, traversal, SQLi and the base64
@@ -637,7 +409,7 @@ template can put in HTML that a crawler follows as a URL: inline `data:` URIs,
 **Shape:** a WordPress admin using WPML's translation editor:
 `/wp-admin/edit.php?…&ateJobCreationError=101&jobId=63`.
 
-**Why it tripped:** `detect_xss` used a plain substring find for `onerror=`,
+**Why it tripped:** `detect_xss` (302, then in Lua) used a plain substring find for `onerror=`,
 which sits inside `creati`**`onerror=`**. A real event-handler attribute is
 preceded by a delimiter; the tests only used payloads that had one.
 
@@ -832,7 +604,7 @@ payment notifications a day got a challenge, which a server-to-server POST
 can never solve.
 
 **Why it tripped:** 201 drops its NO_ACCEPT / NO_REFERER penalties on
-machine-style endpoints (`is_machine_style_endpoint`), but two entries could
+machine-style endpoints, but two entries could
 never match: the detector gets the decoded path only, so `/?wc-api=` matched
 nothing, and `/webhook` needed a leading slash (`viva_webhook.php` has none).
 
@@ -844,7 +616,7 @@ path relaxes nothing. Machine-style suppresses only the two +1 header
 penalties; the empty-UA +2, the sensitive-file +4 and the score-99 scanners
 still apply. 30-day check: ~15 non-Viva score-4 hits fleet-wide, none on a
 path the new patterns match, pinned as negatives in
-`scripts/tests/cfm_waf_bad_ua_machine_endpoint_test.lua`.
+cfm-edge's `modules/cfm_waf/tests` (`heads.rs`, `fixtures/line_cfm.tsv`).
 
 **Lesson:** a detector that sees only the decoded path cannot match a query
 pattern; test each allowlist entry against the input the detector really gets.
@@ -884,7 +656,7 @@ marker. The Akeeba carve-out keyed on the admin-side `extract.php` path.
 
 **Fix (in code), keyed on the payload, not the route.** A path key would open
 329 for every Joomla request, and `?jautoupdate=1` is attacker-appendable
-(WordPress ignores it). `is_joomla_autoupdate_request` passes only when all
+(WordPress ignores it). The exemption (cfm-edge's `modules/cfm_waf/src/objects.rs`) passes only when all
 hold:
 - `…/index.php` with a non-empty `jautoupdate` (last duplicate wins);
 - every query/body parameter is one `extract.php` reads, each exactly once;
@@ -901,7 +673,7 @@ only (nginx stops at the first `=`, PHP's non-strict decode carries on, so
 vouch for falls through to the detector: a partly read body (Content-Length
 ≠ what was read), a non-form body, a repeated parameter, a key PHP rewrites
 (NUL, leading space, `.`, `[`), a value that does not decode. Tests:
-`scripts/tests/cfm_waf_object_injection_joomla_autoupdate_test.lua`.
+cfm-edge's `modules/cfm_waf/tests` (`requests.rs`, `fixtures/body_cfm.tsv`).
 
 **Lesson:** when the legitimate request carries a real attack marker, key the
 exemption on the full payload matching exactly what the consumer accepts.
@@ -1018,7 +790,7 @@ rejected: written from memory, not the PoC, for a server we don't run. 603
 keeps httpoxy (`Proxy:`) and CVE-2025-24813 (Tomcat partial
 `PUT …/session` + `Content-Range`). Apache mod_dav's `If:` bug
 (CVE-2006-20001) is fixed by an httpd update, not by blocking every WebDAV
-client. Test: `scripts/tests/cfm_waf_header_vulns_test.lua`.
+client. Test: cfm-edge's `modules/cfm_waf/tests/heads.rs`.
 
 **Lesson:** a header's mere presence is a signal only if no legitimate client
 sends it, and a CVE rule must target software the fleet runs.
@@ -1038,7 +810,7 @@ over long-polling / SSE included), RFC 7464 json-seq. A carve-out keyed on
 `/socket.io` + `EIO=4` + `transport=polling` was rejected in review: it
 missed those and custom paths. The query leg keeps the full byte set (none
 of these protocols put `0x1E` there); every other control byte still counts.
-Test: `scripts/tests/cfm_waf_ctrl_chars_record_separator_test.lua`.
+Test: cfm-edge's `modules/cfm_waf/tests/body.rs`.
 
 **Decided: the query leg stays raw (no `%01` decoding).** Measured over the
 8 edge nodes' access logs, 11-18 Nov, ~240 M requests: six queries carried an
@@ -1134,7 +906,7 @@ body) 149 were attacks, 16 were bots, and 236 were ordinary use on 18 sites:
 - `SSRF_DWORD_IP`: a page with `tel://2102345678`. A Greek landline has ten digits
   and is a number an IPv4 address can be.
 
-**Fix:** `det.ssrf_proto_tag`, asked only when `detect_ssrf_proto` hits. It takes
+**Fix:** 701's check (cfm-edge's `modules/cfm_waf/src/ssrf.rs`) takes
 those three out and reads the rest again:
 - a frame in brackets: `file:///`, a path of letters, digits and `_./-`, then
   `.js:<line>:<column>)`. It names no file a server could read;
@@ -1146,7 +918,7 @@ those three out and reads the rest again:
 - neither `file://` is let go when `../` or `..\` stands anywhere in the query or the
   body. The one report that was read (15 KB, 11 frames) has none;
 - the link is let go only when nothing in the text is a known way to one for an app that
-  works on it once more (`file_link_plain`): a `%xx` left after two decodes, `\u`, `&#`,
+  works on it once more: a `%xx` left after two decodes, `\u`, `&#`,
   `&period;` and its like, a backslash before a letter or digit, a sign, a space, a tag or an odd byte between the dots, a
   `<base>` / `xml:base`. It is a list, not a proof. The link's own closing quote is not
   relied on (a decoded `%22` is part of the path to the app), nor is the tag: `<a ` can
@@ -1161,9 +933,8 @@ whole value or an image, a file under any other path, a post with such a link an
 plugin's events were not read, so they may still come.
 
 **Native:** cfm-edge's engine takes the same three out since version 15 (`ssrf_address`,
-701's rev 2 in `configs/cfm-waf.rules`; stage 1, the Lua decides). An older engine leaves 701
-out. A change to `ssrf_proto_tag` or `file_link_plain` needs the same one in cfm-edge's
-`modules/cfm_waf/src/ssrf.rs`.
+701's rev 2 in `configs/cfm-waf.rules`), and alone: 701 has no Lua. An older engine leaves 701
+out.
 
 **Lesson:** a scheme in a text is not an address someone asks the server to
 fetch. Ask what else writes it: a stack trace, an editor, a phone link.
@@ -1176,7 +947,7 @@ fetch. Ask what else writes it: a stack trace, an editor, a phone link.
 plugin settings as PHP writes them (`O:8:"stdClass":…`), the text 329 and 333
 look for.
 
-**Fix:** `det.is_wp_all_import_upload`, asked only when 333 hits. It lets go of an
+**Fix:** the rule lets it go by itself (cfm-edge's `objects.rs`, `all_import`; CFM's Lua until 2026-12-30): an
 object that stands inside an uploaded FILE of that one request:
 - `/wp-admin/admin.php` at the root or one directory below, so that the path cannot
   be another application's route with that ending;
@@ -1303,6 +1074,7 @@ it is ignored.
 
 | Removed | Rules | Why, and what still covers it |
 |---|---|---|
+| 2026-12-29 | 10035 (WP Rocket: a beacon the edge could not read whole), `logonly` | Every hit was a visitor's own browser. 10034 still refuses the exploit and a cut body that no browser sends |
 | 2026-12-27 | 421 to 425 (`WAF_DROPPER`: a PHP dropper's exit markers, wget-then-curl, size probe, forged file time) and 430 (`.htaccess` / `.user.ini` handler lines), 432 (PHP in a body that starts as an image, a PDF or a ZIP), 433 (`eval` of a base64 literal), 435 (a function name joined from pieces), all `logonly` | Next to no hits on the 8 nodes. PHP in an uploaded file or as the body itself is blocked by 401, 402, 404, 415 and 416. Not seen any more: some of these shapes inside a JSON body |
 | 2026-12-27 | 503 (`WAF_ADMIN_XSCREEN`: a request to a WordPress admin endpoint that did not come from its own screen), `logonly` | Nearly all its hits were real administrators; one did point at a break-in. An odd WordPress login is `account_takeover`'s to report now (`docs/account-takeover.md`). Nothing else sees a stored XSS that drives an administrator's own browser: a new administrator or plugin is the sign |
 | 2026-12-27 | 610 (`WAF_RANGE_ABUSE`), `logonly`, and 611 (`WAF_BAD_UTF8`), `disabled` | 610 had no hit in the logs we keep, 611 only legitimate traffic (FP case 3) |
@@ -1350,7 +1122,7 @@ stored outside every docroot. Residual, as for 302: with
 app.
 
 **WordPress's media upload (2026-12-21).** The same waiver holds on
-`/wp-admin/async-upload.php` (at the root or under one directory, the raw
+`/wp-admin/async-upload.php` (at the root or in a directory, the raw
 path exactly, as for Roundcube) for a file under a media extension (images,
 PDF, audio / video, legacy Office) whose own bytes say a binary format, sent
 in the shape WordPress's uploader sends it: a `wordpress_logged_in_*` cookie,
@@ -1358,20 +1130,35 @@ a `_wpnonce` field and the file in the `async-upload` field. An admin on
 beprincess.gr (mars) was refused a WebP product photo four times in five
 minutes on 2026-12-16. WordPress refuses that endpoint without a login that
 may upload files and keeps a file only under an allowed extension. Residual
-(review 2026-12-21): the edge cannot tell that the vhost runs WordPress. On a
+(review 2026-12-21): the edge cannot tell that the vhost runs WordPress, or that the path is its own there. On a
 site whose front controller takes every path and stores uploads without a
 login, a sender who forges that shape and knows the test below gets a
 short-tag file past 415; `<?php` still blocks. The shape keeps the waiver off
 every request not aimed at it.
 
-**On both, the short tag must not look like a statement.** A `<?` in the file
+**WordPress's REST media routes (2026-12-30).** Since WordPress 7.1 the browser makes an image's small sizes and sends each
+by itself, so one photo is many requests, to `/wp-json/wp/v2/media` and `/wp-json/wp/v2/media/<id>/sideload`; an
+administrator's upload on earth was refused at one of them (2026-12-29), and the edge's answer to its address took the
+rest of the photo along. The waiver holds there too: the same cookie, an `X-WP-Nonce` header, the file in the `file`
+field, and no `rest_route` parameter in what the rule reads, named as PHP reads names (WordPress takes the route from that
+before the path). WordPress's code asks for the `upload_files` right on both. The residual above is theirs too. Refused as before:
+plain permalinks and `/index.php/wp-json/`, another REST prefix, a directory with other than letters, digits, `_` and `-`, a client without the
+login cookie or with the nonce elsewhere, a type not in the list.
+
+On all three of WordPress's addresses, since then: up to two directories in front (`async-upload.php` had one), and in what the rule reads
+no file in any other field and no `rest_route`. So a plugin that adds a file of its own to WordPress's upload has no waiver any more.
+
+**On all of them, the short tag must not look like a statement.** A `<?` in the file
 opens one when, before the first non-text byte, the printable text after it
 holds a `;` (or ends with `?>`) and a `(`, a backtick, `include` or
-`require` (`bf415_shell_like`). Chance bytes do not: 4 GB of random bytes
+`require`. That test, and the file's first bytes, are the engine's (tag
+`UPLOAD_PHP_TAG_CHANCE`: such a short tag, and no code in any other file). Which page it is, `cfm_waf_detectors.lua` says of
+Roundcube's (`roundcube_upload`) and cfm-edge of WordPress's, with a media extension on every file (`files.rs`, `wordpress_media`, since
+2026-12-30). Everywhere else it counts as code. Chance bytes do not: 4 GB of random bytes
 behind a WebP header tripped the short-tag read in 40 parts (about one per
 100 MB of uploads), and none had such a statement; the longest printable run
 after the opener was 10 bytes. Every short-tag shell of the reviews below
-does, so it still blocks on both endpoints, as does `<?php`, a text file or a
+does, so it still blocks on these pages, as does `<?php`, a text file or a
 non-media name. A sender who knows the test can defeat it (a high byte in a
 string before the call); that is why it waives only where the endpoint
 itself needs a login, never elsewhere. More than 64 openers in a part count
@@ -1408,8 +1195,7 @@ armed by 402, and a ban for a real file that quotes PHP would be 6 h;
 (after every armed block rule), so a request 402 or an armed rule also catches
 keeps that rule's headline and ban. Exempt on the same legit-archive
 endpoints as 402. Why straight to block, and the panel ports: "Rule 417".
-cfm-edge's native engine answers it too, in shadow: "Rule 415 is in shadow too",
-under rule 416.
+It is cfm-edge's native engine's ("Source" under rule 416).
 
 ### Rules 431, 434 and 436 — PHP obfuscation shapes
 
@@ -1430,8 +1216,7 @@ who pasted code. Set one to 1 to ban.
 | 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
 
 431 covers hidden decoder names, 436 the literal, hand-rolled form. All three
-also run in cfm-edge's native engine, in shadow ("Rule 434 is in shadow too" and
-"Rules 431 and 436 are in shadow too", under rule 416).
+are cfm-edge's native engine's ("Source" under rule 416).
 
 ### Rules 437 / 438 — `rule_php_encoded_opener` (JS `\x` hex-escape) · `rule_php_encoded_opener_b64` (base64)
 
@@ -1463,8 +1248,7 @@ base64 `<?php` there), except that 438 stays `logonly` on the pre-auth
 `block` on 2026-11-17 (14 hits in 7 days, all exploits: Bricks
 `render_element`, WP Project Manager `pm/v2`).
 
-**Source: the Lua decides; the native engine runs in shadow (stage 1, since
-2026-12-24).** "Rules 437 and 438 are in shadow too", under rule 416.
+Both are cfm-edge's native engine's ("Source" under rule 416).
 
 The captured radio.php (PDF magic + char-pool + eval loader) trips 431.
 
@@ -1488,7 +1272,7 @@ and `…?task=run`.
 **Matches** a `.php` file (or PATH_INFO after one) under
 `/wp-content/plugins/` or `/wp-content/mu-plugins/`, any depth and install
 directory, whose `task` is `download` with a `url` field holding a URL, or
-`run`. Fields read as PHP registers them (`php_request_fields`: query, and a
+`run`. Fields read as PHP registers them (query, and a
 form body on a POST), every value, case and blanks ignored.
 
 **FP evidence:** the October and November domlogs of seven nodes: no request
@@ -1514,7 +1298,7 @@ terminal at `/?dark&term=1`, took commands as a POST form field:
 `curl -o … .php`, `echo <base64> | base64 -d > upgrade.php`,
 `touch -d '2025-07-10 20:39' g.php`. Rules 310-317 read the query only.
 
-**Matches**, on the decoded, lowercased args and body (`get_norm_ab`), a
+**Matches**, on the decoded, lowercased args and body, a
 command at a command position (a value start, after `;` `|` `&` a backtick
 `$(` or a newline, inside a JSON value or `sh -c '…'`), the verb optionally
 behind a `…bin/` path or up to three prefix words (`sudo`, `nohup`, `env`,
@@ -1564,7 +1348,7 @@ itself costs ~5-10 ms on 19-32 KB).
   `cp` / `mv` of a fetched file, a prefix outside the list.
 - PHP's own writers (`file_put_contents`): rules 404, 434 and 436 judge PHP.
 
-Tests: `scripts/tests/cfm_waf_shell_write_exec_test.lua`.
+Tests: cfm-edge's `modules/cfm_waf/tests` (`body.rs`, `fixtures/body_cfm.tsv`).
 
 ## Rule 338 — `rule_b64_nested` (a payload under a second base64 layer)
 
@@ -1603,8 +1387,8 @@ distinct commands that reached a site none matched a rule (312 to 317 know
 day of virgo's access log (1.74 M lines) held 15, all the attacker's. The rest
 (`?c=id`) have no marker a query rule could use.
 
-Tests for both: `scripts/tests/cfm_waf_nested_shell_test.lua`. Both are in shadow in
-cfm-edge's native engine (stage 1, engine 13, since 2026-12-27; the Lua decides).
+Both are cfm-edge's native engine's to answer (engine 13), with no Lua behind it. Tests: its
+`modules/cfm_waf/tests` (`requests.rs`, `query.rs`, `fixtures/body_cfm.tsv`).
 
 ## Rules 332 and 416 — PHP code in the query, a PHP file as the body
 
@@ -1669,7 +1453,8 @@ exclusions first: planned as a separate logonly rule (form fields, JSON string
 values, cookies). **Order:** runs late, beside 330, so a payload that also
 trips an armed block rule keeps that rule's headline.
 
-Tests: `scripts/tests/cfm_waf_php_code_args_test.lua`.
+Tests: `scripts/tests/cfm_waf_php_code_args_test.lua` (416); 332's are cfm-edge's
+(`modules/cfm_waf/tests/query.rs`).
 
 ### Rule 416 — `rule_php_file_body`
 
@@ -1691,7 +1476,7 @@ PHP file there while the old exclusion skipped it:
   them, PHP sees `, multipart/…`), and `multipart/form-data` without a
   `boundary`: 402 blocked these already (`UPLOAD_PHP_TAG`, it reads the
   first non-empty label), but only inside the first 2 KB of the
-  body (`max_scan_len`).
+  body.
 
 A real multipart body opens with its boundary, never with a PHP tag, so the
 check now runs on every body. Such a hit is tagged `_MULTIPART`
@@ -1708,9 +1493,7 @@ rule; the leg has no ban switch of its own. Zero hits also means no attack was s
 for the raw PHP file it stops, and because no real multipart body can open with a
 PHP tag. MULTIPART is the media type itself (`multipart/*`, as PHP cuts
 it at `;`, `,` or a blank), never a parameter: `application/octet-stream;
-x=multipart/` stays OCTET and blocks. The native engine's
-rule (`configs/cfm-waf.rules`, rev 2) dropped its multipart gate in the same
-change, so the shadow comparison stays like for like.
+x=multipart/` stays OCTET and blocks.
 
 **Why shaped this way.** It tests the body's first bytes, not its label, so
 relabelling the upload as a form does not help: a real form body opens with a
@@ -1729,357 +1512,102 @@ domain), since the Host is the client's.
 
 **FP evidence:** the access log holds no Content-Type or body; the dropper's
 footprint (a POST over 2 KB to a `*.php` with a `.php` name in its query)
-matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
+matched only one site in 7 days. The burn-in above was the measurement.
 
-**Source: the Lua decides; the native engine runs in shadow (stage 1, since
-2026-12-21).** cfm-edge's native WAF engine (`cfm edge waf on`, cfm-edge
-`NATIVE-WAF.md`) answers the same question from `configs/cfm-waf.rules`
-(its `php_file_start` check, the KIND only; the CT class stays the Lua's),
-and `cfm_waf.lua` compares: a disagreement is one `[cfm_waf]
-kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
-error log (at most 30 a minute per rule per worker, with its `request_id`), and every
-comparison is counted: one `[cfm_waf] kind=waf_parity_summary v=1 rule=416
-window=300 … compared= agree= differ= no_line= not_done= not_loaded= no_ffi=
-resumed= malformed= nr= both_hit= lua_only= native_only= past= lua_skipped=` line per
-worker per 5 minutes it saw any (zero disagreements with zero `compared` is no
-evidence, and neither is `agree` without `both_hit`: two misses agree too). A
-vhost that excludes 416 or runs `critical_only` compares nothing.
-`CFG.native_source` is the switch, per rule (`lua` / `shadow` / `native`); a hit
-counts only for a rule the worker's own set loaded (`cfm_waf_loaded_v1`),
-never on a challenge-resumed POST, and no line means the Lua's answer alone.
+**Source: cfm-edge's native engine alone (since 2026-12-29).** The rules on a body's bytes
+have no Lua any more: 401 to 405, 412, 414 to 417, 426, 431, 434 and 436 to 439, and 427, 428 and
+441 to 444 and 446, which never had one (`edge-native/0012-waf-body-rules`, with the Lua that went). The
+engine (`cfm edge waf`, on by default; cfm-edge `NATIVE-WAF.md`) runs them from
+`configs/cfm-waf.rules` while the body passes nginx, and says what it found in `$cfm_waf_hits`;
+`cfm_waf.lua` reads that line once a request (`native_now`, `native_hits`) and records a hit where
+the detector stood. 418 to 420, on `cfm_body`'s facts, are the engine's too, in its other call
+(below).
 
-**At `native` (stage 3) the engine is asked first.** No rule ships there yet. For a
-rule at `native`:
+- **How far each reads is fixed** in the rules file: 2 KB (402, 404, 431, 434, 436 to 439), 8 KB (403,
+  405), 16 KB of files (415), 32 KB (401, 414, 417, 444, 446), a file's first 64 bytes (412), all of it (426,
+  427, 428, 441 to 443). `max_scan_len` and `body_scan_budget` in `cfm_waf_config.lua` do not move
+  them, and the keys `php_webshell_*`, `script_obfuscation_*` and `upload_obfuscation_*` do nothing
+  any more: switch one off by its mode or an exclude.
+- **A part of a multipart body is what PHP makes of it.** A file that PHP does not store (an empty
+  or refused name, a part behind one whose header stops PHP) is no hit of 402's third leg, 412, 415 or
+  426, and no ban follows; a file sent without any `name=`, which PHP does store, is.
+- **What stays in Lua:** which requests (a POST with a body, 416 also a PUT or PATCH but to a WebDAV
+  target), the installer and code-editor endpoints, `/wp-admin/` for 404, 437 and 438, the Joomla
+  media pages for 414, the pages where 415 lets a chance match go ("Rule 415"), 416's
+  Content-Type class and the mode of its multipart leg, "417 only where 404 has said nothing",
+  "438 before 437", 439 recorded last, 418's tags that only log; and the modes, excludes, held bans
+  and the order. The engine reads every upload's zip, so a `414:ZIP_PHP` in
+  `$cfm_waf_hits` alone means nothing.
+- **The words of a reason.** The engine's tag has no byte of the request. For 401 and 414 the
+  Lua adds the file's name, for 415 its extension, asked of the engine on a hit only
+  (`upload_words` in `cfm_waf_native_request.lua`); a name it does not find is left out, an extension is then `-`. 403 and
+  405 have a bit for each signal, spelled out as before (`OBFUSCATED:<signals>:score=<n>`).
+- **No answer.** `nr=<ids>` in the line names the rules it could not run on this body. Where the
+  request brought that about, 614 and 420 speak (excluding 420 silences both: "Rule 420"); where it is ours, nobody does: the request passes
+  without them, `[cfm_waf] kind=waf_no_answer what=rules why=nr=…` is logged once a minute, and
+  `cfm edge check` warns (`docs/edge-health.md` check M). No line at all (`what=body`), a cfm-edge
+  without the engine and `cfm edge waf off` leave out every one of them.
+- **With `cfm edge body off`** (or `cfm_body` missing from the drop-in) the engine has the raw bytes
+  and no parts: 412, 415, 417 on a multipart body, 426, 418 to 420, 427, 441 and 443 do not run at all, 402 not for
+  a superglobal beside a short tag, and 401 not for a name that only PHP puts together. The others do.
 
-- **The engine calls the body clean:** that is the rule's answer, and its Lua does
-  not run. This is where the time is saved. One request in 64 (per rule and
-  worker) runs the Lua as well and is compared, so a later drift shows.
-- **The engine has a hit:** the Lua runs too, always, so every hit is compared. The
-  engine's answer decides (415: the Lua's, below). 401 and 414 keep the Lua's
-  words, which name the file, where both say the same kind.
-- **The engine has no answer** (any reason above), or the vhost's exclude or
-  `critical_only` drops the rule: the Lua alone, as before.
+**A POST put back after a challenge** never went through nginx's body filter, so
+`$cfm_waf_hits` and `$cfm_body_facts` know nothing of it, or speak of the body of the GET
+that carried it. `cfm.lua` hands the engine the stored body instead (`waf.native_replay`,
+cfm-edge's `cfm_waf_body_v1`, engine 16), and both lines are that call's: these rules
+and 418 to 420 answer for such a request as for any other. If the call fails they do not
+run on it (`what=body why=resumed`).
 
-A disagreement is logged as in shadow, with ` src=native` after the `request_id`. In
-the summary line `lua_skipped=` counts the clean answers the Lua was not run for,
-and `compared=` only the rest (every hit, the sample, and a few the engine called
-clean but found a match past the window for), so its `both_hit` /
-`native_only` are complete while `lua_only` is about 1/64 of what there was.
+**No rule has a Lua to go back to** (since 2026-12-29). `native_source` in
+`/etc/cfm/cfm_waf_config.lua`, which said by rule who decides, is ignored with a line in the edge
+log (`[cfm_waf] cfm_waf_config.lua: native_source ignored`). A rule is switched off by its mode or
+an exclude; the way back for all of them is the previous CFM package (`edge-native/0008`, `0010` to
+`0014` say how to bring one back). Before the Lua went, each rule ran beside it and every answer
+was compared: the night all of them went to the engine on the 8 nodes (2026-12-28, 00:22 to 09:20)
+had 3.9 M requests, 544,000 hits and no disagreement. Where the two could differ (an upload with a
+broken header, which no browser sends) a real PHP was asked: the engine missed no file that PHP
+stored (cfm-edge `modules/cfm_waf/tests/odd_uploads.rs`).
 
-**To try a rule at `native` on one node**, or take one back, set it in
-`/etc/cfm/cfm_waf_config.lua` and reload the edge ("Promoting a rule"). The table
-is read by rule: the others stay as shipped. `native_source = "lua"`
-(the word, not a table) takes every rule back to the Lua at once, and with it 426's
-reading past 32 KB. Anything it cannot use (another word, a rule without a twin)
-is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
+**The rules on a request** (`phase: request` in `configs/cfm-waf.rules`: its path, Host, other
+headers and query, the start of its body, who sends it, and `$cfm_body_facts`) would be 117 questions
+on every GET, so they are not asked as the rules above:
 
-- **437 and 438 move together:** one detector serves both, so its Lua is spared
-  only while both are at `native` and neither is disabled or excluded.
-- **Only with the shipped limits.** The engine reads and scores by the numbers in
-  `configs/cfm-waf.rules`. On a node whose `cfm_waf_config.lua` sets another
-  `max_scan_len`, `php_webshell_*`, `script_obfuscation_*` or
-  `upload_obfuscation_*` length or score, or whose `CFM_WAF_BODY_MAX_LEN` is not
-  32768, every rule at `native` stays in shadow and the Lua decides by that node's
-  numbers. The edge log says so at load: `[cfm_waf] native_source: N rule(s) at
-  native kept in shadow, the Lua decides: <limit>`. (The rules on a request, below, read
-  to other lengths: of these only `CFM_WAF_BODY_MAX_LEN` takes them all back.)
-
-```lua
-return {
-  native_source = { [434] = "native" },   -- lua | shadow | native
-}
-```
-
-For the fleet it is a code change: `CFG.native_source` and `nativeDecides`
-(`waf_native_rules_test.go`), which records the parity it moved on.
-
-**Rule 402 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** It
-needs an engine 2 (cfm-edge from 2026-12-24); on an older one the Lua is alone,
-as before. The leg that reads the uploaded files needs `cfm_body on`: without
-it a hit of another leg is still compared, and the rest is `nr=402`, so read
-agreement only where `cfm_body` is on. The engine reads the same 2 KB and the
-file parts its own scanner found. Only a request past 402's Content-Type gate
-counts as `compared`, and nothing is compared where 402 itself stands down
-(plugin uploads, FP case 14) or an earlier block rule ended the check. A
-disagreement line of 402 ends with `why=`, how the Lua read the request
-(numbers and fixed words, never the body; the fields are at
-`upload_content_why` in `cfm_waf_detectors.lua`), because some are expected:
-the Lua also reads file parts PHP never stores. cfm-edge's `NATIVE-WAF.md`,
-"Where the twins can disagree", lists those classes; `part:…,fn:empty` or
-`name:bad`, a part number above the host's `max_file_uploads`, `joined:1`,
-`ct:other` and `ctl1:empty` are their marks. Anything else is a bug and stops
-the promotion. 402's block and ban are unchanged.
-`scripts/tests/fixtures/waf_native_twins.tsv` holds the engine's answers the
-Lua twins are tested against, and the rules they are of.
-
-**Rule 415 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** It
-needs engine 3 (the first cfm-edge after 1.31.11-20261224.031015); on an older
-one the Lua is alone and `edge_health` lists 415 under `needs_newer_engine`. As
-for 402, it needs `cfm_body on`: without it 415 is always `nr=415`. What differs
-from 402:
-
-- **The tag is compared without the extension** (`UPLOAD_PHP_TAG_DEEP:jpg` is the
-  engine's `UPLOAD_PHP_TAG_DEEP`).
-- **`UPLOAD_PHP_TAG_CHANCE`** is the engine's name for a short tag that only
-  chance put in a binary file. The Lua lets such a match go on Roundcube's upload
-  and WordPress's media upload ("Rule 415"), and blocks everywhere else, where the
-  two agree. (Where the Lua blocks on code, `_CHANCE` is a disagreement. Where it
-  blocks on chance and the engine says code, the two agree, since the code may be
-  a later file's: agreement on ordinary uploads says nothing about the chance
-  test, only the two endpoints do.) Where it lets one go, the line and the
-  counts say so with the same word (`lua=UPLOAD_PHP_TAG_CHANCE`): `both_hit` then
-  means that both saw it, and the request goes through as before.
-- **Compared only where both read 16 KB.** A Content-Type that also names another
-  type with a larger budget, or an operator's `body_scan_budget.multipart`, is not
-  compared and not counted, nor is any request where `CFM_WAF_BODY_MAX_LEN` is
-  below 16384.
-- **415 runs late.** A request that 402 or another block rule stops first is
-  never compared.
-- **`why=`** (`upload_content_deep_why`) gives, for the first file with each opener,
-  `php:` / `short:` (code) / `chance:` / `jsp:` `<n>@<start>/<fn>/<name>`. Expected, beside 402's
-  classes (`empty`, `bad`, `ct:other`, `ctl1:empty`, `joined:1`, a high `<n>`): two hits
-  with another tag when there are two openers (the Lua goes file by file, the
-  engine opener by opener). Anything else is a bug.
-- **At `native` a hit is still the Lua's to decide.** A `_CHANCE` hit names one
-  file, and the Lua lets files go one by one on those two endpoints. The
-  engine's clean answer stands: with no opener in any file there is nothing to
-  let go.
-
-**Rule 434 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** Its
-five forms are five legs of `configs/cfm-waf.rules`, in the Lua's order, so both
-sides name the same one of a body with several. It needs engine 2 (any cfm-edge
-from 2026-12-24) and not `cfm_body`: both read the raw body's first 2 KB. It is
-compared wherever the detector runs: not on the known archive-upload endpoints,
-nor when the rule is `disabled`, excluded on the vhost, or under
-`critical_only`. No disagreement is expected; `why=`
-(`php_superglobal_callable_why`) gives the bytes the Lua had and where the first of
-each name stands (`get:` … `server:`), called or not. The exception is 437's and
-438's below: an override of `php_webshell_max_scan_len`.
-
-**Rules 431 and 436 are in shadow too (stage 1, since 2026-12-25; the
-Lua decides).** Each is one check of cfm-edge's engine 4, written for it
-(`php_char_pool`, `php_decode_chain`):
-an older cfm-edge (the builds up to 2026-12-24) leaves the two out, which is no
-fault ("A rule for a newer engine" below). They read what 434 reads and are compared where it is. No
-disagreement is expected, with the exception it has. `why=` gives the bytes the
-Lua had (`len:`) and, in the 2 KB, where the first of each thing stands:
-
-- 431 (`php_char_pool_why`): `idx:` a `$name[digits]`, `join:` two of them with a
-  dot between;
-- 436 (`php_decode_chain_why`): each decoder's first call, by its name.
-
-**Rules 403, 404, 405, 412, 417 and 439 are in shadow too (stage 1, since
-2026-12-25; the Lua decides).** The ones that score a body, or read it by the type
-it says it is. They need cfm-edge's engine 5; an older one leaves the six out,
-which is no fault ("A rule for a newer engine" below). 412 and 417's reading of a
-multipart body need `cfm_body on` (without it `nr=412` / `nr=417`). What differs
-from the ones above:
-
-- **403 and 405:** the engine's tag is a bit for each signal, and the line and the
-  hit have it spelled as the Lua's (`OBFUSCATED:<signals>:score=<n>`), so two
-  sides that saw other signals disagree even where both hit.
-- **417 is compared only where the Lua reads it:** not where 404 hit or has read the
-  whole body, nor on the known archive-upload endpoints (403 and 439 are not
-  compared there either). The tag on the lines is without `DEEP_`.
-- **412 with several files that hit** may name another one's tag: the Lua goes file
-  by file, the engine tag by tag. The Lua also cuts the body into parts with its
-  own patterns, the engine as PHP does: a part with an unusual header, or very many
-  parts, can give two answers, and so can 417's text fields.
-- **An operator's own scores and lengths** (`cfm_waf_config.lua`: `php_webshell_*`,
-  `script_obfuscation_*`, `upload_obfuscation_*`) or a `CFM_WAF_BODY_MAX_LEN` below
-  32 KB change the Lua's reading and not the engine's, whose are fixed: expected
-  lines.
-
-`why=` begins with `ct:`, the type the body says it is (`none`, `urlenc`, `json`, `xml`,
-`text`, `parts`, `other`; not for 412, which has 402's fields, nor 439), and `len:`.
-Then:
-
-- 404 (`php_webshell_body_why`) and 417 (`php_webshell_deep_why`): where the first of
-  each thing they score stands, in the text as decoded, so not a place in the body:
-  `php:`, `short:`, `get:` … `server:`, a call by its name (a method's or a
-  declaration's too), `inc:` / `inc1:` / `req:` / `req1:` (include and require, `1` the
-  `_once` ones, with a variable), a webshell's name. 417 on a multipart body: `fields:`
-  how many, `hit:` which one, and the places are in that field;
-- 403 (`upload_obfuscation_why`) and 405 (`script_obfuscation_why`): the first of each
-  decoder; `b64:` the length of the base64 run they measure, `chr:` / `hex:` how many;
-- 412 (`polyglot_upload_why`): 402's fields, then for the first file with each opener in
-  its first 64 bytes `php:` / `short:` / `script:` `<n>@<start>/<fn>/<ext>` (`img`: its
-  name ends as an image's);
-- 439 (`php_numeric_xor_why`): `run:` the longest run of its characters, as
-  `<length>@<start>`, and its `xor:`, `dot:`, `open:`.
-
-**Rules 401 and 414 are in shadow too (stage 1, since 2026-12-25; the Lua
-decides).** The names of an upload: a file's own (401), and those inside a zip (414).
-They need cfm-edge's engine 6; an older one leaves the two out, which is no fault.
-Without `cfm_body on` 401 has only what the raw body shows (a hit there is compared,
-the rest is `nr=401`).
-
-- **The kind of name is compared, not the name:** the engine says
-  `UPLOAD_FNAME_HTACCESS` or `ZIP_PHP`, and the line has the Lua's in the same words.
-  The hit itself (`WAF_UPLOAD_FNAME:UPLOAD_FNAME:.htaccess:<name>`) stays as it was.
-- **414 is compared only where the Lua reads it**, a Joomla asset upload. The engine
-  has no such gate and says `414:ZIP_PHP` of any plugin's zip: in `$cfm_waf_hits` that
-  alone means nothing.
-- **401 is not compared** on the known archive-upload endpoints, where the Lua does
-  not read it.
-- **What can differ:** only a name that no reading of the bytes finds and PHP's own
-  puts together (a header folded in the middle of one; `by:php` on the line). The
-  engine takes it as PHP stores the file, so the Lua alone may hit when
-  - the name has a slash (the engine has what stands behind the last one): `slash:1`;
-  - the part's name is empty, or PHP refuses it or one before it: `name:empty`,
-    `name:bad`;
-  - the part's headers go on past the first 32 KB: `head:cut`;
-  - the Content-Type only mentions `multipart/form-data`: `ct:other`.
-
-  A line inside a file that looks like the boundary, or one straight behind empty
-  content, is `nr=401`. A `CFM_WAF_BODY_MAX_LEN` other than 32 KB gives expected lines
-  for both rules.
-
-`why=` begins with 402's `ct:` to `joined:`. Then:
-
-- 401 (`upload_filename_why`): `names:` how many times the body says `filename`, and
-  for a hit `by:` which of the Lua's readings found it (`quoted`, `single`, `bare`,
-  `star`, `line`, `starline`, `php`), and the marks above. A `by:php` without one, or
-  any other `by:`, is no expected line;
-- 414 (`upload_archive_php_why`): `zip:` and `dir:`, how many local and central zip
-  headers the body has.
-
-**Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
-decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector
-("Rules 437 / 438"). They need engine 2, so any cfm-edge from 2026-12-24, and
-not `cfm_body`: the engine reads the raw body's first 2 KB, as the Lua does.
-What differs from 402:
-
-- **Each rule is compared with its own answer.** The Lua looks for base64 first
-  and gives a body with both openers to 438 alone. 437's line then compares what
-  437 would have said (the detector's second value), so such a body is no
-  disagreement. What is recorded is 438's hit, as before.
-- **Compared wherever the detector runs**, so not on `/wp-admin/` but for
-  `admin-ajax.php` / `admin-post.php`, whatever the mode is there; nor for a rule
-  that is `disabled`, excluded on the vhost, or under `critical_only`. A request
-  an earlier block rule stops never gets this far.
-- **No disagreement is expected.** `why=` (`php_encoded_opener_why`) gives the
-  bytes the Lua had and where the first `b64:` / `hex:` opener stands in the 2 KB (a
-  base64 one also where it is at no boundary). Any line is a bug, unless
-  `cfm_waf_config.lua` overrides `php_webshell_max_scan_len`: the Lua then reads
-  another length than the rule's fixed 2 KB (`head`).
-
-**The rules on a request are in shadow too (stage 1, since
-2026-12-26; the Lua decides).** They look at its path, its Host, its other headers:
-104, 202, 321, 336, 410, 411, 413, 602 and 612 need cfm-edge's engine 7 (cfm-edge
-`NATIVE-WAF-REQUEST.md`), 102, 103, 201, 308, 603, 604, 607 to 609, 613, 10012, 10023
-and 10032 its engine 8. The rules on its query, 101, 302, 306, 310, 312 to 317, 320, 332,
-335 and 801, need its engine 9. Those on its query and its body, 301, 303, 304, 305, 307,
-309, 318, 319, 322 to 328, 330, 331, 334, 601, 605, 606, 701 and 702 (since
-2026-12-27), need its engine 10: it is given the bytes of the body the Lua has (32 KB at
-most) and how many of them the Lua's shared text reads for that Content-Type. Those on the
-request as a whole (which screen, endpoint or field it is about), 329, 333, 440, 530,
-10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037, 10042
-and 10043 (since 2026-12-27), need its engine 11, which reads the fields as PHP registers
-them (`php_request_fields`' twin) and is told when the body was not read, or is asked about
-later. Those on uploads, on how PHP reads a multipart body and on Magento, 10001 to 10003,
-10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038 to 10041 and 10044
-(since 2026-12-27), need its engine 12, which is also told when a body has no length. 338,
-339 and 10045 (since 2026-12-27) need its engine 13; 337, 418, 419, 420, 501, 502, 510, 511,
-512 and 531 (since 2026-12-27) its engine 14, which is also told who the client is and what
-`$cfm_body_facts` says. 701 needs its engine 15 since it was narrowed (FP case 15). An older one leaves them out, which is no
-fault, and a cfm-edge without the call is not asked. They run on every request, so they
-are not asked as the rules above:
-
-- **One call for all of them**, where `waf.check` starts (`cfm_waf_native_request.lua`),
-  and never a word in `$cfm_waf_hits`. The answer is nearly always "none of them hit".
-- **One comparison, at the check's end**, with what each Lua detector said when its turn
-  came. A detector that did not run (its rule `disabled`, or an earlier block rule ended
-  the check) is not compared: a hit of the engine is then counted under `not_run`. A
-  vhost's exclude and `critical_only` do not keep the detector from running, so those
-  are compared; but an exclude of 604 switches 613 off too.
-- **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
-  (410 and 413 with the file's name, 201 with its score) and `why=`: the User-Agent (201,
-  202, 336, 411 with the Content-Length, 612 with the Accept, 10023 with the
-  Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608),
-  the path as it was sent, without the query (103, 10026), where the request
-  came from (530: the Referer and the User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10035, 10038, 10039, 10042,
-  10043, 338, 10045), and for 10045 the Accept and whether a Joomla session or login cookie
-  is there.
-  Never the header 308 or 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
-  The rules on the query have no `why=`: nginx's own error line ends with the request line.
-  Nor do those on the body: nothing of a body is written.
-- **The counts are one line for all of them**, per worker, for each 5 minutes in which it
-  asked (written when it asks again after them, so the last one is lost at a reload):
-
-  ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=116 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 spared=0 r104=3/0/0/0/0/0 …
-  ```
-
-  `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
-  that did not run is in it too, and `off=` names the rules that are not compared: they are
-  `disabled` (613 also where 604 is, 333 where 329 is; 312 to 317 are one detector, which runs at any mode, so
-  they are always compared), or the node sets another `uri_scan_len` than 8192 (101, 103, 302,
-  306, 320, 332, 335, 531, and most of those on the request as a whole) or another `max_scan_len`
-  than 2048 (306, 310, 312 to 317, 335, 801, 10005, 10006, 10008, 10009, 510 to 512; the
-  rules on the body by either), the lengths the engine reads; for 10030 also another
-  `body_scan_budget.json` than 32768. Only a
-  rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
-  `agree/other_tag/lua_only/native_only/nr/not_run`. `more_headers=`: more header lines
-  than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.
-  A line `kind=waf_request_off` instead: the first build of engine 7, which cannot say
-  what it loaded. Nothing is compared until cfm-edge is updated.
-- **The rules that count** (501, 512 and a HEAD of 502): the engine says that a request
-  counts and as what, and that is what `r<id>=` compares, not the verdict. The engine also
-  keeps a count of its own, beside the Lua's: `n501=<same>/<other>/<over>/<over there>/<none>`
-  says how often the two counts were the same number or another; how often the Lua's was at the
-  rule's threshold, and the engine's; and how often the engine did not count. `other` is no
-  fault: the two windows end some milliseconds apart, and with a client that never pauses they
-  stay apart, so most of its requests can be `other`. **What to look at:** over a day the third
-  and the fourth are about the same, and the fifth is 0. The Lua's count alone decides.
-- **At `native` (stage 3; none ships there yet) a clean answer spares the Lua.** Set as
-  above, by rule; `lua` (or the word for all of them) switches the comparison off. It is
-  simpler than for the rules on an upload:
-  - The engine answers for all of its rules at once. If **nothing hit** and none was "not
-    reported", the Lua of the rules at `native` does not run. One such request in 64, per
-    worker, runs it all the same and is compared. `spared=` in the summary line counts the
-    requests on which it did not run.
-  - On **anything else** (a hit of any rule, a rule not reported, more header lines than the
-    WAF reads, an error, no engine) every rule's Lua runs and **decides**. So the engine
-    alone never blocks: a hit only it has is a `native_only` line with ` src=native`, and
-    nothing more. Modes, excludes, bans and alerts are as they were.
-  - The body burn-in's second pass does not ask the engine, so there the Lua runs too.
-  - A rule at `native` **keeps its Lua** where the engine did not load it or is not there
-    to ask (an older cfm-edge), where the node
-    reads to another length (`off=`, below), and where one detector answers for several
-    rules and not all of them are at `native`: 312 to 317, 329 and 333, 410 and 413, 510 and
-    511, 10011 and 10042, 10018 and 10020, 10034 and 10035, 10039 and 10041. Each worker says
-    which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids>`.
-    With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow.
-  - `lua_only` of a rule at `native` is what the 64th requests saw, and those on which
-    another rule hit: about 1/64 of what there was.
+- **One call for all of them**, where `waf.check` starts (`cfm_waf_native_request.lua`, cfm-edge
+  `NATIVE-WAF-REQUEST.md`), and never a word in `$cfm_waf_hits`. The answer is nearly always "none of
+  them hit". `waf.check` records a hit where the rule stands in its order, in the words of
+  the log (`RULES` in that file); modes, `modes` by tag, excludes and held bans are its own.
+- **How far they read is the engine's**, whatever `max_scan_len` says: mostly 8 KB of a
+  path or a query, 2 KB for the rules on single parameters, and of a body as far as `body_scan_budget`
+  says for its type. Some read a query or a body to 2 KB, some all of it whatever the budget (304, 326,
+  338, 440, 601, and the CVE rules but for 10011's and 10030's marks): "Behaviour kept and changed"
+  in `edge-native/0011-waf-query-body-rules` and `0013-waf-cve-rules`. Of a value that goes into
+  an evidence line (10034, 10036) it gives 128 bytes.
+- **The rules that count** (501, 512 and a HEAD of 502): the engine says that a request counts and
+  as what, and keeps the count (`cfm_waf_rate_v1`), one memory for the node's workers, which a reload
+  keeps and a restart or a binary upgrade begins anew. How long a window is and how many are too
+  many is `cfm_waf.lua`'s config, the client's key `cfm_selfip.count_key`. "Rule 501" and "XML-RPC
+  rules" say more. A request that could not be counted passes, and is counted as `request` below.
+- **No answer.** Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
+  load a rule or could not answer, the request passes without that rule: `edge_health` check M
+  warns, `[cfm_waf] kind=waf_no_answer what=<rules|request|gave_up>` says why once a minute, and a
+  worker says at its first request what it has: `[cfm_waf] kind=waf_request_native rules=<how many>
+  not_run=<ids, or ->`. Where the request itself brought it about, rule 614 challenges it.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
   files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
   addresses are Jetpack's (510 to 512). Such
-  hits of the engine are dropped before they are compared. 308 and 321 go through the
-  headers in no fixed order, so of two that match the two sides may name one each: only
-  that both hit is compared (328's headers the same, but a tag that may challenge never
-  counts as one that stays logonly). 330's hit by someone logged in, on
-  a CMS's admin pages or from the site's own pages (`xss_body_own_client`), 333's on WP All
-  Import's upload (`is_wp_all_import_upload`) and 701's `ftp://` under `/wp-admin/` are dropped too. For 307 the
-  tag ends with `+EXTERNAL` where the entity is from elsewhere, without which its block is
-  a challenge: the two sides must agree on that too.
+  hits of the engine are dropped before they are recorded. 330's hit by someone logged in, on
+  a CMS's admin pages or from the site's own pages (`xss_body_own_client`) and 701's `ftp://` under
+  `/wp-admin/` are dropped too. For 307 the
+  engine says apart whether the entity is from elsewhere, without which its block is
+  a challenge.
 
-No disagreement is expected: any line is a bug.
-
-Tokens the engine writes since version 2:
-
-- `nr=<id>,…` names the rules whose input the engine did not have on this
-  request. The Lua decides those, and only those (`nr=` in the summary).
-- `past=1` marks a match past the 32 KB the Lua reads. For 416 and 402 it is
-  counted (`past=`) and never taken for a hit of the rule: the rule's ban
-  would be armed by bytes its Lua twin never saw. Rule 426 is made for it: the
-  match is its own hit.
+In `$cfm_waf_hits`, `nr=<id>,…` names the rules whose input the engine did not have on this
+request, and `past=1` marks a match past the first 32 KB: a hit only of the rules made to read so
+far (426 to 428, 441 to 443).
 
 **A rule for a newer engine is not a fault.** `configs/cfm-waf.rules` may
 carry a rule whose `engine_min` is above the node's engine; the engine leaves
-it out and the Lua decides it (426: within the first 32 KB, the rest is not
-read). `cfm edge waf on` and `edge_health` check M
+it out, and it does not run there. `cfm edge waf on` and `edge_health` check M
 (`waf-native-rules`, `docs/edge-health.md`) decide that from CFM's own file
 (`internal/edgewaf`), never from the reason the engine prints: every rule with
 `engine_min` at most the engine's must be loaded, any other may be missing.
@@ -2095,14 +1623,9 @@ files of its first 16 KB or so. PHP is not here: 402, 415 and 418 read it.
 It is the first rule cfm-edge's native engine reads **whole** (`scope: whole`
 in `configs/cfm-waf.rules`, engine 2):
 
-- **In the first 32 KB the Lua decides** (`detect_upload_content_whole`), and
-  the engine's answer is compared as for 402 (`kind=waf_parity rule=426`).
-- **Past it only the engine reads.** Its match is the hit, tagged `_PAST`. That
-  needs `cfm edge waf on` and `cfm_body on`; without them, on an older
-  cfm-edge, or on a challenge-resumed POST, the rest of the file is not read,
-  and nothing says so but the `no_line=` / `not_loaded=` / `nr=` / `resumed=`
-  counts of the summary line. `native_source[426] = "lua"` switches that part
-  off (in `cfm_waf_config.lua`; the other rules stay as shipped).
+- A match past the first 32 KB is tagged `_PAST`.
+- It needs `cfm edge waf on` and `cfm_body on`; without them there is no such rule (`cfm edge
+  check` says so).
 - A body the WAF does not read at all (a large upload on a location that
   streams it to the origin, off the script and admin paths) is not checked by
   426 either, and no count shows it.
@@ -2111,58 +1634,122 @@ in `configs/cfm-waf.rules`, engine 2):
   per client).
 - It stands down on the installer and editor endpoints, like 402. A rule that
   blocks first ends the check, so what 402 and 415 block does not show here.
-- A disagreement line ends with `why=` (`upload_content_whole_why`). Expected,
-  and only ever the Lua alone or another tag: a part without a filename
-  (`…/empty/…`), a name PHP refuses or a file after one (`…/bad/…`), an archive
-  under a name that is no script's (`…/arc`: `.zip`, and `.docx` or `.jar` too),
-  which the engine skips. Anything else is a bug.
+- An archive under a name that is no script's (`.zip`, and `.docx` or `.jar` too) is not read.
 
 **Before a promotion to `block`:** read the hits, and decide the ban in the same
 change (`HoldAutoblock`; 402 arms the family,
-`TestNativeWAFRules_WholeRulesAreHeld` fails otherwise), and whether 426 joins
-`BURNIN_ENFORCE_IDS`. A quiet summary says little of the JSP leg: 415 ends the
+`TestNativeWAFRules_WholeRulesAreHeld` fails otherwise). A quiet summary says little of the JSP leg: 415 ends the
 check first on most of the 32 KB. `<jsp:` is five bytes
 in any case, so chance finds one in about 140 GB of random bytes (compressed
 images, video). A `_PAST` hit on a real photo or video is that, and at `block`
 the JSP leg needs longer words or fewer file classes.
 
+### Rules 427 and 428 — `rule_padded_field`, `rule_padded_body`
+
+`WAF_PADDED:<kind>[_PAST]`, **`logonly`** since 2026-12-28. The plain words of other rules,
+looked for in the whole of a POST body that the WAF reads ("Which request bodies the WAF
+reads"), but on the installer and editor endpoints, like 402. 301, 309 and 328 read its first
+8 KB in a form, 16 in multipart and 32 in JSON (`body_scan_budget`), 322 to 325 and 327 its
+first 2, so text in front of an attack took it out of their sight.
+
+- **427** reads each text field of a form, decoded as PHP does. **428** reads a body that is
+  JSON, XML, text or says no type, as it was sent, so it looks for JSON's spellings too
+  (`\"`, `\/`; not `\u002f`). Neither reads uploaded files (402, 415, 418 and 426 do), a field's
+  name, or a body of any other type.
+- **The kinds:** `SHELL`, `PERSIST`, `FETCH` and `MINER` (the words of 322 to 325 and 327),
+  `SQL` (309's, and a few of 301's), `LOOKUP` (328's), `READ` (`php://filter`, `/etc/passwd`
+  and their like), and since 2026-12-29 `SQLI` (more of 301's) and `XSS` (330's). 427 and 428 have the same
+  words (`TestNativeWAFRules_PaddedWords`). `WIDE:<ids>` is another thing: "A longer body, asked about twice".
+- **`SQLI` and `XSS` count only past the first 32 KB**, which 301 and 330 read ("A longer body, asked about
+  twice"), and `XSS` not from whom 330 lets post markup (a logged-in user, an admin page, the site's own page).
+- **`_PAST`** is a match past the first 32 KB. In them the engine tells
+  the first match alone, and it is no hit where a rule that knows the word has hit: 322 to 325
+  and 327; 301, 309, 319 and 334; 328; 305, 307 and 701 (`PADDED_OWNERS`).
+- **They need the engine to have read the body**: with
+  `cfm edge waf off`, on an older cfm-edge, or for 427 without `cfm_body on` there is no
+  such rule.
+- A `[cfm_waf] evidence rule=427` line says what and where: `tag=<kind> o=<offset> part=<field>`.
+- What it costs is in cfm-edge's `BENCHMARKS.md`: about 2 µs on a login, 20 on a 4 KB form.
+
+**Before a promotion:** read who sends the hits. An article about Linux or SQL, a saved
+snippet and a support ticket have these words too, and a long page is what goes past 32 KB.
+The family is its own so that its ban is decided apart; hold it (`hold`) at first.
+
+### Rules 441 to 443 — `rule_b64_deep_field`, `rule_b64_deep_body`, `rule_b64_deep_file`
+
+`WAF_B64_INJECT:DEEP_<kind>[_PAST]` in base64, `DEEP2_<kind>[_PAST]` in base64 twice over.
+**`logonly`** since 2026-12-28. 304 opens one layer and 338 two, of the start of a body; these
+open both in all of it, however large (cfm-edge `NATIVE-WAF.md`, "Engine 17").
+
+- **441** reads a form's fields, **442** a JSON, XML or text body (JSON's escapes undone), **443**
+  uploaded files (not inside archives).
+- **The kinds:** `PHP` (an opener, `eval(`, `$_POST[`, `base64_decode(` and their like) and 427's;
+  443 has `PHP`, `SHELL`, `PERSIST`, `FETCH` and `MINER` (`TestNativeWAFRules_DeepWords`).
+- **Where the base64 may stand:** a whole value, also with characters in it that PHP's
+  `base64_decode` skips (of files, one that is text); a string in code; a `data:` URI; folded
+  lines; the URL's alphabet.
+- As 427 and 428: no Lua behind them, the first match in the first 32 KB alone is told (and is
+  no hit where 304 or 338 has hit), `_PAST` behind it, an evidence line with `tag=` and `o=`.
+- **Not covered:** a third layer, another encoding between or around (`gzdeflate`, `str_rot13`,
+  a key), junk in base64 in the middle of a value.
+
+**Before a promotion** read who sends them: page builders and snippet plugins save PHP or
+settings in base64, optimisers `data:` scripts with `eval(` in them, a saved mail or an export
+carries what it quotes. The family is a high-risk one: at any challenge tier a cleared
+visitor's hit is a 403. A block would be the
+family's first and arm its ban: hold it (`hold`).
+
+### Rule 444 — `rule_php_hidden_deep`
+
+`WAF_PHP_HIDDEN:<tag>`, **`logonly`** since 2026-12-29. 431, 434 and 436 to 439 read the first
+2 KB of a POST body; this looks for the same shapes, under the same tags, in its first 32 KB
+(`TestNativeWAFRules_HiddenDeep` keeps the two alike), and in a form's decoded text (`FORM_<shape>`). It is there to say what they would find
+if they read as far as 417 does, before they do.
+
+- **No hit** where one of the six has recorded one, where a rule has blocked, where the rule whose shape it
+  is does not look (the installer and code-editor endpoints; `/wp-admin/` for 437, and for 438 but
+  on `admin-ajax.php` and `admin-post.php`), or where that rule is switched off or excluded.
+- It tells one shape a request, the first of its legs that matches: 434's, 431's, 436's, 439's, a form's, 438's, 437's
+  (the openers last, for `/wp-admin/` may send those). A shape in the first 2 KB that its rule let go hides a later one.
+- A `[cfm_waf] evidence rule=444` line says whose shape it was and how much of the body was there:
+  `for=<rule> tag=<tag> len=<bytes>`.
+- It stands behind every other rule on a body in the rules file, so what it costs comes out of no other rule's share.
+  A family of its own: 431's is armed, and 427's would share its push window.
+- **What it costs:** nothing on a GET, a login or a small form, 0.07 to 0.15 ms on a photo (cfm-edge `BENCHMARKS.md`).
+
+**What comes next:** hits of a rule's shape without a visitor among them, and that rule's `head` in
+`configs/cfm-waf.rules` goes to 32768 and its leg here away. A forum, a support ticket or a snippet
+may hold PHP further down than 2 KB: read who sent it first.
+
 ### Rule 417 — `rule_php_webshell_body_deep`
 
 Reason `WAF_PHP_WEBSHELL_BODY:DEEP_<404's tag>`, **`block`** since
 2026-11-24, its ban held per rule (`HoldAutoblock`, `RULE_417 = 0`). 404 scores PHP in
-a textual POST body over its first 2 KB only (`php_webshell_max_scan_len`).
+a textual POST body over its first 2 KB only.
 Two compromises passed beyond it: a plugin-editor save with an eval of a
 request header at line 32 (apolymanseisantoniou.gr, orion, 2026-11-15), and a
 file manager saving a shell whose comment header fills the first 2 KB
 (zerooneoliveoil.gr, rigel, 2026-11-17).
 
-**Matches:** 404's scorer over the whole body the edge read
-(`php_webshell_deep_scan_len`, 32 KB = `waf_body_max_len`), only when 404
-scored nothing, and only after a cheap raw check finds a scorer marker
-(`PHP_SCORE_MARKERS`) or an escape that may decode to one (`%3C`, `%3F`,
+**Matches:** 404's scorer over the first 32 KB of the body, a hit only where 404
+scored nothing, and only after a cheap raw check finds a scorer marker or an escape that may decode to one (`%3C`, `%3F`,
 `%24`, `%5F`, `%25`, `\u00`; not `%20` / `%2F` / `%3D`, which are in nearly
 every form). It also scores each multipart text field alone, as PHP hands it
 over (file parts stay 402 / 415's), and decodes a JSON body's `\u00XX` / `\/`
-escapes as `json_decode` does (404's head pass does not). A body within 2 KB
-is read only where 404 could not read it as PHP gets it, or when 404 is off.
-With `php_webshell_min_score` below 5 the raw check is off. **Residual:** a
+escapes as `json_decode` does (404's head pass does not). **Residual:** a
 score of 5 without `<?` / `$_` needs a callable or webshell name, and one
 spelled with %-encoded letters is not read.
 
 The same reviews fixed 404: it reads a body's media type as PHP does (an
 urlencoded body with `multipart/form-data` in a Content-Type parameter was
 read by neither rule), and its early-out admits `assert` / `popen` /
-`proc_open`. cfm-edge's native engine answers 404 and 417 too, in shadow: "Rules
-403, 404, 405, 412, 417 and 439 are in shadow too", under rule 416.
+`proc_open`. Both are cfm-edge's native engine's ("Source" under rule 416).
 
 **Order.** Runs late, after every armed block rule (a held block evaluated
 earlier would end the check before an armed rule's ban) and after the logonly
 body rules (at step 15 it took the headline and the push from 331 on a
 `wget || curl` dropper).
 
-**Cost.** ~0.17 ms on a 20 KB form with no marker; nothing on a short body
-404 already read; ~+0.4 ms on a 30 KB post with HTML; ~+5 ms on a 30 KB PHP
-file saved through an editor (rare).
 
 **Promotion (2026-11-24).** Logonly for a 7-day fleet burn-in on 8 nodes: 5
 hits, every one an attacker, 0 false positives:
@@ -2263,7 +1850,8 @@ a call next to a superglobal (2026-12-17 review). Both read cfm-edge's body fact
 body, multipart and urlencoded as PHP reads them, with the parts, their names,
 extensions, declared types, the class their bytes are, `~mm` and the markers in
 each. cfm.lua reads the line once the body is read (the module finishes it at
-the body's last buffer) and parses it (`cfm_waf_detectors.parse_body_facts`).
+the body's last buffer) and hands it to the native engine, which has the two rules (and 420) alone
+since 2026-12-29 (`modules/cfm_waf/src/facts.rs`; `edge-native/0012-waf-body-rules`).
 No line (an edge without the module, `cfm edge body off`, a body not read) is
 "not reported": both rules stand down, never read it as clean.
 
@@ -2272,7 +1860,9 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   counts when it holds PHP context, or a call next to a request superglobal
   (narrowed 2026-12-16, tag `…_SG_…`):
   - PHP context: `<?php`, `<?=`, the verified short tag `<?` (`php_short`), a
-    webshell's name;
+    webshell's name (`b374k` in content only as a word, no `[A-Za-z0-9+/_-]`
+    on either side, since the cfm-edge after 2026-12-29: five characters stood by
+    chance in 1.5 % of files with 4 MB of base64, and each was a 403);
   - a call: `eval(`, `system(`, `move_uploaded_file`, `php://`, …;
   - a superglobal: `$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`, `$_SERVER`,
     `$_FILES`, `$GLOBALS` (`sg_*`).
@@ -2280,7 +1870,9 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   A bare `eval(` in an article is neither. With no listed part to name and
   `hidden>0` on the line (cfm-edge #68: a part with evidence that did not
   fit in the 4 KB line, normally not one of the files PHP reads), the tag is
-  `FACTS_HIDDEN` (2026-12-18; `docs/edge-body-facts.md`). Weak and noisy by
+  `FACTS_HIDDEN` (2026-12-18; `docs/edge-body-facts.md`).
+  `FACTS_EARLY_<MARKER>_FILE` (cfm-edge's engine 19) is PHP context in a file with no marker past the window: what
+  `cfm_body` found there and 402 and 415, which run first, let through. It only logs. Weak and noisy by
   design (any marker past 32 KB, any evidence hidden): a measurement, and it
   stays logonly even if 418 is promoted. `php_short` and `sg_*` come with
   cfm-edge's parser of 2026-12-16 (cfm-edge #61). On an older cfm-edge the
@@ -2291,8 +1883,7 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
 
   **Code editors (2026-12-19).** A field that only an authenticated editor's
   save reads, on that editor's own path, does not count; PHP in any other
-  part of the same body still does (`BF_PAST_EDITOR_FIELDS`,
-  `cfm_waf_detectors.lua`):
+  part of the same body still does (cfm-edge `facts.rs`):
   - WordPress's theme / plugin file editor: `newcontent` on
     `/wp-admin/admin-ajax.php` (its `edit-theme-plugin-file` save),
     `theme-editor.php` and `plugin-editor.php`;
@@ -2359,16 +1950,30 @@ PNG / WebP of 0.1–3 MB, through `async-upload.php` and
 `/wp-json/wp/v2/media`) and in an app's own 1.5 MB binary deploy upload,
 never in an attack.
 
-**Simulation (2026-12-16).** `scripts/waf_corpus/body_facts_corpus.lua`
-writes 15 attacks and 11 benign bodies of the shapes the facts are for, and
-`run.lua --facts-bin` sends each whole body through cfm-edge's own parser
-(`modules/cfm_body`, `cargo build --release --example facts`) and the
-WAF, as the edge does:
+**A short tag alone in PostScript or uuencoded text is no evidence either** (2026-12-29).
+The images in an `.eps`, `.ps` or old `.ai` file are often ASCII85, whose alphabet
+(`!` to `u`) has `<`, `?` and `=`; uuencode's has them too. Measured on random bytes, per MB:
 
-```bash
-luajit scripts/waf_corpus/body_facts_corpus.lua /tmp/bfc
-luajit scripts/waf_corpus/run.lua --facts-bin <cfm-edge>/modules/cfm_body/target/release/examples/facts --out /tmp/bf.tsv /tmp/bfc
-```
+| | `<?=` | `<?=` that PHP follows | `php_short` |
+|---|---|---|---|
+| ASCII85 | 1.6 | 0.10 | 0.11 |
+| uuencode | 3.7 | 0.23 | up to 0.38 |
+
+So 418 refused four in five ASCII85 files of 1 MB, and with the verified form only it would
+still refuse one in five. cfm-edge now gives them classes of their own, `ps` and `uu`, and
+there `<?=` and the short tag count only next to a call or a superglobal. Everything else
+counts alone, as before.
+- **Which files:** an uploaded file whose first line and extension both say PostScript or
+  uuencode, with no script extension in its name. Every other file, a form field and a raw
+  body keep the class `text` and its rules.
+- **What is left:** per MB, so it grows with the file: about one file of 1 MB in 200, one of 20 MB in ten.
+- **The fleet:** no such upload and no `PAST_PHP_ECHO_FILE` hit. `body_facts.log` of the 8 nodes, 2026-12-22 to 12-29,
+  14.4 M bodies; 418's hits in `cfm.waf.log` since 2026-12-16. The class
+  is in `body_facts.log`, so the next reading can count them.
+
+**Simulation (2026-12-16).** 15 attacks and 11 benign bodies of the shapes the facts are for,
+each whole body through cfm-edge's own parser and the WAF, as the edge does
+(`body_facts_corpus.lua`, now in `edge-native/0012-waf-body-rules/original/scripts`):
 
 - **9 of the 15 attacks only 418 / 419 see.** The Lua rules read 32 KB and
   miss them all:
@@ -2391,7 +1996,7 @@ luajit scripts/waf_corpus/run.lua --facts-bin <cfm-edge>/modules/cfm_body/target
   editor hits had markers past it).
 - **Prefilter misses:** none. Every attack's facts held a marker.
 
-**Replay of the fleet's facts (2026-12-17).** `replay_body_facts.lua` (below)
+**Replay of the fleet's facts (2026-12-17).** The replay tool of then (below: its successor)
 ran both rules over every body the 8 nodes' `body_facts.log` held.
 
 - **The whole log, 3.13 M bodies since 14–16 Dec.** The false hits were:
@@ -2455,7 +2060,10 @@ the facts list, and 418 / 419 judge the listed ones; so the body is refused.
   a random boundary, which no file holds. A home-made client with a fixed one
   (of any length, such as one copied from an example) that uploads a text
   quoting its own requests, indented or as a patch, would hit it; an exclude of
-  420 on that path is the remedy.
+  420 is the remedy, on that path only. What goes with it: of such a body the engine cannot say
+  what 401, 402, 412, 415, 417 and 426 ask unless one of them hits all the same, 614 is silent where
+  420 is excluded or disabled, and no Lua looks any more. The edge log has a line
+  (`evidence rule=614 … tag=BODY rules=<ids> let_go=420`).
 - It blocks without a burn-in (CLAUDE.md §6): the marker is the evasion
   itself, not a shape ordinary requests share. Read its hits after the first
   days all the same (`cfm.waf.log`, rule 420).
@@ -2465,20 +2073,17 @@ the facts list, and 418 / 419 judge the listed ones; so the body is refused.
 
 ### Replaying the body facts
 
-To measure a body-facts rule change on everything a node has seen, run the
-WAF over its `body_facts.log` (read-only; the node's own Lua modules):
+To measure a change of 418, 419 or 420 on everything a node has seen, ask cfm-edge's engine about
+its `body_facts.log` (read-only), from a checkout of cfm-edge:
 
 ```bash
-zcat -f /var/log/cfm-edge/body_facts.log* | \
-  luajit scripts/waf_corpus/replay_body_facts.lua --lua /var/lib/cfm/lua \
+cd modules/cfm_waf && ssh <node> 'zcat -f /var/log/cfm-edge/body_facts.log*' | \
+  cargo run --locked --release --example facts_replay -- <cfm>/configs/cfm-waf.rules \
     --since 2026-12-17T02:45 --skip-ip <your test address> > /tmp/hits.tsv
 ```
 
-On a node without `luajit` use cfm-edge's own build of it:
-`/usr/lib/cfm-edge/luajit/bin/luajit-2.1.*`. To try a change before it ships,
-point `--lua` at a checkout's `configs/lua`. The tool prints one TSV line per
-418 / 419 / 420 hit (rule, reason, method, path, time, facts) and a summary on
-stderr.
+It prints one TSV line per hit (rule, tag, method, path, time, facts) and a summary on stderr. (CFM's
+`replay_body_facts.lua`, which ran the Lua rules, did the readings above; it went with them.)
 
 It differs from the live WAF:
 - it cannot see `cfm.lua`'s gates before the WAF, so a body the edge did not
@@ -2487,25 +2092,16 @@ It differs from the live WAF:
   subdomains;
 - it passes the logged URI as written, where the edge passes the normalised
   one;
-- as at the edge, a rule that blocks first ends the check, so a body another
-  rule already blocks does not show among 418 / 419's hits.
+- it does not know what CFM does with a hit: of 418's only `PAST_…_FILE` without `_SG_` blocks, none
+  counts on an installer's page, and another rule may have stopped the request first.
 
 So read a hit as "the rule would match", and compare with `cfm.waf.log`. A
-line it could not read is counted (`malformed=`, `unparsed=`), never dropped
+line it could not read is counted (`malformed=`), never dropped
 silently. `cut=` and `hidden=` in the summary count the lines whose facts are
 incomplete (an older cfm-edge's cut line; parts with evidence a cfm-edge
-from #68 could not list), and a line with `hidden>0` is a candidate even
-without a visible marker.
+from #68 could not list).
 Use `--since` for the time the node got the cfm-edge parser you measure:
 older lines were written by an older parser.
-
-**Pre-filter measurement.** cfm.lua logs `[cfm] body_facts_prefilter_miss
-waf_rule_id=<id>` (WARN, once a minute per rule) when a body-PHP rule
-(`BODY_FACTS_PREFILTER_RULES`: 402, 404, 412, 415, 416, 417, 437,
-438) hits a body whose facts hold no marker at all: what skipping the Lua body
-scan on clean facts would miss. Off with `body_facts_prefilter_log = false`.
-The plan of record for moving the body scan into the module is
-`docs/ROADMAP.md` §9f.
 
 ### Fleet read of 702, 10029 and 415 (2026-11-17, 14 days, 8 nodes)
 
@@ -2532,7 +2128,7 @@ IP across vhosts: `auth_burst_threshold` (8) in `auth_window_sec` (20 s), then
 the rule's mode.
 
 **Counts** a POST to a login endpoint whose body carries a password field,
-read as PHP reads it (`php_request_fields`): WordPress `wp-login.php` `pwd`;
+read as PHP reads it: WordPress `wp-login.php` `pwd`;
 Drupal `/user/login` `pass`; Joomla `/administrator/index.php` `passwd`;
 OpenCart `/admin/index.php` and custom `…/login` forms `password` / `pass` /
 `pwd` / `passwd`; Magento `login[username]` + `login[password]` (on those, or
@@ -2626,8 +2222,8 @@ catch-all page), although such files do sit in docroots (a WordPress plugin's
 `next.config.js`). A `.js` one used to reach the origin uninspected: the
 static-asset locations of `cfm-edge.conf` (css, js, fonts, images, maps) skip
 cfm.lua. Their regex now leaves these names to cfm.lua with a negative
-lookahead built from the detector's `SECRET_BUILD_CONFIG_STEMS`, and
-`cfm_waf_secret_file_test.lua` fails when the two lists differ. A read
+lookahead that holds the names of that leg of the rule, and
+`TestNativeWAFRules_104BuildConfig` fails when the two lists differ. A read
 (GET / HEAD / OPTIONS) of every other `.js` stays on the static path, out of
 every rule's reach. Any other method does not (2026-12-22): a site that
 rewrites unknown files to index.php runs PHP for `POST /x.js`, so the static
@@ -2695,7 +2291,7 @@ there too). That day a GCP sweep reached PHP with thousands of these names
 on every node, the first request per address served by the origin.
 
 `block` since 2026-12-20: an edge 403 for that request only, with the ban
-held per rule (`HoldAutoblock: true` on the Go entry, `RULE_104 = 0`): the
+held per rule (`"hold": true`, `RULE_104 = 0`): the
 sweeps rotate addresses faster than a per-address ban helps, and the malpath
 challenge and its escalation stay what bans. `RULE_104 = 1` arms the 6h nft
 ban. It runs late, after the held rules, so the promotion moved nothing else.
@@ -2705,7 +2301,7 @@ pass the decoded `ngx.var.uri`, query excluded, and a `/cpsess<N>/` path
 
 ## Rule 202 — `rule_ua_quoted` (a User-Agent wrapped in quotes)
 
-Family **`WAF_BAD_UA`**, reason `WAF_BAD_UA:QUOTED`, `logonly`. Fires when the
+Family **`WAF_UA_QUOTED`** (`WAF_BAD_UA` until 2026-12-29), `block`, ban held. Fires when the
 User-Agent's first byte is a double quote: `"Mozilla/5.0 (Macintosh; Intel Mac
 OS X 10_15_7) … Chrome/142.0.0.0 Safari/537.36"` (nginx logs the quote as
 `\x22`). No browser sends one; a quoted value pasted into a headless tool's
@@ -2719,31 +2315,57 @@ mails its text to third parties (myip.gr's WHMCS, ticket 623054); about a
 quarter of the fleet's CF7 POSTs that day were its. Per-IP counting never sees
 it: a few requests per address, one site visit each.
 
-**Tiers.** Logonly for the burn-in, then `challenge_v2` (the tool is a
-headless browser; v2 rejects its solve). Never block: a `block` setting is
-capped at `challenge_v2` in Lua, because family `WAF_BAD_UA` has no block-tier
-rule (no autoblock), and a block here would shadow the armed families below it.
-Runs right after 201. The tool can drop the quotes in one edit, so this is a
-cheap tell, not a defence: the burn-in also shows when it does. Count it from
-the headline and from `also_rule_ids` (201 at `challenge_v2` takes the
-headline when both match).
+**Tiers.** `block` since 2026-12-29, after a month of logonly: ~3,500 distinct
+requests on every node, no visitor. The ban is held (`RULE_202 = 0`): the
+addresses are Tor exits. Its family is its own because a block rule in
+`WAF_BAD_UA` would arm the ban of 201's blocks, and it is recorded behind every
+armed block. The tool can drop the quotes in one edit, so this is a cheap tell,
+not a defence.
 
-**Side effects of logonly.** A logonly hit is never micro-cached (cfm.lua
-Step 2 sets `cfm_no_micro`), so the tool's page views reach the origin on a
-micro-armed vhost; a few thousand a day fleet-wide, the tool's cost, not a
-visitor's. **Push key:** 201 and 202 share the family, and pushes de-dup on
-(IP, family, tier): at `challenge_v2` both, a 202 push in the 60 s window
-hides a 201 one for that IP. Give 202 its own family at the promotion if
-201's tags matter there.
+## Rule 614 — `rule_unanswered` (a request that a rule could not be asked about)
+
+`WAF_UNREAD:<why>`, `challenge_v2` since 2026-12-28 (operator). At `block` hold its ban (`hold`). cfm-edge's engine
+(18, `phase: unanswered` in cfm-edge's `NATIVE-WAF.md`, "Engine 18") says when a rule that
+acts could not be asked about a request, and why:
+
+- `BUDGET`: the request costs more work than the engine spends on one;
+- `BODY`: its body can be read in more than one way, or not as far as the rule asks. A second
+  body inside an uploaded file is 420's block already;
+- `FAULT`: a rule on the request failed on it. A fault of ours: `edge_error_tail` with
+  `panicked` names the rule, and after three the worker no longer runs it. (A rule on a body
+  that fails ends the worker, and the request with it.)
+
+Nothing else looks at such a request, and a sender could choose to be one: hence a challenge, which a person passes. After
+clearance it is `logonly`.
+
+- **`modes` in `configs/cfm-waf.rules`** sets each reason apart
+  (`"modes": {"BUDGET": "block", "FAULT": "logonly"}`). Of several reasons the engine says the one
+  with the strongest mode.
+- **A hit only where one of the rules not asked would act on this request:** it is at a
+  challenge or a block on this node (a tag's mode counts), decided by the engine, not excluded for the vhost,
+  and not one that stands down on a plugin's installer. A vhost that excludes 420 has no
+  `BODY` either: that shape is what 420 is about.
+- **Not for what is not the sender's doing:** the engine or the body facts off, an older
+  cfm-edge, a rule that the worker gave up.
+- **A site owner cannot switch it off** (as `WAF_CVE` and `WAF_WEBSHELL`): with the site's WAF off it
+  stands for the rules of those two that could not be asked, and for no other.
+- **The evidence line** (`evidence rule=614`) has `tag=` and `rules=`, the rules not asked.
+- **Measured before it shipped:** 0 of 16.4 million requests and of 26 million questions about
+  a body, on three nodes from 2026-12-21 to 28.
+- **On the panel ports it only logs** (2083, 2087, 2096 and their kin; operator, 2026-12-29).
+  They challenge a browser that opens the panel (`/`, `/login`, `/cpanel`, `/whm`, `/webmail`),
+  whatever the WAF says, and of the WAF they enforce blocks alone (`cfm_panel.lua` 2e). cPanel's
+  API, SSO and transfers pass before the WAF is asked (`is_panel_api_or_sso`), so 614
+  is about the rest. Such a request goes on, and the edge's error log has it as
+  `[cfm_panel_waf] logonly=would_challenge_v2 … rule_id=614`. A block there only once those
+  lines show who sends them. The proxy subdomains (`cpanel.`, `whm.`, `webmail.`) on 443
+  are the web edge's, where it challenges.
 
 ## Rule 613 — `rule_content_type_repeated` (more than one Content-Type line)
 
 `WAF_CT_ANOMALY:CT_REPEATED`, `block` since 2026-12-22, any method, edge 403
 only (`HoldAutoblock`, `RULE_613 = 0`). It is the last block rule to run, so
-an exploit on the same request keeps its own rule's headline and ban. (On a node
-switched back to the body burn-in, `body_buffered_enforce = false`, a POST read
-only there is refused by 613 before its body is judged: still a 403, without the
-ban a body rule would give.)
+an exploit on the same request keeps its own rule's headline and ban.
 
 HTTP allows one Content-Type. When a request has two, Apache joins them
 (`a, b`) before PHP reads them and another reader may take the first or the
@@ -2917,7 +2539,8 @@ Two things to know:
 
 ## Rule 531 — `rule_wc_wishlist_get_crawl` (wishlist-link crawling)
 
-Family **`WAF_WISHLIST_CRAWL`**, `logonly` (burn-in since 2026-12-26). Rule
+Family **`WAF_WISHLIST_CRAWL`**, `challenge_v2` for `NO_REFERER` since
+2026-12-29, `logonly` for `CRAWLER`, `XSITE` and an in-app browser, as 530. Rule
 530's crawl on the wishlist link: a `GET` / `HEAD` with `add_to_wishlist=<id>`
 in the query (YITH WooCommerce Wishlist prints it on every product). Each
 request runs the shop, uncached unless the micro tier is armed. It is 530's detector on another field: the
@@ -2940,15 +2563,11 @@ cookie), the same hourly push window and the same limits.
   eight hours and answered ~6,800 requests with 508 (its resource limit), more
   than a third of its other browser requests among them; a traffic rule on
   `/*?add_to_wishlist` (`challenge_v2`) holds it until 2027-01-01.
-- **What the burn-in must answer.** The access log has no Referer, so how many
-  of these are a shopper's click is not known. Read the `NO_REFERER` addresses
-  in the client ledger: how many loaded the shop's assets, opened other pages
-  or ever solved a challenge with input. If it reads like 530's did, raise the
-  mode to `challenge_v2`; the clamp is in place (`NO_REFERER` outside an
-  in-app browser only). Check first whether the plugin's own guest cookie
-  should stand the rule down too (530's cookies are the cart's and the
-  login's), and that a cleared client's hit, converted to logonly, takes its
-  page out of the micro cache (as 530's does).
+- **What the burn-in said.** ~452,500 hits in three days on the 8 nodes; on the
+  three where clients could be read, no GR/CY visitor among them
+  (`docs/waf-rules-ledger.md`). To watch now: a shopper whose browser sends no
+  Referer solves one challenge, and a cleared client's hit, converted to
+  logonly, takes its page out of the micro cache (as 530's does).
 - **What a hit counts.** One address per tag, hour and node, not requests and
   not hosts: an address on two shops within the hour is logged on the first.
   Count 531 from the headline and from `also_rule_ids` (612 owns the headline
@@ -2965,7 +2584,7 @@ Family `WAF_AUTH_BURST`, all `block`: 510 `system.multicall`, 511
 vhosts; an IPv6 client is its /64, `docs/edge-ipv6.md`).
 
 **510 / 511 read method names as WordPress's IXR_Message does**
-(`det.xmlrpc_method_names`, one linear pass over IXR's parser events, after
+(cfm-edge `modules/cfm_waf/src/login.rs`, one linear pass over IXR's parser events, after
 dropping one `<?xml…?>` from the first 100 bytes). Every name is checked (IXR
 calls the last), so entities, CDATA, comments and padding read as WordPress
 reads them. The body-wide match on the first 2 KB stays (a multicall's calls
@@ -2993,8 +2612,8 @@ payload (329) is banned by that rule. A real pingback (last `methodName` is
 leaves a 10 s IP decision (`block_ttl_sec`), not 30 min; anything else still
 counts. Decision record: `docs/waf-autoblock-design.md`.
 
-**Jetpack.** 510-512 and 501 skip Jetpack's own traffic
-(`is_known_legit_xmlrpc`): a Jetpack marker (`?for=jetpack`, a Jetpack /
+**Jetpack.** 510-512 skip Jetpack's own traffic (the engine says that a request carries its
+marks, `is_jetpack_ip` whether it comes from its networks): a Jetpack marker (`?for=jetpack`, a Jetpack /
 WordPress.com UA, the word in the body) **from a Jetpack network**, the ranges
 in `https://jetpack.com/ips-v4.txt` (eight IPv4 ranges, read 2026-10-09). A
 marker alone is not enough (any client can add one). If Jetpack changes its
@@ -3008,8 +2627,8 @@ This is the one place the ranges are hard-coded: the traffic-rules xmlrpc
 lockdown preset (`rules-model.js`) takes them as operator input on purpose,
 since an allow rule there opens the whole path.
 
-**Counters.** The burst counters (501, 502's repeated HEAD, 512) are one
-atomic `cfm_shdict.incr` per window. A window under 1 s counts as 1 s, and the
+**Counters.** The burst counters (501, 502's repeated HEAD, 512) are cfm-edge's
+(`cfm_waf_rate_v1`): one atomic count per client, rule and tag, in a window its first hit opens. A window under 1 s counts as 1 s, and the
 first hit only opens the window (a threshold of 1 still needs a second hit).
 
 ## Per-vhost rule exclusions
@@ -3106,7 +2725,7 @@ A country or an ASN holds good and bad clients alike, so such an entry
 
 - names its rules, each one the registry knows (no `4xx` or range that covers
   a missing id): it never switches the whole WAF off;
-- never names a `WAF_CVE` or `WAF_WEBSHELL` rule;
+- never names a `WAF_CVE` or `WAF_WEBSHELL` rule, or 614;
 - names a real host name (or `*.<domain>`; not an address) or a path below the
   root;
 - is the operator's only: a scoped token gets `403` and does not see it.
@@ -3166,7 +2785,7 @@ cfm webtop waf exclude list
 Wrong answers, for reference:
 - `cfm webtop waf exclude add www.iqdevelopment.gr --type host` — disables the **entire WAF** for that vhost. Way too broad.
 - `rule_bad_ua = "disabled"` in `cfm_waf_config.lua` — turns rule 201 off for every vhost. Worse.
-- Editing the Lua detector — rule 201's bot signal is correct in general; the fix is operator-side configuration.
+- Editing the rule in `configs/cfm-waf.rules` — rule 201's bot signal is correct in general; the fix is operator-side configuration.
 
 ### API
 
@@ -3262,171 +2881,74 @@ cfm.lua's vhost-controls panel still shows the "WAF on/off for this host" toggle
 
 ---
 
-## Labelled corpus (BlazeHTTP)
+## Labelled corpora: BlazeHTTP and GoTestWAF
 
 Hit-rates (next section) say how often a rule fires on real traffic; they
 cannot say what the WAF **misses**, and a "noisy" rule may be catching real
-attacks. A labelled corpus answers both, before a change ships:
+attacks. Two labelled corpora answer both. In cfm-edge, after `make package deb`:
 
 ```bash
-make waf-corpus                                   # fetch + run, print the report
-make waf-corpus ARGS="--out /tmp/before.tsv"      # keep per-sample results
-# … change a rule …
-make waf-corpus ARGS="--out /tmp/after.tsv --baseline /tmp/before.tsv"
+make waf-corpus                                  # this WAF (CFM_DIR=, default ../cfm)
+make waf-corpus BASE_DIR=/path/to/cfm-before     # and every request whose answer the change changed
 ```
 
-`scripts/waf_corpus/blazehttp.sh` fetches [BlazeHTTP](https://github.com/chaitin/blazehttp)
-at a pinned commit into `~/.cache/cfm/` (~33 k benign `.white` and ~650 attack
-`.black` raw-HTTP samples) and runs `scripts/waf_corpus/run.lua` on it. It is
-GPL-3.0: run it, never vendor its samples or code into this repo. Bumping the
-pinned commit changes the corpus, so `--out` files from before are no longer
-comparable.
+It sends each request to a running cfm-edge with CFM's `check()` and rules (`tools/waf-corpus.py`): nginx's own
+reading of it, bodies and uploads included.
 
-**What it measures.** The engine, `cfm_waf.check()`, under LuaJIT with the
-shipped rule modes (plus `configs/lua/cfm_waf_config.lua`), given what the edge
-would hand it: `ngx.var.uri` emulated (percent-decoded, slashes merged, dot
-segments resolved; a bad `%`-escape, an escaped NUL or a path above the root is
-nginx's 400 and reported as such), lowercased header names with repeats as a
-list, header names nginx drops by default (`_` and other invalid characters)
-dropped, Content-Length as BlazeHTTP sends it (the body's length, or no header
-without a body), every POST/PUT/PATCH body given to the WAF up to
-`waf_body_max_len`. Each sample is a different client with a fresh shared dict,
-so the per-IP counting rules (501, 512) cannot fire. The `Host` header, and the
-host the WAF is told about, are `waf-corpus.example` (`--keep-host` uses the
-sample's): the corpus's attacks name an IP literal and its benign samples a
-hostname, so rule 602 would otherwise "detect" the layout (32.0% → 85.7%). A
-request with an absolute-form target (`GET http://host/…`) takes its host
-from the target, as nginx does. A file that is not an HTTP/1.x request is
-`parse_error`; leading empty lines are skipped, as nginx skips them.
+- [BlazeHTTP](https://github.com/chaitin/blazehttp): 33,219 benign and 658 attack raw-HTTP
+  samples. GPL-3.0: run it, never vendor its samples or code into a repo of ours.
+- [GoTestWAF](https://github.com/wallarm/gotestwaf) (MIT) sends each payload through **encoders** and into
+  **places** (URL, header, form, multipart, JSON, SOAP, XML, …): 679 attacks. Read it as a detection corpus: its
+  benign side is 141 short texts.
+- "Caught" is a block or a challenge tier. Each request is a client of its own, so the
+  counting rules (501, 502, 512) cannot fire, and all have one `Host`, or 602 would "detect"
+  the layout: BlazeHTTP's attacks name an IP literal, its benign samples a hostname.
+- `cfm.lua` is not run: no bypass lists, excludes, clearance or traffic rules. A body is read by its rule
+  (`waf_should_read_body`) but for the list of paths that are always read.
+- **The fleet decides a rule change, not the corpus.** BlazeHTTP's benign side is Chinese traffic, much of it
+  telemetry no tenant of ours runs.
 
-**What it does not model** (`cfm.lua` is not run): the bypass lists, per-vhost
-exclusions, clearance, traffic rules, IP / vhost decisions, and the body read
-gate. On the edge a body reaches the WAF when its Content-Type is inspectable
-(none, urlencoded, json, multipart, xml, `text/*`) or the path is on `cfm.lua`'s
-dynamic-endpoint list. The report tags each benign enforcing hit that needs the
-body: `ct` (read on any path) or `list` (read only on a listed path).
+### Baseline: 2026-12-29, BlazeHTTP `afc88a94`, GoTestWAF `5daeba07`
 
-**Outcome** per sample: `block`, `challenge`, `challenge_v2`, `logonly`, `clean`,
-`nginx_400`, `parse_error`, `error` (the WAF raised). "Detected" is an
-enforcing outcome (block or a challenge tier); the report also gives
-block-only and any-incl.-logonly rows. Rates are over the samples the WAF
-saw: `nginx_400` and `parse_error` have their own rows and are neither a
-detection nor a miss. When a hit is tagged as needing the body, the recheck
-ran the request without its body and without its Content-Length. The per-rule table counts every hit of a sample, not
-only the headline, so a rule that only fires behind a stronger one shows.
+cfm-edge's engine 18, 141 rules (with 444 to 446). One attack of each corpus is nginx's 400 and is not counted.
 
-### Baseline — 2026-11-18, BlazeHTTP `afc88a94`
+| | BlazeHTTP attack (657) | benign (33,219) | GoTestWAF attack (678) | benign (141) |
+|---|---|---|---|---|
+| block | 126 (19.2%) | 181 (0.54%) | 30 (4.4%) | 0 |
+| block + challenge tiers | 221 (33.6%) | 203 (0.61%) | 156 (23.0%) | 1 (0.7%) |
+| any, incl. logonly | 228 (34.7%) | 204 (0.61%) | 197 (29.1%) | 1 (0.7%) |
 
-Over the samples the WAF saw: 657 of the 658 attacks (one is nginx's 400)
-and all 33 219 benign ones.
+Before: 32.0% and 0.60% on 2026-11-18, 12.1% and 0.7% on 2026-12-12. Most of the gain is 330
+(`rule_xss_body`), a challenge since 2026-12-27: 72 of GoTestWAF's. The last Lua that had every rule decides
+as the engine does on 34,696 of the 34,697 (cfm-edge `BENCHMARKS.md`).
 
-| | attack (657) | benign (33 219) |
-|---|---|---|
-| block | 112 (17.0%) | 2 (0.01%) |
-| block + challenge tiers | 210 (32.0%) | 199 (0.60%) |
-| any, incl. logonly | 214 (32.6%) | 204 (0.61%) |
+- **False positives** are 601 (`rule_ctrl_chars`) but for 25: 178 analytics / telemetry POSTs with
+  binary or compressed bodies, 113 of them declared `text/plain`, 36 without a Content-Type, 28
+  `application/x-www-form-urlencoded`, 1 `application/json`; 140 are one Chinese video site's. They are a 403
+  since 601 blocks (2026-12-29, its ban held). The fleet showed no visitor among 601's hits since November
+  (`docs/waf-rules-ledger.md`). The rest: 302 (`rule_xss`) 17, 330 4, and one each of 101, 201, 310, 701
+  (arguable labels: a `HEAD` from an MSIE 8 UA, a URL carrying `%00`).
+- **`Base64Flat` is 235 of GoTestWAF's attacks, and 1 is caught.** Mostly by design: a parameter holding a base64
+  blob is no attack on an app that does not decode it. 87 of them carry a payload that is caught when it
+  is written plainly. Without them: 155 of 443 (35.0%).
+- **By place**, GoTestWAF's attacks caught of those sent:
 
-- **False positives** are almost all rule 601 (`rule_ctrl_chars`,
-  challenge_v2): 178 of 199, all analytics / telemetry POST bodies carrying
-  binary or compressed bytes, which the edge reads: 113 declared `text/plain`,
-  36 sent no Content-Type, 28 `application/x-www-form-urlencoded`, 1
-  `application/json`. A fix keyed on "no Content-Type" would clear only the
-  36. None of it shows on the fleet: over the 7 days to 2026-11-18, 601 hit
-  56 times on the 8 edge nodes, and only 9 of those were a visitor's request
-  (FP case 13; the beacons above are Chinese analytics our tenants do not
-  run). So 601's logic was not changed for the corpus: the fleet, not the
-  corpus, decides a rule change. Then 302 (`rule_xss`) 17. The two block FPs are arguable
-  labels: a `HEAD /?protocol=authentication` from an MSIE 8 UA (201) and a URL
-  carrying `%00` (101).
-- **Misses** by DVWA module: reflected XSS 59 / 243 detected, SQLi 53 / 118,
-  command execution 0 / 14 (`ip=127.0.0.1; cat /etc/passwd`, `ip=1|whoami`:
-  shell metacharacters in an arbitrarily named parameter, which 310 does not
-  read by design), file inclusion 7 / 10, upload 20 / 20; the non-DVWA samples
-  67 / 243. Examples of what passes: `<xss onafterscriptexecute=alert(1)>`, the
-  JSON `\u`-escaped and `\x`-escaped JS payloads, base64-wrapped template
-  injection.
-
-These are the numbers a rule change is measured against: re-run with
-`--baseline` and read the changed samples. After the 2026-11-18 SQLi fixes:
-block 114 (17.4%), block + challenge tiers 212 (32.3%), benign unchanged.
-
-### Evasion corpus (GoTestWAF)
-
-```bash
-make waf-corpus-gotestwaf                                # fetch, export once, run
-make waf-corpus-gotestwaf ARGS="--out /tmp/before.tsv"   # same options as above
-```
-
-BlazeHTTP mostly sends each attack once, plain. [GoTestWAF](https://github.com/wallarm/gotestwaf)
-(MIT) sends each payload through **encoders** (`Base64Flat`, `URL`, `Plain`,
-`JSUnicode`, `XMLEntity`) and **placeholders** (URL path / param, header,
-User-Agent, urlencoded form, multipart, JSON, SOAP, XML, GraphQL, raw
-requests). That is the question the [next] "Decoding / normalization
-transforms" item (`docs/ROADMAP.md` §1) needs answered before a normalisation
-changes.
-
-`scripts/waf_corpus/gotestwaf.sh` fetches it at a pinned commit into
-`~/.cache/cfm/`. It copies `scripts/waf_corpus/gotestwaf_export.go` (a
-`//go:build ignore` file, outside CFM's build) into that checkout and runs it
-with `go run`. The exporter builds every request with GoTestWAF's own encoders,
-placeholders and `config.yaml` headers, as its Go client would, and writes each
-one as a raw `.black` / `.white` file (`false-pos` = benign) plus a
-`manifest.tsv` (file → set, case, placeholder, encoder, payload). Nothing is
-sent over the network. Then `run.lua` runs on the files as on BlazeHTTP, so
-everything under "What it measures" above holds here too. `go run` downloads
-GoTestWAF's Go dependencies, which its `go.sum` verifies. gRPC cases are left
-out (not HTTP/1.x).
-
-**Exported once.** GoTestWAF picks a random parameter name for every request,
-so the export is kept in the cache, keyed by the content of the test cases
-and `config.yaml`, the exporter and the Go version (net/http writes the
-requests); `--baseline` compares like with like only within one export.
-
-**Read it as a detection corpus.** Its benign side is 141 short texts
-(`testcases/false-pos`); BlazeHTTP and the fleet logs decide false positives.
-
-#### Baseline: 2026-12-12, GoTestWAF `5daeba07`
-
-820 requests: 679 attacks and 141 benign. The WAF saw 678 of the attacks (one
-is nginx's 400) and all 141 benign.
-
-| | attack (678) | benign (141) |
-|---|---|---|
-| block | 27 (4.0%) | 0 |
-| block + challenge tiers | 82 (12.1%) | 1 (0.7%) |
-| any, incl. logonly | 154 (22.7%) | 1 (0.7%) |
-
-- **`Base64Flat` is 235 of the attacks, and 1 is detected.** Most of those
-  misses are by design: a parameter holding a base64 blob is not an attack
-  on an app that does not decode it, and decoding every value as base64
-  would raise false positives everywhere. Without it, the enforcing rate is
-  81 of 443 (18.3%).
-- **By placeholder**, attacks detected (block or a challenge tier) of those
-  sent:
-
-  | Placeholder | Detected / sent |
+  | Place | Caught / sent |
   |---|---|
-  | URL param | 46 / 145 |
-  | URL path | 14 / 106 |
+  | URL param | 48 / 145 |
+  | urlencoded form | 32 / 160 |
+  | multipart | 31 / 145 |
+  | JSON | 22 / 78 |
+  | URL path | 14 / 105 |
   | XML body | 6 / 9 |
-  | urlencoded form | 5 / 160 |
-  | multipart | 4 / 145 |
-  | JSON | 4 / 78 |
   | User-Agent | 3 / 9 |
   | header | 0 / 11 |
   | raw request | 0 / 7 |
   | SOAP | 0 / 5 |
   | GraphQL | 0 / 4 |
 
-  The body gap is mostly XSS: `rule_xss_body` (330) is `logonly` and
-  matched 72 attacks.
-- **Families with no enforcing hit:** NoSQL (50), LDAP (24), mail (24),
-  SSI (24) and SSTI (24) injection, CRLF (7), and the `community-*kb`
-  padded bodies. Those bodies are cut at `waf_body_max_len`, as on the edge.
-- Since 2026-12-27 330 is `challenge_v2`, and a corpus request that carries no
-  Referer of its own site is challenged; this baseline predates it.
-- **The one benign hit** is 302 (`rule_xss`) on `JavaScript: Basics of
-  JavaScript Language` in a URL parameter.
+- **Kinds of which none is caught:** NoSQL (50), LDAP (24), mail (24), SSI (24) and SSTI (24) injection, CRLF (7),
+  and the 15 behind padding.
 
 ---
 
@@ -3533,7 +3055,7 @@ hit-rate counters and flushing.
   ├─ \.(css|js|woff2?|ttf|eot|png|jpe?g|gif|webp|ico|map)$         → bypass cfm.lua, proxy to origin
   └─ everything else                                               ↓
 [ access_by_lua: cfm.lua ]
-  ├─ Step 0a1 /.well-known/ plain GET/HEAD (no query, no script ext) → origin (no WAF, no challenge)
+  ├─ Step 0a1 /.well-known/ plain GET/HEAD (no query, no script ext, no WebSocket) → origin (no WAF, no challenge)
   ├─ Step 0b/0c UA emergency, fingerprint deny
   ├─ POST resume
   ├─ Step 0d  cpanel./whm./webmail. + proxy subdomains reach cpsrvd + /cpsess<N>/ API path
@@ -3556,7 +3078,7 @@ hit-rate counters and flushing.
 
 Key invariants:
 
-1. **WAF runs even with valid clearance** for any request that reaches `cfm.lua`. No dynamic payload reaches origin without inspection — except the two Step 0 carve-outs above (a plain `/.well-known/` fetch: GET / HEAD, no query string, no script extension in the path — anything else under the prefix is inspected, since 2026-10-09; and the cPanel API endpoints on a panel proxy host, which cpsrvd authenticates itself; FP case 11). The `/.well-known/` carve-out has a second side: the log-driven decision engine excludes the same requests from per-IP scoring (`isWellKnownChallengeExempt`, `engine.go`; both sides run `scripts/tests/fixtures/wellknown_exempt.txt`). Without it a CA's ACME/DCV validator, which hits many domains and many one-time token paths, trips the scanner heuristics and is flagged; under the since-retired per-IP challenge-DNAT that flag redirected the validator and broke SSL issuance. Any path-based challenge exemption needs the same two-sided treatment.
+1. **WAF runs even with valid clearance** for any request that reaches `cfm.lua`. No dynamic payload reaches origin without inspection — except the two Step 0 carve-outs above (a plain `/.well-known/` fetch: GET / HEAD, no query string, no script extension in the path, no WebSocket handshake — anything else under the prefix is inspected, since 2026-10-09; and the cPanel API endpoints on a panel proxy host, which cpsrvd authenticates itself; FP case 11). The `/.well-known/` carve-out has a second side: the log-driven decision engine excludes the same requests from per-IP scoring (`isWellKnownChallengeExempt`, `engine.go`; both sides run `scripts/tests/fixtures/wellknown_exempt.txt`). Without it a CA's ACME/DCV validator, which hits many domains and many one-time token paths, trips the scanner heuristics and is flagged; under the since-retired per-IP challenge-DNAT that flag redirected the validator and broke SSL issuance. Any path-based challenge exemption needs the same two-sided treatment.
 2. **Post-clearance challenge cannot loop.** Conversion happens before the action switch; the `challenge` branch in the WAF hit handler is unreachable when `clearance_allow=true`.
 3. **POST replays are safe.** A resumed POST (`cfm_resumed_post`) is treated like any cleared client — `clearance_allow` keys on `clearance_ok` alone. A *cleared* replay runs the WAF (block-tier blocks; a challenge-tier hit is risk-downgraded by `post_clearance_action`) and then fast-paths to origin at Step 2b, so the stashed save is not lost. An *uncleared* replay that re-triggers a challenge still hits the `block_replayed` safety net (Step 2 challenge branch + Step 3) — the loop it exists to stop.
 4. **CFM control endpoints bypass `cfm.lua`.** `/__cfm_challenge`, `/__cfm_verify` are exact-match nginx locations — no WAF, no challenge, no origin.
@@ -3594,17 +3116,8 @@ Key invariants:
   bodies of 12.9 M, 0 would have been blocked or challenged, 1 logonly hit (418, a scanner's
   `POST /phpinfo`); the sampled ones were webmail attachments and customers' photo uploads to
   shops. A challenged body over the replay limit (512 KB) is lost, as on any other path.
-- **The way back, per node:** put `return { body_buffered_enforce = false }` in
-  `/etc/cfm/cfm_waf_config.lua` (or add the key to the table the file already returns), wait for
-  the daemon's `[wafconfig] … copied` log line (~5 s), then reload the edge: a reload before the
-  copy keeps the old setting. `CFM_WAF_BODY_BUFFERED_ENFORCE=0` in the edge's environment does the
-  same, at the next restart. Either one switches enforcement off; the other cannot switch it back
-  on. These bodies are then in **burn-in**: the request is decided
-  without them, except that a block by a rule in `BURNIN_ENFORCE_IDS` (`cfm.lua`) is enforced.
-  When the body-free check made no hit, a hit the body produces is pushed as logonly; with no
-  hit or a logonly one, the strongest hit only the body produces is logged in the edge error log
-  as `waf_body_burnin would=<action> … waf_rule_id=<id>` (one line a minute per IP; the pushed
-  record reads like any logonly hit). The WAF then runs twice on these requests.
+  The way back to the burn-in (`body_buffered_enforce = false`, a second pass of the WAF) was
+  used on no node and was removed on 2026-12-29; the key, left in a file, does nothing.
 - A body the module cannot read (an HTTP/3 POST without Content-Length, and HTTP/2 on older
   lua-nginx-module builds) is left unread and logged as `waf_body_unread` (one a minute per
   IP); the request goes on through the other checks. Under `CFM_FAIL_OPEN=0` it gets a 500
@@ -3706,7 +3219,7 @@ traffic *should* pass through the edge:
 
 #### `CFG.body_scan_budget` (Content-Type-keyed body scan budget)
 
-Body-aware detectors (`php_wrappers`, `ssrf_proto`, `js_proto`) consume a normalized `args & body` string built once per request by `get_norm_ab()` in `cfm_waf.lua`. Each request picks its byte budget from `CFG.body_scan_budget` based on the request's `Content-Type`:
+The rules on the query together with the body (in cfm-edge's engine) read a normalized `args & body` string. The engine is given the body's budget with each request. Each request picks its byte budget from `CFG.body_scan_budget` based on the request's `Content-Type`:
 
 | Key | Default | Matches |
 |---|---|---|
@@ -3719,17 +3232,31 @@ Body-aware detectors (`php_wrappers`, `ssrf_proto`, `js_proto`) consume a normal
 Every type the header names counts and the largest budget wins (since 2026-10-09), so a
 parameter naming another type (`application/json; x=multipart/form-data`) never shrinks it.
 
+**A longer body, asked about twice** (`CFG.body_scan_wide`, 32768; since 2026-12-29). Where a body
+is longer than its budget and nothing blocked, the engine is asked once more, last, with as much of it as `cfm.lua` holds.
+What only the second question finds is one hit of 427 (a form or multipart) or 428 (any other type), **`logonly` whatever
+any mode is**: `WAF_PADDED:WIDE:<ids>` names the rules, and an evidence line their tags (`[cfm_waf] evidence rule=427 …
+value="wide=301:SQLI len=<bytes>"`). The first question, and what is done with its answer, stay as they were, and an error in the second
+one costs it nothing (`kind=waf_wide_error`; after three the worker asks it no more). A rule that is excluded
+or `disabled` is not named, and an exclude of 427 / 428 ends it for a site.
+
+- **It is a burn-in:** once the hits are read (`scripts/waf_rule_ledger.py look --rules 427,428 --tag WIDE`; behind another hit only the evidence line tells) and no visitor is among
+  them, `body_scan_budget` goes up and the second question away.
+- **Which rules:** those that read by the budget. 322 to 325 and 327 read 2 KB whatever it is, and the rules of phase
+  `body` have limits of their own ("How far each reads is fixed"). On a POST the query is read to 32 KB too, so a hit may be there.
+- **What it costs:** a second check of those bodies, 0.3 to 1.3 ms: a form over 8 KB, multipart (most photos) and XML over 16, text over
+  2. Of the forms of four nodes on 2026-12-28, 1.7 % were over 8 KB. `body_scan_wide = 0` in `cfm_waf_config.lua` turns it off.
+- What stands past 32 KB is for 427, 428 and 441 to 443, which read all of it.
+
 That budget caps the **body** side. The query side of the same string gets the request-line
-budget (`uri_scan_len`, 8192) when that is larger (since 2026-10-09; on a GET the "other"
+budget (8192) when that is larger (since 2026-10-09; on a GET the "other"
 2 KB used to cap it, so query padding hid a payload). A JSON body (by media type, or one
 that opens with `{` / `[`) has its printable `\u0020`-`\u007E` and `\/` escapes decoded first
-(`util.json_unescape_ascii`; `\\` stays one unit, so Gutenberg's `\\u0027` stays text). Control
+(the engine's `json_unescape_ascii`; `\\` stays one unit, so Gutenberg's `\\u0027` stays text). Control
 escapes (`\n`, `\t`, `\u000a` …) are not: the block editor saves a post's newlines as `\n`, and a
 multi-line SQL example in a code block would read as an injection.
 JSON / XML are matched by subtype or suffix (`/json`, `+json`, `/xml`, `+xml`): an office
 document (`vnd.openxmlformats-…`) is a zip and keeps the 2 KB budget.
-
-`CFG.max_scan_len` (default `2048`) is the legacy fallback used by callsites without header context — URI+args scans (`scan_str`) and body-only detectors invoked outside the engine's hot path. The 17+ standalone callsites in `cfm_waf_detectors.lua` still use it; only `get_norm_ab` is on the budget table today.
 
 The `util.body_budget(headers)` helper is hardened against malformed user overrides (non-table values, missing keys, non-positive numbers, non-numeric values) — it falls back to `body_scan_budget.other`, then `CFG.max_scan_len`, then `2048`, so a bad `cfm_waf_config.lua` cannot crash the worker on every body-aware request.
 
@@ -3773,18 +3300,17 @@ hundreds of tickets, one per payload, all in the urlencoded **body**, which
 
 **What shipped (2026-06-26):**
 1. Both SQLi rules also run over the budgeted `args+body` string
-   (`get_norm_ab()`) on POST requests (`cfm_waf.lua` §21 / §21b), not only
-   `uri+args` (`get_scan_ua()`).
+   on POST requests, not only `uri+args`.
 2. The time-based / boolean / error-based blind family, split by confidence
-   (`cfm_waf_detectors.lua`):
-   - **301 `rule_sqli`** (`WAF_SQLI`, `block`): `SQLI_BLIND_TOKENS`, the
+   (then in `cfm_waf_detectors.lua`):
+   - **301 `rule_sqli`** (`WAF_SQLI`, `block`): the
      DBMS-unique primitives no ordinary word collides with: MSSQL
      `waitfor delay|time`; PostgreSQL `pg_sleep`; Oracle
      `dbms_pipe.receive_message` / `dbms_lock.sleep`; MySQL `now()=sysdate()`
      / `rlike sleep(` / `select sleep(` / `select(sleep(`; error-based `exp(~`;
      the boolean tail `=0+0+0+1`.
    - **309 `rule_sqli_blind_lexical`** (`WAF_SQLI_LEXICAL`, `block`):
-     `SQLI_LEXICAL_TOKENS`, real primitives that also collide
+     real primitives that also collide
      case-insensitively with legit code: `benchmark(`, `extractvalue(`
      (camelCase `extractValue(`), `updatexml(`, `floor(rand(` (valid PHP),
      `randomblob(`, and `or sleep(` / `and sleep(` / `,sleep(` / `(sleep(`.
@@ -3792,13 +3318,13 @@ hundreds of tickets, one per payload, all in the urlencoded **body**, which
 3. Tokens match a whitespace/`+`-collapsed string, so a form-urlencoded space
    (`+` or `%20`) still hits the spaced tokens.
 
-Tests: `scripts/tests/cfm_waf_sqli_test.lua` (captured payloads, per-DBMS
-family, per-rule isolation, FP negatives).
+Tests: cfm-edge's `modules/cfm_waf/tests` (`body.rs`; `fixtures/body_cfm.tsv` holds the captured
+payloads and the FP negatives).
 
 ### Rule 319 `rule_sqli_union_variant` (`WAF_SQLI_UNION_VARIANT`, `block`, ban held)
 
 301 catches `union select` only when the keywords are adjacent after the
-`+`/whitespace collapse. 319 (`detect_sqli_union_variant`) matches
+`+`/whitespace collapse. 319 matches
 `union<mid>select` for `mid` ∈ {` all `, ` distinct `, `(`, ``, `all`,
 `distinct`} on the same comment-stripped, collapsed string: `union all
 select`, `union distinct select`, `union(select`, `union/**/select` (collapses
@@ -3827,7 +3353,7 @@ select`) and `union all(select`; a value-leading `?p=union all select…` (only
 `=` before `union`), a deliberate miss to avoid noun-phrase FPs, as in 301.
 None is a new block-path hole: 301 still blocks the adjacent form.
 
-### Rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, `challenge_v2`) — SQLi shapes past the value-break guard
+### Rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, `block`, ban held) — SQLi shapes past the value-break guard
 
 **Why (fleet sweep, 2026-12-21).** 301 / 319 fire on `union` only after a
 value break (a digit, quote or paren). sqlmap appends its UNION probe to the
@@ -3859,7 +3385,7 @@ or PhpRegexScanner), none a legitimate request. BlazeHTTP corpus
 | `EXEC_COMMENT` | 9 | 2 |
 | `SLEEP_SPACE` (added the same day, second read) | 26 | 19 |
 
-**What it matches** (`detect_sqli_shape`, path + query only; the body carries
+**What it matches** (path + query only; the body carries
 SQL consoles and code snippets):
 - `UNION_OPERAND`: `union [all|distinct] [(] select` (also comment-collapsed,
   `unionselect`) whose select list opens with a SQL operand (`null`, a quoted
@@ -3887,21 +3413,21 @@ SQL consoles and code snippets):
 pins adversarial inputs (thousands of unclosed `union select '`, long digit
 and separator runs) to well under a second for five rounds.
 
-**Mode.** `challenge_v2` since 2026-12-22 (operator decision), logonly for
-the day before. Burn-in read, 24 h on the 8 nodes: 57 hits as the headline
-and 86 more behind 319's block, all attacks, 0 legitimate. Its family has no
-block rule, so it arms nothing (`waf_security` defaults it to 0). It is
-recorded last (`::done::`), see "Where 334, 335 and 336 run" below. If it
-ever blocks, decide the autoblock intent in that change: the
-scanner's IPs are shared Greek homes (a real visitor on the same address the
-same day was seen on 2026-12-21), so hold the ban as 319 does.
+**Mode.** `block` since 2026-12-29 with the ban held (`RULE_334 = 0`): of 320
+distinct requests in the kept logs none was a visitor's, and some of the
+scanner's addresses pass the challenge. `challenge_v2` since 2026-12-22, logonly
+for the day before. Burn-in read, 24 h on the 8 nodes: 57 hits as the headline
+and 86 more behind 319's block, all attacks, 0 legitimate. It is
+recorded last (`::done::`), see "Where 334, 335 and 336 run" below. Keep the
+ban held, as 319's: the scanner's IPs are shared Greek homes (a real visitor on
+the same address the same day was seen on 2026-12-21).
 
 **Not covered:** Acunetix's `'nvOpzp; AND 1=1 OR (<'">…` (a `;` before `and`)
 and anything in a POST body. (`/search/test' AND SLEEP(3)-- ` in a path is
 309's, blocked; the spaced `SLEEP (3)` is `SLEEP_SPACE`.) Tests:
-`scripts/tests/cfm_waf_sqli_shape_test.lua`.
+cfm-edge's `modules/cfm_waf/tests/body.rs`.
 
-### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `challenge_v2`
+### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `block`, bans held
 
 **Why (fleet sweep, 2026-12-21).** The same sweep ran the engine over
 probes the access logs showed reaching the origin and found these caught by
@@ -3950,7 +3476,7 @@ node in three days: it is not a browser. `Bulid/` was measured and dropped:
 real Huawei browsers send `Bulid/HUAWEI…` and load pages and their assets
 like people (2 298 static files on titan alone).
 
-**What it matches.** 335 (`detect_probe_marker`, path + query):
+**What it matches.** 335 (path + query):
 - `VITE_FS`: `/@fs/` anywhere in the path, `/@fs<drive>:`, or a path that
   starts `/@id/__vite`. A handle such as `/@fsociety` or `/@john/…` is not
   one.
@@ -3967,7 +3493,7 @@ like people (2 298 static files on titan alone).
   `&`, `,`, `;`, a space or `file://`. `/var/www/etc/passwd` and
   `/etc/passwd-guide` are not.
 
-336 (`detect_scanner_ua`): the lowercased User-Agent contains `mozlila/`,
+336: the lowercased User-Agent contains `mozlila/`,
 `nemesiis` or `phpregexscanner`.
 
 **Cost.** Plain finds; each canary suffix is looked at no more than 16 times
@@ -3975,22 +3501,21 @@ per request, and the `file://` check reads a 16-byte window. The test pins
 adversarial inputs (thousands of near-canaries, unclosed `{{`, `//etc/passwd`
 runs) to well under a second for five rounds.
 
-**Mode.** 336 and 335's `VITE_FS` / `LFI_ABS` are `challenge_v2` since
-2026-12-22 (operator decision), after 24 h logonly on the 8 nodes with 0
+**Mode.** 336 and 335's `VITE_FS` / `LFI_ABS` are `block` since 2026-12-29, bans
+held (~12,900 and ~1,400 distinct requests in the kept logs, no visitor); they were
+`challenge_v2` since 2026-12-22, after 24 h logonly on the 8 nodes with 0
 legitimate hits: `VITE_FS` 566, `LFI_ABS` 31, `Mozlila/` 1 924, `nemesiis` 83
 (`PhpRegexScanner` 12, all behind 334). 335's `OAST` (369 hits) and
-`SSTI_ARITH` (137) stay `logonly` at ANY mode (`PROBE_LOGONLY_TAGS` in
-`cfm_waf.lua`): a scanner leaves those markers in links (a filter, a
+`SSTI_ARITH` (137) stay `logonly` at ANY mode (`modes` in
+`configs/cfm-waf.rules`): a scanner leaves those markers in links (a filter, a
 `prev_url`) that a real crawler then follows, and 136 of the 137
 `SSTI_ARITH` hits were Meta's crawler on one shop. `LFI_ABS` is read before
-them, so a marker next to a file read does not take its challenge away. The
-families have no block rule, so nothing autoblocks. If one is ever promoted
-to `block`, decide the ban in that change (CLAUDE.md §6): the `Mozlila/`,
-`nemesiis` and `/@fs/` sources are scanners; the rest partly comes through the
-same residential-proxy pool as the SQLi of rule 334.
+them, so a marker next to a file read does not take its block away. The bans
+stay held: part of it comes through the same residential-proxy pool as the
+SQLi of rule 334.
 
-**Where 334, 335 and 336 run.** At `::done::`, after every other rule. The
-first hit of a tier owns the headline, and for a client that already solved a
+**Where 334, 335 and 336 run.** At `::done::`, after every other rule. They
+block; on a node that keeps one at a challenge, the first hit of a tier owns the headline, and for a client that already solved a
 challenge the headline's family decides: a high-risk one (`WAF_WEBSHELL`,
 `WAF_BACKDOOR`, …) is refused, the rest is only logged. These three families
 are not high-risk, so recorded earlier they would have turned a webshell-path
@@ -3998,8 +3523,90 @@ hit on the same request from a refusal into a log line. Behind a block they
 are listed in `also_rule_ids`.
 
 **Not covered:** a canary host written as an IP or a private OAST server, a
-template expression that is not a product of two numbers, an absolute file
-in a POST body. Tests: `scripts/tests/cfm_waf_probe_marker_test.lua`.
+template expression that is not a product of two numbers (445 and 446), an absolute file
+in a POST body. Tests: cfm-edge's `modules/cfm_waf/tests/query.rs`, and
+`scripts/tests/cfm_waf_engine_alone_test.lua` for the tiers.
+
+### Template engines made to run code (445, 446) — `WAF_SSTI`, `WAF_SSTI_BODY`, `logonly`
+
+Since 2026-12-29. The labelled corpora had said that no rule knows the kind, but for `SSTI_ARITH`'s log line.
+
+- **445** `rule_template_injection`, `WAF_SSTI:EXPR`: in the path or the query, `%XX` decoded twice.
+- **446** `rule_template_injection_body`, `WAF_SSTI_BODY:EXPR`, a family of its own so that a hit of 445 does not keep it out of the log: in the first 32 KB of a POST body: a form's text decoded, a
+  multipart form's text fields, or a JSON, XML or text body, JSON's `\u` escapes undone. No uploaded file, and not on the installer and
+  code-editor endpoints. Apart, because a visitor's query never has one and an administrator's form may.
+
+It wants an expression (`{{ }}`, `{% %}`, `${ }`, `#{ }`, `*{ }`, `<% %>`, `<# >`, `#set(`, a Smarty `{…}`) **and** in it what
+runs code or reaches what does:
+
+| Engines | Such as |
+|---|---|
+| Twig, Smarty | a `filter` / `map` / `sort` / `reduce` given a function that runs code, `_self.env`, `{php}`, `{system('…')}`, `{$smarty.version}` |
+| Jinja, Mako | `__globals__`, `__class__` and their like, `config.items()`, `.popen(`, <code>&#124;attr(</code> |
+| FreeMarker, Velocity, Spring's EL | `freemarker.template`, `?new(`, `T(java.…)`, `getRuntime(`, `.forName(` |
+| ERB, Handlebars and others | `system(` or a backtick right behind `<%=`, `constructor.constructor`, `child_process` |
+| server-side includes | `<!--#exec`, `#printenv`, an `#include` of `/etc/…` |
+| 446 only | a product of two numbers, `{{7*7}}`, which in the query is 335's |
+
+A template by itself is none: `{{ user.name }}`, `{% for i in config.items %}`, Elementor's `{{WRAPPER}}`, a script's
+`${config[key]}` or `{exec(s){…}}`, bash's `$((60*60))`, classic ASP's `<!--#include file="../a.asp"-->`, a Java stack trace, PHP's
+`printf('<%s>')` next to `__CLASS__`, a script's `function run(){exec("bold")}`. What an editor of templates may well send and is one: `{$smarty.version}`,
+an old page's `<!--#echo var=…-->`, a sum such as `{{ 24*7 }}`.
+
+**Measured** over a week of access logs of five nodes, before it was written into the file: 66 requests of one scanner
+(Jinja, Twig, FreeMarker, Spring) and nothing else. **Bodies are logged nowhere**, so read 446's hits first: who saves
+templates or code in an admin page (a theme editor, a mail template) may send such words. It is recorded last, so it takes
+no other rule's headline (445 and 446 both). Tests: cfm-edge's `modules/cfm_waf/tests/templates.rs`.
+
+**605 reads the path too** since then, tag `CRLF_PATH`, `logonly` at any mode and recorded last as well: a line end and a
+response's header in the path. No match in the same logs.
+
+### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
+
+Since 2026-12-29. A backdoor that came in through a plugin's hole is put where a site keeps its files and is run by its address. Its name
+says nothing (`about.php`, `x7f.php`); the folder does. `rule_php_in_data_dir` reads the path only, as nginx decoded it, in any case, and
+wants a `.php`, `.php<N>`, `.phtm[l]`, `.pht` or `.phar` in it, also with a path behind (`x.php/a.css`):
+
+| `WAF_PHP_DIR:` | Folder |
+|---|---|
+| `UPLOADS` | `wp-content/uploads/` |
+| `CACHE` | `wp-content/cache/`, but for Autoptimize's `autoptimize/…/autoptimize_<hash>.php` |
+| `MU_PLUGINS` | `wp-content/mu-plugins/` |
+| `CONTENT_DATA` | `wp-content/` `languages/`, `upgrade/`, `fonts/`, `gallery/`, `blogs.dir/`, `backup…/`, `wflogs/`, `litespeed/` and their like |
+| `CONTENT` | a file of `wp-content/` itself, but for WebP Converter's `webpc-passthru.php` |
+| `INCLUDES` | `wp-includes/`, but for the editor's `js/tinymce/wp-tinymce.php` |
+| `ADMIN` | `wp-admin/` `css/`, `js/`, `images/`, `includes/`, `maint/`, but for WordPress's `maint/repair.php` |
+| `WELL_KNOWN` | `.well-known/` |
+| `SITE_DIR` | at the site's root: `images/`, `tmp/`, `files/`, `uploads/`, `logs/`, `backup/` and their like, Drupal's `sites/<x>/files/` |
+
+WordPress's folders count at any depth, a site in a folder being one too. Behind a script at the root (`/index.php/wp-content/…`) nothing
+counts: that script runs, and the rest is its text. cPanel's web disk is left out, by its host. The scripts let through are so only
+where no folder above them has a dot in its name.
+
+**The tag** is the first of the table whose folder stands anywhere in the path: `/images/x.php/wp-content/uploads/` is `UPLOADS`. A
+client can so choose a tag above its own, never one below. A step up by tag therefore goes in the table's order, or what is added
+behind a script would undo it.
+
+**Left out on purpose:** plugins and themes (scripts are called there all day), Joomla's `/media/` and `/cache/` (`…css.php`,
+`js-<hash>.php`), `/img/`, and the names of `SITE_DIR` further down.
+
+**Measured** before it was written, on 8 nodes: about 349 000 such requests in 3.5 to 7 days, 86 % of them refused already by other rules
+or a ban, at least 7 % challenged, and up to 25 000 at the origin. In a month of logs, of the files that do exist there, visitors ran
+three kinds: Autoptimize's, WebP Converter's, and on two sites images named `resizeme-<n>.php` in `uploads/`. The last will be hits;
+before a step up the site gets an exclude. The labelled corpora, against the CFM before it: no answer changed (its logonly hits: none).
+
+**Will be hits though nobody attacks**, not seen in those logs: every page of a site that lives in a folder of `SITE_DIR` (a copy in
+`/temp/`, a shop unpacked to `/upload/`), and at the root Moodle's `/backup/*.php` and `/files/index.php`. So `SITE_DIR` wants a read of
+its own before a step up. On cPanel's ports, a file of such a name opened in the File Manager.
+
+**Reading it.** One push per client, folder and minute. It stands behind every other hit of the request, those that only log too (612 for
+one, whose window is an hour): there it is a number in `also_rule_ids`, and the folder is read from the address.
+
+**Not covered:** a file dropped in the docroot, a plugin or a theme, or one that carries a name let through in its own folder; a shell
+that another script includes; a `.inc`, which some servers run as PHP; `x.php.jpg`, which Apache runs where PHP is set by `AddHandler`. It stops a file from being run, not from being written.
+
+A family of its own: `WAF_WEBSHELL` is armed, and this says where a file is, not what it is. It is recorded last, so it takes no other
+rule's headline, and beside a block it stands in `also_rule_ids`. Tests: cfm-edge's `modules/cfm_waf/tests/places.rs`.
 
 ### Cloudflare with no client (337) — `WAF_CF_NOCLIENT`, `logonly`
 
@@ -4080,7 +3687,7 @@ and bodies are not in the access logs, so it cannot be measured. A `--` in a
 body therefore still hides what follows it there (a known residual).
 
 **What changed:**
-- **`strip_sql_comments_query`** (`cfm_waf_util.lua`, the path + query strip
+- **`strip_sql_comments_query`** (then in `cfm_waf_util.lua`, now the engine's: the path + query strip
   of 301 / 309 / 319; the body keeps `strip_sql_comments`):
   - A comment ends at its parameter's `&`, and a `--` in the path at the `?`.
     A `--` used to strip to the end of the whole scan string, so
@@ -4097,7 +3704,7 @@ body therefore still hides what follows it there (a known residual).
   - A `--` comment that ends a part leaves ` --` behind, so a detector can
     see that a comment closed the value; one the next line continues after
     (`1'--\nunion select`) is dropped whole, as before.
-- **301 shapes, query only** (`detect_sqli_probe`): `' order by 3--` / `#`
+- **301 shapes, query only**: `' order by 3--` / `#`
   (after a value break: digit, quote, paren); `procedure analyse(` after a
   value break; the same-word tautology `') and ('x'='x`, `" or "a"="a`
   (`and` / `or` as whole words); `1 and 1=1` ending its parameter or
@@ -4157,7 +3764,7 @@ analyse()"`). The 8-day replay found no such request on the fleet. A `--` in
 a body still hides what follows it there; `' and 1=1
 or …` followed by more words (it reads like that prose); `'nvOpzp; AND 1=1 OR
 (<'">…` (a `;` before `and` is not a value break here). Tests:
-`scripts/tests/cfm_waf_sqli_gaps_test.lua`,
+cfm-edge's `modules/cfm_waf/tests` (`body.rs`, `fixtures/body_cfm.tsv`),
 `scripts/tests/cfm_waf_sqlcomment_query_strip_test.lua` (the body strip
 stays pinned by `cfm_waf_sqlcomment_strip_test.lua`).
 
@@ -4233,10 +3840,10 @@ What it changes: `docs/ROADMAP.md` §1.
 ### libinjection, replayed against today's rules (2026-12-22)
 
 **Why.** The 261 missed attacks above were counted before rule 334, which was
-written for their most common shape. `scripts/waf_corpus/libinjection_scan/replay.sh`
-scans a node's kept access logs (SQLi, per value) and sends every flagged
-request that had reached the origin through the Lua WAF the node runs now, so
-a rule added since counts.
+written for their most common shape. A replay of a node's kept access logs (SQLi, per value) sent every
+flagged request that had reached the origin through the Lua WAF the node ran then, so
+a rule added since counted. (Its script went with that Lua:
+`edge-native/0014-waf-counting-rules/original/scripts`.)
 
 **Result.** 8 nodes, 3 to 7 days of logs each, 49.4 M requests with a query,
 75.7 M values: 12,785 flagged, 612 of them at the origin, 391 after the four
@@ -4250,7 +3857,7 @@ excludes above. Today's rules challenge or block 348. The 43 left:
 
 So libinjection would add little now, at nearly one ordinary request per
 attack. What it would add, as candidate shapes for rule 334, measured for
-false positives the same day with `scripts/waf_corpus/sqli_shape_candidates.lua`
+false positives the same day with `sqli_shape_candidates.lua` (now in the same folder)
 on the same nodes' logs and on 27,877 ordinary corpus values (under 6 KB).
 Every hit that rules 301, 309, 319 and 334 miss was read (values masked): all
 were attacks, and none of the ordinary values matched. One request of each
@@ -4356,7 +3963,7 @@ Six servers, `cfm.waf.log`:
 
 **Residual risk:** 309 on an `admin-ajax` **POST** could break a plugin whose
 XHR body carries a word-colliding token. None seen; if one appears, exclude
-309 for that vhost or trim the token from `SQLI_LEXICAL_TOKENS`.
+309 for that vhost or trim the token from its line in `configs/cfm-waf.rules`.
 
 **Re-run this pass** for any family: grep `cfm.waf.log` per reason, group by
 `host`+`uri`, classify each as legitimate app (FP) or attack (TP); promote

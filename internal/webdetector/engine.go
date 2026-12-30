@@ -128,6 +128,12 @@ type LogRec struct {
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (rtt_readings.go, step 5); 0 = not reported.
 	TCPRTT uint32
+	// CacheStatus / CacheWhy / CacheCookie / CacheWrote: the Site Cache's part
+	// of the line (ingest_ext.go cs, cy, cn, cw; site_cache_history.go).
+	CacheStatus byte
+	CacheWhy    string
+	CacheCookie string
+	CacheWrote  int8
 	// HdrOrder / HdrOrderN: the header order's hash and count on a GET for
 	// a page (hdrorder_readings.go, step 6); HdrOrderN 0 = not reported.
 	HdrOrder  uint32
@@ -193,6 +199,11 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	if rt > 10000 {
 		rt = rt / 1_000_000.0
 	}
+	if ext.CacheStatus == 's' {
+		// An old copy, given at once: nginx logs the request when the fetch
+		// behind it ends, which its visitor did not wait for.
+		rt = 0
+	}
 	ut := parseUpstreamTime(f[9])
 
 	return LogRec{
@@ -214,6 +225,10 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		Bypass:       bypass,
 		Auth:         auth,
 		Form:         form,
+		CacheStatus:  ext.CacheStatus,
+		CacheWhy:     ext.CacheWhy,
+		CacheCookie:  ext.CacheCookie,
+		CacheWrote:   ext.CacheWrote,
 		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
 		ConnReq:      ext.ConnReq,
 		TLSResumed:   ext.TLSResumed,
@@ -300,7 +315,8 @@ type bucketSW struct {
 	cHEAD  int
 	cOTHER int
 
-	sumRT    float64
+	sumRT    float64 // of the timed requests
+	timed    int     // every request but the WebSockets (101)
 	sumBytes int64
 
 	ips map[string]int
@@ -954,7 +970,8 @@ func NewEngine(cfg Config) *Engine {
 	e.trafficRules = newTrafficRuleStore(cfg.TrafficRulesStorePath)
 	e.challengeAccess = newChallengeAccessStore(cfg.ChallengeAccessStorePath)
 	e.siteCache = newSiteCacheStore(cfg.SiteCacheStorePath)
-	e.siteCacheStats = newSiteCacheStatsStore()
+	siteCacheAuto.use(e.siteCache)
+	e.siteCacheStats = siteCacheStatsAll
 	e.uaEmergency = NewUAEmergencyStore(cfg.UAEmergencyStorePath, cfg.UAEmergencyAuditLog)
 	// manual from api webtop challenge add// — init loads any persisted manual
 	// challenges from disk (filtering expired); restoreManualChallenges below
@@ -975,11 +992,11 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge.goodBotExempt = cfg.ChallengeGoodBotExempt
 	e.nginxBridge.onClearanceRevoked = e.chalAPI.RestartSolvedChallenge
 	e.nginxBridge.ListWAFExcludes = e.WAFExcludeList
+	e.nginxBridge.ListUAEmergency = e.uaEmergency.List
 	e.nginxBridge.ListClamScanOverrides = e.ClamOverrideList
 	e.nginxBridge.ListClamModeOverrides = e.ClamModeOverrideList
 	e.nginxBridge.ListHTTP3Hosts = e.HTTP3OverrideHosts
 	e.nginxBridge.ListCachePolicy = e.SiteCachePolicyFeed
-	e.nginxBridge.SetCacheStatsHook(e.ingestSiteCacheStats)
 	e.nginxBridge.RuleDecision = e.TrafficRuleSimulate
 	e.nginxBridge.RuleNeedsVerifiedBot = e.trafficRules.NeedsVerifiedBotFor
 	// Challenge Access-Control: operator allow-list that downgrades a would-be
@@ -1975,6 +1992,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// samples must feed no counter (403 / 404 / 40x, malpath, the vhost-wide
 	// signals), or it ends in a ban or a vhost challenge for everyone.
 	if e.isWAFTestIP(rec.IP) {
+		e.noteWrote(rec.Host, rec.CacheWrote) // (but a save from there is one)
 		return
 	}
 	// The traffic mix counts every request, before any exemption below
@@ -2025,6 +2043,8 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if rec.Pixel {
 		return
 	}
+	// What the Site Cache gave, and a save that empties a site's pages. Own locks.
+	e.noteSiteCache(&rec)
 	wpLogin := false
 	if rec.Auth != "" {
 		if af, ok := parseAuthField(rec.Auth); ok {
@@ -2743,7 +2763,12 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 	}
 
-	b.sumRT += rec.RT
+	// A 101's time is how long the WebSocket stayed open (hours), not how long
+	// the site took to answer: one would swamp the vhost's average.
+	if rec.Status != 101 {
+		b.sumRT += rec.RT
+		b.timed++
+	}
 	b.sumBytes += rec.Bytes
 
 }
@@ -3301,13 +3326,13 @@ func (e *Engine) TopShort(limit int) []ShortRow {
 		procAvg := 0.0
 		if hs := e.hosts[host]; hs != nil && len(hs.buckets) > 0 {
 			var sumRT float64
-			var tot int
+			var timed int
 			for i := range hs.buckets {
 				sumRT += hs.buckets[i].sumRT
-				tot += hs.buckets[i].total
+				timed += hs.buckets[i].timed
 			}
-			if tot > 0 {
-				procAvg = sumRT / float64(tot)
+			if timed > 0 {
+				procAvg = sumRT / float64(timed)
 			}
 		}
 
@@ -3375,6 +3400,7 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 	rfc := map[string]int{}
 	ptc := map[string]int{}
 	var sumRT float64
+	var timed int
 	var postCount int
 
 	first := hs.buckets[0].from
@@ -3391,6 +3417,7 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 		b := &hs.buckets[i]
 		tot += b.total
 		sumRT += b.sumRT
+		timed += b.timed
 		sumBytes += b.sumBytes
 
 		c2 += b.c2xx
@@ -3582,8 +3609,8 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 		TopPaths:     top(ptc),
 	}
 
-	if tot > 0 {
-		props.ProcAvgSec = sumRT / float64(tot)
+	if timed > 0 {
+		props.ProcAvgSec = sumRT / float64(timed)
 	}
 
 	// Bot% σε μορφή % για CLI
@@ -4632,7 +4659,14 @@ func (e *Engine) emitIPBlocks(now time.Time, out chan<- core.Alert) {
 		}
 
 		outcome := action
-		if action == "challenge" && e.nginxBridge != nil {
+		noBan := noBanSource(row.IP) // docs/noban-feeds.md
+		if action == "challenge" && e.clientOnLockedVhost(row.IP, "") {
+			noBan = "" // a lockdown withdraws it, as in challengeSkip
+		}
+		if noBan != "" {
+			outcome = "exempt_noban"
+		}
+		if action == "challenge" && noBan == "" && e.nginxBridge != nil {
 			ttl := e.cfg.ChallengeCooldown
 			if ttl <= 0 {
 				ttl = 10 * time.Minute
@@ -4642,18 +4676,25 @@ func (e *Engine) emitIPBlocks(now time.Time, out chan<- core.Alert) {
 			// seen in the window is (its busiest ones, maxClientAddrs). A new
 			// one keeps the /64's count up and is challenged on the next emit.
 			for _, other := range row.Addrs {
-				if other != row.IP {
+				if other != row.IP && (noBanSource(other) == "" || e.clientOnLockedVhost(other, "")) {
 					e.nginxBridge.ChallengeIPWithReason(other, ttl, blockReason)
 				}
 			}
 		}
 		payload := map[string]interface{}{"reasons": strings.Join(row.Reasons, ","), "outcome": outcome, "req": row.Req, "vhosts": row.Vhosts, "action": action}
+		if noBan != "" {
+			payload["noban"] = noBan
+		}
 		if row.Client != "" {
 			payload["client"] = row.Client
 			payload["client_addrs"] = len(row.Addrs)
 		}
 		e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "block_trigger", IP: row.IP, Reason: blockReason, Score: row.Score, RPS: row.RPS, Payload: payload})
 		e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "suspicious_snapshot", IP: row.IP, Reason: strings.Join(row.Reasons, ","), Score: row.Score, RPS: row.RPS, Payload: map[string]interface{}{"req": row.Req, "vhosts": row.Vhosts}})
+
+		if action == "challenge" && noBan != "" {
+			continue // the sink takes a webdetector challenge alert as decided
+		}
 
 		samples := e.ipSamples(row.IP, maxSamples)
 
@@ -4899,9 +4940,10 @@ func pathHasScriptExt(lp string) bool {
 // (UpstreamName "cfm_apache*", or empty on an edge whose log has no such
 // column), 0 when the edge answered it itself or sent it to CFM's challenge
 // server. URT is the origin's own time (every try summed, parseUpstreamTime);
-// the request time is never used, as it adds the client's own transfer.
+// the request time is never used, as it adds the client's own transfer. 0 for
+// a 101 too: its upstream time is how long the WebSocket stayed open.
 func originSeconds(rec LogRec) float64 {
-	if !rec.Upstream {
+	if !rec.Upstream || rec.Status == 101 {
 		return 0
 	}
 	if rec.UpstreamName != "" && !strings.HasPrefix(rec.UpstreamName, "cfm_apache") {
@@ -5381,7 +5423,7 @@ func (e *Engine) HTTP3OverrideHasAny() bool {
 // ---------------------------------------------------------------------------
 // Site Cache per-vhost policy. Default for every vhost is "no caching"; entries
 // here opt a vhost in (static and/or micro tier) or, with both tiers off, out
-// of a broader armed wildcard. Fed to the edge on /nginx/cache/config — see
+// of a broader armed wildcard. Written for the edge by edge_cache.go — see
 // site_cache.go and docs/site-cache-design.md.
 
 // SiteCacheApply merges a patch onto a vhost's stored policy (the /set API).
@@ -5389,6 +5431,16 @@ func (e *Engine) HTTP3OverrideHasAny() bool {
 func (e *Engine) SiteCacheApply(p SiteCachePatch, scoped bool) (SiteCacheEntry, error) {
 	if e == nil || e.siteCache == nil {
 		return SiteCacheEntry{}, errors.New("site cache unavailable")
+	}
+	if p.Trial != nil && *p.Trial {
+		if err := siteCacheTrialEdge(); err != nil {
+			return SiteCacheEntry{}, err
+		}
+	}
+	if p.IgnoreViewed != nil && *p.IgnoreViewed {
+		if err := siteCacheViewedEdge(); err != nil {
+			return SiteCacheEntry{}, err
+		}
 	}
 	return e.siteCache.Apply(p, scoped)
 }
@@ -5405,6 +5457,14 @@ func (e *Engine) SiteCachePurge(host string) (SiteCacheEntry, bool) {
 		return SiteCacheEntry{}, false
 	}
 	return e.siteCache.Purge(host)
+}
+
+// SiteCachePurgePath: path in the form siteCachePurgePath gives.
+func (e *Engine) SiteCachePurgePath(host, path string) (SiteCacheEntry, bool) {
+	if e == nil || e.siteCache == nil {
+		return SiteCacheEntry{}, false
+	}
+	return e.siteCache.PurgePath(host, path)
 }
 
 func (e *Engine) SiteCachePurgeAll() int {
@@ -5438,7 +5498,7 @@ func (e *Engine) SiteCacheList() []SiteCacheEntry {
 	return e.siteCache.List()
 }
 
-// SiteCachePolicyFeed is the /nginx/cache/config bridge feed: armed vhosts
+// SiteCachePolicyFeed is what the edge gets (edge_cache.go): armed vhosts
 // plus the opt-out rows of all-off entries (exact hosts or narrower
 // wildcards) under a broader armed wildcard (see siteCacheStore.PolicyFeed).
 func (e *Engine) SiteCachePolicyFeed() []CachePolicyRow {

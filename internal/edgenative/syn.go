@@ -5,67 +5,40 @@ import (
 	"time"
 )
 
-// SYNShadow compares the two layouts cfm-edge gives of one SYN (its
-// patches/nginx/0004): the older one, which CFM reads and writes in its own
-// (internal/tlsfp, syn.go), and $cfm_syn, which is in CFM's layout as it comes.
-// A connection's first request carries both ("tcp" and "syn" in the ingest
-// line). Nothing decides from $cfm_syn yet.
-type SYNShadow struct {
-	since, same, differ, olderOnly, newOnly, badAt atomic.Int64
-	sample                                         atomic.Pointer[[2]string]
-}
+// SYNCount counts the TLS connections with the client's SYN (cfm-edge's
+// $cfm_syn) and without, by their first request (the ingest line's "tcp").
+// Never behind a trusted proxy, over HTTP/3 or on plain HTTP without one: the
+// handshake's round trip ("rtt") says that the edge read the connection itself.
+type SYNCount struct{ since, seen, none, run atomic.Int64 }
 
 // SYN is the daemon's, one for its life.
-var SYN SYNShadow
+var SYN SYNCount
 
-// SYNCompared is its counts since Since (Unix time, 0: none yet). OlderOnly: the
-// edge sent no $cfm_syn (an older cfm-edge or Lua). NewOnly: $cfm_syn without a
-// readable older value. BadAt, Older and New: the last pair that was not alike.
-type SYNCompared struct {
-	Since     int64  `json:"since"`
-	Same      int64  `json:"same"`
-	Differ    int64  `json:"differ"`
-	OlderOnly int64  `json:"older_only"`
-	NewOnly   int64  `json:"new_only"`
-	BadAt     int64  `json:"bad_at,omitempty"`
-	Older     string `json:"older,omitempty"`
-	New       string `json:"new,omitempty"`
+// SYNCounts is SYN since Since (Unix time, 0: none yet). NoneRun: how many in a
+// row had none.
+type SYNCounts struct {
+	Since   int64 `json:"since"`
+	Seen    int64 `json:"seen"`
+	None    int64 `json:"none"`
+	NoneRun int64 `json:"none_run"`
 }
 
-// See counts one connection: older is its SYN from the older value, in CFM's
-// layout ("" none, or unreadable), raw what the edge sent as $cfm_syn.
-func (s *SYNShadow) See(older, raw string) {
-	if older == "" && raw == "" {
-		return
-	}
-	now := time.Now().Unix()
-	s.since.CompareAndSwap(0, now)
+// See counts one connection: has it a SYN, and did the edge read its handshake?
+func (s *SYNCount) See(syn, handshake bool) {
 	switch {
-	case raw == "":
-		s.olderOnly.Add(1)
-		return
-	case raw == older:
-		s.same.Add(1)
-		return
-	case older == "":
-		s.newOnly.Add(1)
+	case syn:
+		s.seen.Add(1)
+		s.run.Store(0)
+	case handshake:
+		s.none.Add(1)
+		s.run.Add(1)
 	default:
-		s.differ.Add(1)
+		return
 	}
-	if len(raw) > 256 {
-		raw = raw[:256]
-	}
-	// a copy: raw is a part of the log line
-	s.sample.Store(&[2]string{older, string([]byte(raw))})
-	s.badAt.Store(now)
+	s.since.CompareAndSwap(0, time.Now().Unix())
 }
 
 // Read is the counts so far.
-func (s *SYNShadow) Read() SYNCompared {
-	r := SYNCompared{Since: s.since.Load(), Same: s.same.Load(), Differ: s.differ.Load(),
-		OlderOnly: s.olderOnly.Load(), NewOnly: s.newOnly.Load(), BadAt: s.badAt.Load()}
-	if p := s.sample.Load(); p != nil {
-		r.Older, r.New = p[0], p[1]
-	}
-	return r
+func (s *SYNCount) Read() SYNCounts {
+	return SYNCounts{Since: s.since.Load(), Seen: s.seen.Load(), None: s.none.Load(), NoneRun: s.run.Load()}
 }

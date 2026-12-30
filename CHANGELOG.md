@@ -20,9 +20,431 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **WAF rule 418 also logs PHP that cfm-edge found in an uploaded file and the other rules let through** (`FACTS_EARLY_…_FILE`; needs the new cfm-edge).
+  It refuses nothing.
+
+### Removed
+- **The edge's Lua reads no form any more: cfm-edge does, for every rule and for the log** (`edge-native/0017-php-field-reader`). Two readers that had to
+  agree with PHP and with each other are one. The reasons of upload rules, WordPress's and WP All Import's exceptions and the form column of the log are
+  as before. **Needs the cfm-edge released with it: upgrade cfm-edge first.** On an older one a photo in WordPress's library may be refused by chance,
+  WP All Import's upload is refused, and the form-abuse counts are wrong (WooCommerce's account page and AJAX forms are missing, a password reset
+  counts twice).
+
+## 2026.12.30
+
+### Added
+- **A feed type for "never ban it automatically" that opens no port: `NOBAN`.** An `ALLOW` feed opens every port of
+  the node to its addresses, though a monitor, a payment provider or a customer's office only has to survive a
+  detector. On a `NOBAN` feed an address is never banned or challenged per IP by this node on its own; the port policy,
+  the block lists, a manual ban, the WAF and the vhost challenges apply as to anyone. What it did is still logged and
+  stored, without a mail. The list survives a restart while its source is down, and an answer with no address in it.
+  Shipped commented out, as `MYNOBAN`, for cfm-web's new ignore list; nothing changes until the line is on. It does not
+  lift a ban that already exists. An older cfm skips the line (`docs/noban-feeds.md`).
+- **WAF rule 447 logs a PHP file asked for in a folder that holds none to run**: `wp-content/uploads`, `cache`, `languages`, `mu-plugins`,
+  `wp-includes`, `.well-known`, Joomla's `/images`, `/tmp` and others, where a backdoor is dropped and run whatever its name is.
+  `logonly`: nothing is refused. The log says the folder (`WAF_PHP_DIR:UPLOADS`). Autoptimize's and WebP Converter's scripts and two of
+  WordPress's own are left out
+  (`docs/waf.md`, "A PHP file in a folder of data").
+- **`edge_health` `native-log`: is cfm-edge's line of a request the one the edge's Lua sends the daemon?** cfm-edge makes the line itself
+  now (its `NATIVE-LOG.md`); the Lua still sends its own and compares each. **Needs the next cfm-edge release** to compare; without it nothing
+  changes.
+
+### Fixed
+
+- **WebSockets work through the edge.** With `cfm edge on` every WebSocket on ports 80 and 443 failed: the edge dropped the handshake on its way to
+  the site, and the site's answer on its way back. NGM's web terminal ("session ended — reload to reconnect"), live chats and Node.js apps are
+  the usual ones. Panel ports (2083, 2087, …) were not affected. A site with the page cache on is covered too. Works with any cfm-edge; nothing to
+  set. The WAF, the challenge and the bans see the handshake, not what is sent after it. One with no traffic for 10 minutes is closed. After an edge reload, the old worker process stays until its
+  open WebSockets close, and a cfm-edge upgrade while an earlier one still waits for them restarts the edge out of the path, as for a long download.
+- **The hours a WebSocket stays open do not count as the site's answer time** in `cfm webtop`, the traffic mix and the
+  abuse shadow's origin time.
+- **WAF rule 415 no longer refuses a photo of WordPress 7.1's media library by chance.** The browser now makes the small sizes and sends each by
+  itself to a new address, where the rule did not know that an administrator uploads images: bytes that spell a short PHP tag by chance were a 403,
+  and the rest of the photo went with it. The old upload page is known two directories down too, not one. On both, a file in any
+  other field than WordPress's own no longer gets this leave (it did on the old page): a plugin that adds one may see the rule by chance. `<?php` and
+  anything that reads as code block there as before.
+
+### Removed
+
+- **The edge's Lua no longer scans a long body a second time.** What a body over 32 KB holds is said by cfm-edge, for every body and whole, in
+  `body_facts.log`; the Lua's own scan cost as much as the WAF's check of such a body and in a week on the 8 nodes named nothing more than `<?=` by chance and words inside zip files (ClamAV reads those, where it is on). `body_prof` and
+  `body_markers` in `cfm_waf_config.lua` do nothing (`edge-native/0016-body-scan`).
+- **The edge's Lua no longer measures the bodies the WAF reads** (`cfm_body_facts.lua`; the `[cfm_body_facts]` lines in the edge's error log).
+  It counted read, cut and unread bodies, to ask whether whole bodies are worth reading, and cfm-edge reads them now. `body_facts.log`, cfm-edge's own, stays.
+
+## 2026.12.29
+
+### Fixed
+- **An uploaded EPS or PostScript file is far less often refused by WAF rule 418 for a few characters that stand in it by chance**: one file
+  of 1 MB in 200, no longer four in five. PHP's short tags need more PHP beside them there. **Needs the next
+  cfm-edge release**; any order of upgrades works (`docs/waf.md`, "Rules 418 and 419").
+- **WAF rule 418 no longer refuses a large upload with base64 in it by chance** (a database dump, a WordPress export, an SVG with images):
+  about 1.5 % of files with 4 MB of base64 got a 403. A webshell's name now counts only as a word. **Needs the next cfm-edge release**, which
+  has the rule's scanner; until then a site that meets it can have 418 excluded.
+- **An upload with a very long address is scanned too**: the Lua's message to the daemon was refused over 4 KB.
+- **Every upload the edge hands to ClamAV is scanned, or has a line that says why not.** Some had an `[upload]` line in `cfm.clam.log` and
+  no result; they are scanned now. Files over 1 MB have a queue and a worker of their own and up to 130 s each, since a large archive of
+  a site's code needs more than a minute; the small ones do not wait for them, and a slow file does not count as "clamd is down". Over 100 MB,
+  which clamd does not look into, is `result=skipped_size` (`docs/clamav.md`).
+- **A queued upload is not removed before its scan** when the queue is more than 10 minutes long, and one that a changed `cfm.conf` drops has its line.
+
+### Changed
+- **cfm-edge hands an upload to ClamAV itself, and the visitor does not wait for the daemon** (until now up to 300 ms). A body over
+  1 MB is not copied, and uploads that come while the daemon restarts are scanned when it is back. Their `[upload]` line in `cfm.clam.log` ends in
+  `via=cfm-edge`. The edge's Lua still does it for a site in inline mode, and with an older cfm-edge: any order of upgrades works
+  (`docs/clamav.md`, "How an upload gets to the daemon").
+
+- **Site Cache: visitors of a site with PixelYourSite get stored pages.** The plugin's `pys_start_session` cookie looked like a
+  session's and kept out everyone who carried it. **Needs the next cfm-edge release.** Nothing to set on a site.
+- **The rules that throttle are counted by cfm-edge itself** (traffic rules with `throttle` / `throttle_total`, `cfm bots throttle`), the
+  edge's Lua only where cfm-edge cannot. A window now opens with a client's first request. A forced unblock no longer clears a
+  throttle, which ends by itself within 10 seconds. **Needs the cfm-edge released with this: upgrade cfm-edge first, or both together.**
+- **WAF rule 444 (logonly) also reads a form's text decoded**, tags `FORM_…`. None of the WAF changes needs a new cfm-edge; with it they cost a large body less.
+
+### Added
+- **Site Cache: how it goes, at a glance.** cfm-admin's page starts with the node's totals (sites with the page cache, how many of people's pages came
+  from a copy, the site time and bytes saved), and a new table says of each site with the page cache whether it gains and what could be done next:
+  longer copies (5 minutes, then 1 hour), a cookie to ignore, a plugin that opens a session for everyone, or a site nobody asks for here any more.
+  Nothing changes until you press a button. `cfm webtop site-cache history` and the MCP tool say the same.
+- **cfm-edge has the addresses CFM leaves alone and the trusted proxies' ranges** in the daemon's file of edge tables, and answers for them next to
+  the Lua, which still decides. `cfm edge tables` counts both, `cfm edge tables find <address>` says whether an address is on
+  either and by which entry, and `edge_health` `native-tables` warns when the two do not agree (`docs/edge-health.md`).
+- **WAF rules 445 and 446 (logonly): template injection.** An expression that makes a template engine run code (Twig, Smarty, Jinja,
+  FreeMarker, ERB and others) or a server-side include: 445 in the path or the query, 446 in a POST body (`WAF_SSTI:EXPR`, `WAF_SSTI_BODY:EXPR`). A week of access
+  logs of five nodes had one scanner's requests and no visitor's.
+- **WAF rule 605 reads the path too (logonly):** a line end and a response's header there is `WAF_CRLF:CRLF_PATH`. What it says of the
+  query and the body is unchanged.
+- **Site Cache: which sites would gain from the page cache.** cfm-admin's Site Cache page lists the sites without it by the server time that
+  copies would save, over the last 24 hours (`cfm webtop site-cache candidates`, MCP `site_cache_candidates`). The numbers are an upper bound, for the
+  log does not say which cookies a visitor has.
+- **Site Cache: a trial.** "Start a trial" (`cfm webtop site-cache trial <vhost>`) judges a site's pages by the real rules, stores none and changes
+  nothing for its visitors. It says how many would have been copies, which cookies kept the others out and what to do about each
+  (`docs/site-cache-runbook.md` §7a). **It needs the cfm-edge released with this**: with an older one the daemon starts none.
+- **Site Cache: a shop can ignore WooCommerce's "recently viewed" cookie**, which that widget sets on every product page and so keeps all of them
+  out of the page cache. Off for every site; one site at a time in cfm-admin or with `--ignore-recently-viewed`. The site is not sent the cookie for
+  a stored page, so nobody gets another visitor's list. **The price: the widget is empty in stored pages, and what a visitor sees on them does not go on their list.** Carts and logins
+  stay out as ever (`docs/site-cache-runbook.md` §3). **It needs the cfm-edge released with this**: with an older one the daemon refuses it.
+
+### Security
+
+- **Site Cache: a visitor with PixelYourSite's `pys_advanced_form_data` cookie (name, email, phone) always passes by the page cache.**
+  Older versions of the plugin (up to 11.4.1; Pro 12.6.6 does, 12.6.8 does not) print it into the page, and that page could be stored for everyone.
+  **Needs the next cfm-edge release**; until then `cfm webtop site-cache set <vhost> --auth-cookies pys_advanced_form_data` does it for
+  one site (the option replaces the list). It can no longer be listed as a tracking cookie.
+
+### Added
+
+- **WAF rule 444 (logonly):** the PHP shapes of rules 431, 434 and 436 to 439, which read the first 2 KB of a
+  POST body, looked for in its first 32 KB. It only logs (`WAF_PHP_HIDDEN:<tag>`), and its hits decide which of
+  the six reads further (`docs/waf.md`, "Rule 444"). Needs no new cfm-edge.
+
+### Changed
+- **Site Cache: a visitor who answered Complianz' consent banner gets stored pages, on every site and with nothing to set.** Until now each of
+  them passed by the page cache unless the site listed `cmplz_*`. The site is not told of the answer when a page is fetched to be stored,
+  so nobody gets a page made by another visitor's consent. A site that itself shows content by the answer (the plugin's
+  `[cmplz-consent-area]`) keeps the old way with `--auth-cookies 'cmplz_*'` (`docs/site-cache-runbook.md` §3). **Needs the cfm-edge released
+  with this: upgrade cfm-edge first, or both together.**
+
+### Added
+- **WAF: more of a long body is looked at, for the log only.** The rules that read a form to 8 KB, multipart and XML to 16 and text to 2 are asked
+  once more about such a body, with the 32 KB the edge holds, where nothing blocked it. What only that finds is a `logonly` hit of rule 427 or 428,
+  `WAF_PADDED:WIDE:<ids>`; nothing that is refused or let through today changes. It costs 0.3 to 1.3 ms on those bodies. Read the hits before
+  `body_scan_budget` goes up. `body_scan_wide = 0` in `cfm_waf_config.lua` turns it off (`docs/waf.md`).
+- **WAF rules 427 and 428 (`logonly`) know more SQL injection, and script**: their kinds `SQLI` and `XSS`, past the first 32 KB of a body, however
+  long it is.
+- **Site Cache: which cookies keep a site's pages out of the page cache, by name** (never a value): in cfm-admin under "What the
+  cache gave", `cfm webtop site-cache history <vhost>`, the API and the MCP tool `site_cache_history`. It counts the ones visitors
+  send and the ones a page sets, also when the page was fetched and not stored for it. Next to a name that may go on the
+  site's tracking cookies there is a button that adds it, for the cookies of ads and statistics CFM knows; any other is still listed by hand. `cmplz_*` (Complianz) only for a
+  site whose pages are the same whatever the visitor answered (`docs/site-cache-runbook.md` §3). Counted from this version on.
+- **Site Cache: WHMCS' session cookie (`WHMCS<random>`) is on the built-in session list**, so a logged-in client area is
+  never served from, or stored in, the page cache. Needs the cfm-edge released with it; until then list the name with
+  `--auth-cookies`. A `WHMCS…` name (or a prefix that covers it, `whm*`) on a site's tracking cookies is taken off it at
+  the daemon's start, and that site's cache starts over (logged). Upgrade in the usual
+  order, cfm-edge first or both together: the new edge takes every cookie of the site out of a stored copy.
+
+### Added
+- **Site Cache: a site may let Complianz' cookies by** (`cfm webtop site-cache set <vhost> --tracking-cookies
+  'cmplz_*'`, or the tracking-cookie list in cfm-admin). By default a visitor who answered the consent banner
+  passes by the page cache. List it only on a site whose pages are the same whatever the visitor answered
+  (`docs/site-cache-runbook.md` §3 says how to check). Needs the cfm-edge released with it: where an older one
+  decides (`SITE_CACHE_NATIVE = 1`), it keeps passing them by.
+
+### Changed
+- **The Site Cache's rules are cfm-edge's alone** (its module decides; the edge's Lua had a copy of them). Nothing changes for a
+  site: both gave the same answers. What does: a purge or a changed policy is at the edge in about 2 s on every node, also
+  while `SITE_CACHE = 0`, so an incident needs no edge reload any more (`docs/site-cache-runbook.md` §8); without cfm-edge's word
+  nothing is cached, and `edge_health` `native-cache` warns. Needs cfm-edge 1.31.11-20261229.103720 or newer.
+- **`SITE_CACHE_NATIVE` does nothing any more**: `/etc/cfm/detectors.d/78-site-cache-native.conf`, where it is, can go.
+- **`cfm webtop site-cache stats` counts since the daemon's start** and at once (it was the edge's, pushed once a minute); a save
+  of `detectors.conf` no longer empties it. The `X-CFM-Cache` debug stamp shows a page's lifetime and old copy, not the recipe's name.
+- **WAF: no rule has a Lua any more.** 501, 502 and 512 (logins, WordPress's login probed, XML-RPC calls: the rules that count)
+  are cfm-edge's native engine's alone, as the other 129 since 2026.12.29. Same tags, windows, thresholds and modes. A
+  request that the engine cannot count passes, and `cfm edge check` says so. Nothing is compared any more:
+  `kind=waf_parity` and `kind=waf_request_summary` are gone from the edge's log, and a worker's first line is
+  `kind=waf_request_native rules=<n> not_run=<ids>`.
+- **`native_source` and `uri_scan_len` in `/etc/cfm/cfm_waf_config.lua` do nothing** (the first is named in the edge's log at a
+  reload). A rule is switched off by its mode or an exclude.
+
+### Fixed
+- **`cfm webtop site-cache set <vhost> --preset NAME`, or `--auto-purge WHEN`, works on its own**: it answered
+  "nothing to change" unless another flag was given too.
+
+### Removed
+- **`make waf-corpus` and `make waf-corpus-gotestwaf`**: they ran the labelled corpora through the Lua WAF, which has no rule
+  left (`docs/waf.md` "Labelled corpora").
+
+**Upgrade cfm-edge first, or both together.** With `SITE_CACHE_NATIVE = 1` a cfm-edge from before this day caches
+nothing for a vhost whose policy has something new in it: a purged path, an old-copy time, an auto-purge that ran, or a TTL that
+was changed. With `0` its answers for such a vhost are counted as different.
+
+### Added
+- **Site Cache: the old copy at once, while a new page is fetched** (`--micro-stale 1h`, "Old copy" in cfm-admin).
+  Off unless a vhost turns it on. Lifetime and old copy together are 24 h at most.
+- **Site Cache: auto-purge.** A vhost's pages (not its static files) go when its owner saves a change in WordPress or
+  WooCommerce (`--auto-purge saves`), or an order comes in too (`orders`): within seconds with
+  `SITE_CACHE_NATIVE = 1`, else within about 60 s. At most once in 10 s. It does not see a change by cron,
+  the command line or `admin-ajax.php`. **On for a new vhost whose TTL is over 1 minute; no vhost
+  that exists gets it.**
+- **Site Cache: presets** (`--preset safe|normal|shop|long`, buttons in cfm-admin) that set the micro tier, its times
+  and the auto-purge at once.
+- **Site Cache: what it gave each vhost, for 30 days**: people and bots, bytes, the site's time saved, why a page
+  was not asked of the cache. cfm-admin "What the cache gave", `cfm webtop site-cache history`,
+  `/api/v1/site-cache/history`, MCP `site_cache_history`. Kept across restarts (`/var/lib/cfm/site_cache_history.json.gz`).
+- **Site Cache: purge one page or a part of a site.** `cfm webtop site-cache purge <vhost> /news/` or
+  `'/shop/*'` (quote the `*`), the same in cfm-admin's Purge and as `&path=` in the API. Every query of
+  the path goes too, pages and static files. **Needs the cfm-edge of this day or newer.**
+
+### Changed
+- **Site Cache: one policy covers `www.x` and `x`**, where only one of the two has a policy: the other name is cached with
+  the same settings now. A policy of its own (an opt-out too), or a wildcard over that name, still wins.
+- **Site Cache: a page's lifetime is any time from 5 s to 24 h** (it was the nearest of 5, 10, 30, 60, 90, 120
+  and 300 s). Every stored setting keeps its value. cfm-admin warns above 5 minutes: a change of the
+  site shows after that time, or after a purge. Another TTL starts the vhost's
+  pages from an empty cache. The page zones are now four
+  (`cfm_micro_60s`, `_300s`, `_3600s`, `_86400s`) instead of seven; pages start from an empty cache once.
+  The new edge config needs the cfm-edge of this day; with an older one the old config and its seven lifetimes stay.
+- **Site Cache: a page that may not be stored any more takes its old copy with it** (it began to set a cookie, went
+  private, or is gone). Until now the copy could be given once more, to those who came while it was fetched.
+
+### Removed
+
+- **129 of the WAF's rules have no Lua any more: cfm-edge's native engine is the WAF.** (The next three entries, and
+  the 38 rules of 2026.12.29 below.) Three still have one, those that count logins and XML-RPC calls (501, 502, 512). So `cfm edge waf off`,
+  or a cfm-edge without the engine, now means no WAF but these three;
+  `cfm edge check` warns of it. The on/off and the excludes per site, the modes, the order, the bans and the logs stay
+  where they were.
+- **The Lua of the 43 CVE rules** (10001 to 10045, `WAF_CVE.md`): exploits of WordPress, Joomla, Magento, Drupal,
+  vBulletin and PHP itself. cfm-edge's native engine has decided them since 2026.12.28. What they match,
+  their modes, bans, order and alerts (`WAF/CVE-…`) are the same, and a site owner's WAF switch still
+  leaves them on.
+  **With `cfm edge waf off`, or on a cfm-edge without the engine, these do not run.** `uri_scan_len` and
+  `max_scan_len` in `cfm_waf_config.lua` no longer change how far they read. The way back:
+  `edge-native/0013-waf-cve-rules`. A new CVE rule is written in `configs/cfm-waf.rules` now, and in cfm-edge
+  where it needs code (`WAF_CVE.md` §7).
+- **The Lua of 28 more WAF rules, those that read the query with the start of a body** (301, 303 to 305,
+  307, 309, 318, 319, 322 to 331, 333, 338, 440, 510, 511, 601, 605, 606, 701, 702): SQL injection, PHP
+  wrappers and serialized objects, shell commands, Log4Shell, XXE, SSRF, script markup in a post,
+  XML-RPC's multicall and pingback. cfm-edge's native engine has decided them since 2026.12.28. What
+  they match, their modes, bans and order are the same.
+  **With `cfm edge waf off`, or on a cfm-edge without the engine, these do not run**: with the 38
+  before them, that is now most of the WAF on an ordinary request. `uri_scan_len` and `max_scan_len` in
+  `cfm_waf_config.lua` no longer change how far they read; `body_scan_budget` still does. The way
+  back: `edge-native/0011-waf-query-body-rules`.
+- **The Lua of the 20 WAF rules on a body and its uploaded files** (401 to 405, 412, 414 to 420, 426, 431,
+  434, 436 to 439): webshells by name and by content, PHP in a post, obfuscated code, disguised files.
+  cfm-edge's native engine has decided them since 2026.12.28. What they match, their modes, bans and order
+  are the same. **With `cfm edge waf off`, or on a cfm-edge without the engine, no upload and no body is
+  checked for a webshell**. **With `cfm edge body off`** those
+  that need the parts of a body do not run: 412, 415, 418 to 420, 426, 417 on a multipart body, parts of 401
+  and 402; `cfm edge` and `cfm edge check` say so. Such nodes had the Lua for most of these until now: turn
+  it on (`cfm edge body on`). `max_scan_len`, `php_webshell_*`, `script_obfuscation_*` and
+  `upload_obfuscation_*` in `cfm_waf_config.lua` no longer change how these read. The log lines
+  `kind=waf_parity_summary` and `body_facts_prefilter_miss` are gone. The way back:
+  `edge-native/0012-waf-body-rules`.
+  One case differs: a body with its own delimiter inside a file, which rule 420 blocks. Where 401 used to name it
+  first and ban, it is 420's 403 without a ban now. (420 has never hit on our nodes.)
+
+### Added
+- **The Site Cache's rules also run in cfm-edge itself** (its `NATIVE-CACHE.md`, S1 and S2), next to the edge's
+  Lua: the daemon writes the policies to `/var/lib/cfm/site-cache.policy`, and every answer of the two is
+  compared. `edge_health` has a new check, `native-cache`. **`[webdetector] SITE_CACHE_NATIVE = 1`** lets
+  cfm-edge decide, with the Lua behind it; `0`, the default, only compares. No site's settings change. With
+  it on, a purge or a changed policy reaches the edge in ~2 seconds, not in up to 60. **Needs the cfm-edge
+  that has `cfm_cache_policy`**: upgrade cfm-edge before this package, or both together; with an older one
+  the edge's new config is not deployed, and the edge keeps the one it has.
+
+### Removed
+
+- **The Lua of the other 32 WAF rules on a request's path, headers and query** (101 to 103, 201, 202,
+  302, 306, 308, 310, 312 to 317, 320, 321, 332, 334, 335, 337, 339, 411, 530, 531, 603, 604, 607 to
+  609, 613, 801), as for the first six in 2026.12.28: traversal, reflected XSS, shell and PHP code in the query,
+  scanners by User-Agent, header tricks, cart crawlers. What they match, their modes, bans and order are
+  the same. **With `cfm edge waf off`, or on a cfm-edge without the engine, these do not run.** A node
+  that set `uri_scan_len` or `max_scan_len` in `cfm_waf_config.lua` no longer changes how far they read.
+  The way back: `edge-native/0010-waf-query-header-rules`.
+
+### Removed
+- **The edge's Lua that took a site's `Set-Cookie` for the challenge's cookies out of its answers.**
+  cfm-edge does it alone (`cfm_clear_guard`, since 2026-12-28; `edge-native/0009-cookie-guard`), so this CFM
+  needs a cfm-edge that has it (1.31.11-20261228.214052 or newer, which the packages ask for since the
+  release before).
+  `edge_health` `native-clearance` warns where it is not on.
+- **The daemon's routes for the edge's Lua from before 2026-12-29**: `/nginx/edgeban`,
+  `/nginx/clientdeny`, `/nginx/lockdown`, `/nginx/clearance/revoked` and `/nginx/fppolicy`, with the
+  journal of ban changes behind the first. The edge has these lists in the edge tables. **Reload
+  first an edge that still runs that older Lua** (its last reload failed; `cfm edge check`,
+  `edge-reload-stale`): from this upgrade on no unban reaches it, an armed fingerprint policy stops
+  within 30 s, and its client denies are left to the daemon after 10 minutes.
 
 ## 2026.12.28
+
+### Changed
+- **cfm-edge alone answers for the edge bans, client denies, vhost lockdowns, clearances taken back,
+  fingerprint policies and user-agent emergency rules**, from the file the daemon writes; the edge's
+  Lua that polled and copied these lists is gone (~1,500 lines and a 64 MB shared dict;
+  `edge-native/0007-edge-lists`). **Needs the cfm-edge released with it** (`cfm_tables … spare=`): upgrade
+  cfm-edge first or both together; the packages refuse an older one. A ban, an unban or a disarm
+  reaches the edge in about 2 s. `cfm edge tables` has no `on`, `off` or `native` any more, and an
+  `/etc/cfm-edge/cfm-tables.conf` left behind is not read.
+- **A full disk no longer holds up an unblock at the edge**: while the daemon cannot write
+  `/var/lib/cfm/edge-tables.bin` it writes `/run/cfm/edge-tables.bin`, which the edge reads too.
+- `edge_health` `native-tables` is critical when the edge has none of these lists; `client-deny` is
+  part of it. `EDGE_CLIENT_DENY = log` leaves the denies to the daemon and compares no more.
+  `cfm debug` and `/api/v1/webdet/edge-ban` no longer count what the edge refused: `native-tables`
+  does.
+- **`cfm edge check` warns when the native WAF engine runs but does not answer** for a reason of
+  ours: the body facts are off, a rule failed three times, a worker gave up asking
+  (`waf-native-rules`, `docs/edge-health.md`). Until now only the edge's error log said so.
+
+### Removed
+
+- **The Lua of WAF rules 104, 336, 410, 413, 602 and 612** (secret files by name, scanners'
+  User-Agents, webshells' names, a site named by an address, a page view without a browser's
+  headers). cfm-edge's native engine decides them since 2026-12-28; now nothing stands behind it.
+  **`cfm edge waf off` switches these rules off**, and `cfm edge check` warns while the engine is
+  off. The way back: `edge-native/0008-waf-request-rules`.
+- **The WAF's old way back for large and chunked request bodies** (`body_buffered_enforce = false`
+  in `cfm_waf_config.lua`, `CFM_WAF_BODY_BUFFERED_ENFORCE=0`). They are enforced like any other
+  since 2026-12-22, and no node ever used it. A key left in a file does nothing.
+
+### Added
+
+- **WAF rule 614: a request that a rule could not be asked about meets a challenge**
+  (`WAF_UNREAD`, `docs/waf.md`). It costs the engine more work than a request may, or its body
+  can be read in more than one way. The first step to a WAF without its Lua, which looks at such
+  requests today. Needs the next cfm-edge (engine 18); an older one leaves the rule out, and
+  nothing changes. None of 16.4 million requests would have met it.
+- **`cfm edge tables on`: cfm-edge answers from the daemon's file of edge bans, client denies, vhost
+  lockdowns and clearances taken back** (cfm-edge `NATIVE-TABLES.md`, step T1), next to the Lua, which
+  decides as before. The new `edge_health` check `native-tables` says how the two compare and whether
+  cfm-edge's copy is current. Off by default; needs a cfm-edge that has `cfm_tables` (an older one is
+  refused by the command, and the edge's start moves the drop-in aside).
+- **`cfm edge tables native on`: cfm-edge's own answers decide** for these four and for the
+  fingerprint policies and the user-agent emergency rules (steps T2 and T3), with the Lua behind
+  them where cfm-edge has no answer. A fingerprint is then never asked of the daemon, so a flood of
+  made-up ones cannot use up that budget, and an unblock or a disarm reaches the edge in about 2 s
+  instead of 5 to 30. Off by default; `cfm edge tables on` compares all six first.
+
+### Changed
+
+- **The native WAF engine turns itself on** on a node where nothing was decided: `install-edge.sh`
+  and every package deploy run `cfm edge waf default`. `cfm edge waf off` is kept now, as a
+  marker in `/etc/cfm-edge/cfm-waf.conf`: it used to remove the file, so a node whose engine was
+  switched off before this version is switched on by its next deploy (run `off` again there).
+
+### Changed
+
+- **Twelve WAF rules act on what a month of logs said** (`docs/waf-rules-ledger.md`). Every new
+  block is a 403 without a ban of its own (`RULE_<id> = 1` in `[waf_security]` arms one; the
+  403s count for `403_flood` like any other):
+  - **block:** 202 (a quoted User-Agent; its reason is `WAF_UA_QUOTED` now), 334 (a scanner's
+    SQL), 335 for `VITE_FS` and `LFI_ABS`, 336 (a scanner's User-Agent), 403 (hidden code in an
+    upload), 404 (a webshell as the POST body), 410 (a webshell's name; `adminer.php` and
+    `ws.php` stay a challenge, and open once it is solved: that was a 403), 601 (control characters), 702 for `rentry.co` in the query, and 201 where an
+    empty or a script's User-Agent asks for a secret, configuration or backup file (not on the panels).
+  - **challenge:** 439 (PHP spelled with digits; a member who passed it is only logged) and 531
+    (wishlist links with no Referer, as 530 for the cart).
+  - A URL shortener you host may need an exclude of 702: people shorten `rentry.co` links.
+
+### Fixed
+
+- **WAF 404 no longer meets an administrator who saves a snippet** (Code Snippets, String
+  Locator), as 417 and the upload rules never did. For a logged-in visitor of wp-admin it stays the
+  challenge it was.
+
+### Removed
+
+- **WAF 10035** (WP Rocket beacons the edge could not read whole, log only): every hit was a
+  visitor's browser. 10034 still refuses the exploit.
+
+### Added
+
+- **One file with every list the edge asks the daemon for** (`/var/lib/cfm/edge-tables.bin`; cfm-edge
+  `NATIVE-TABLES.md`, step T0): edge bans, client denies, fingerprint policies, vhost lockdowns,
+  clearances taken back and user-agent rules. The daemon writes it within about a second of a
+  change and at least once a minute; a restart keeps the bans and policies it has not read
+  again yet. Nothing reads it so far: the edge's Lua decides as before. `cfm edge tables` shows
+  how many entries each list has, `cfm edge tables find <address>` whether one is in it.
+
+### Added
+- **WAF rules 441 to 443 (`WAF_B64_INJECT`, `logonly`): PHP and an attack's words in base64, or
+  in base64 twice, anywhere in a POST body**: in a form's fields (441), in JSON, XML or text (442)
+  and in uploaded files (443). The rules before them open the first 2 to 32 KB. They need
+  cfm-edge's engine 17; on an older one they do not run. `docs/waf.md` "Rules 441 to 443".
+- **`challenge_click`, a mode for a WAF rule between `challenge_v2` and `block`:** the visitor
+  must click the page's button, as with cfm-web's "Challenge + click". No rule ships at it.
+- **WAF rules 427 and 428 (`WAF_PADDED`, `logonly`): an attack's words anywhere in a POST body
+  the WAF reads**, in a form's fields and in JSON, XML or text. The rules that know those words read the first
+  2 to 32 KB. cfm-edge's native engine does the search (engine 16), and there is no Lua
+  behind it: with `cfm edge waf off` these two do not exist. `docs/waf.md` "Rules 427 and 428".
+
+### Changed
+- **cfm-edge keeps a site from setting or deleting the challenge's cookies** (`cfm_clear_guard on;`
+  in both web servers), in front of the Lua that did it, which stays behind it for now.
+  `edge_health` `native-clearance` warns if the Lua still finds one. **Needs a cfm-edge with
+  `cfm_clear_guard`: upgrade cfm-edge before, or together with, this CFM.** Over an older one the
+  edge config is not deployed, with a warning, and the edge goes on with the one it has.
+- **cfm-edge's native engine decides the WAF's rules by default**, clean requests and hits
+  alike; CFM's Lua runs where the engine has no answer (an older cfm-edge, `cfm edge waf
+  off`, a rule it could not report) and on a sample of requests, which is compared. Verdicts,
+  modes, excludes and bans are as before, but for one: a file part that PHP does not store
+  (an empty name, or behind a part whose header stops PHP) is no longer a hit of the rules on
+  uploaded files. A check costs less CPU than
+  with the Lua alone (34 % to 96 % less on the test machine, by request).
+  `/etc/cfm/cfm_waf_config.lua` is no longer needed for it: a `native_source` there still
+  wins, by rule (`"lua"`, `"shadow"`), or for all with `native_source = "lua"`.
+- **A POST put back after a challenge is read by the native engine as well** (cfm-edge engine
+  16): rules 418, 419 and 420 now cover it, as does what 426 reads past the first 32 KB.
+- **The client's SYN comes from cfm-edge's `$cfm_syn` only.** What reads it is the same
+  (`os_lie`, the group challenge, the client ledger); 4.1 million connections on the 8 nodes read
+  alike in both layouts first. **Needs cfm-edge 1.31.11-20261227.231205 or newer**: on an older
+  one the SYN is "not reported", and `edge_health` `native-fp` warns. Upgrade CFM before, or
+  together with, the cfm-edge that drops `$cfm_tcpfp`.
+
+### Removed
+- **The edge's Lua that checked and made the clearance cookie**, with `EDGE_CLEARANCE_NATIVE`:
+  cfm-edge does both, after 51,000 cookies on the 8 nodes read alike by the two. Cookies already
+  out stay good, and a line with the key left in `detectors.conf` is ignored. **Needs cfm-edge
+  1.31.11-20261227.231205 or newer** (the packages refuse an older one). `edge_health`
+  `native-clearance` now counts the cookies taken, refused (by reason) and made. The Lua is kept in
+  `edge-native/0006-clearance-cookie`.
+- **The older layout of the SYN** (`64240_2-4-8-1-3_1460_7`), from the edge's Lua, the daemon and
+  `cfm visitors`: lines written before 2026.12.28 group under the value they carry.
+
+### Changed
+- **A WAF rule's mode stands in one place, `configs/cfm-waf.rules`:** `mode` (`disabled`,
+  `logonly`, `challenge_v2`, `block`), `modes` for a part of a rule, and `hold` for a block
+  without a ban. The edge and the daemon both follow it; before, each kept its own copy. No
+  rule changes its mode here, and `/etc/cfm/cfm_waf_config.lua` works as before.
+  **Upgrade cfm-edge first** (engine 16): on an older one every rule goes back to the Lua,
+  with the same verdicts (but 426 then reads the first 32 KB only), and `edge_health` warns,
+  until cfm-edge is upgraded too.
+- **431, 434 and 436, on a node that sets them to `block`:** their ban is held, so their block
+  now stands behind one that bans, as any held rule's.
+- **`cfm edge waf on` says so when the rules file is for a newer cfm-edge**, instead of
+  only "the engine loaded no rule".
 
 ### Added
 

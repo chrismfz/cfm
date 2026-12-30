@@ -54,9 +54,11 @@
 #       writing them — proxy_cache_background_update off (on keeps serving a
 #       stale page whose refresh can no longer be stored), exactly
 #       `proxy_cache_use_stale updating error timeout http_500 http_502
-#       http_503 http_504`, and exactly one `proxy_cache_valid 200 <N>s` with
-#       N the bucket its name and zone say (with the origin headers ignored it
-#       is the only TTL). A proxy_ignore_headers anywhere else (Tier A, server
+#       http_503 http_504`, and exactly one `proxy_cache_valid 200 5s` (what a
+#       page gets when cfm-edge did not set its site's lifetime; `cfm_cache_keep
+#       on` must be there for that), and the site gets the visitor's cookies without the
+#       consent (`proxy_set_header Cookie $cfm_cache_cookie`, once, with
+#       `cfm_cache_hide_consent on`). A proxy_ignore_headers anywhere else (Tier A, server
 #       or http level, which a location would inherit) may not list them.
 #     * the Tier B sentinel `set $cfm_micro_conf "1";` sits in `location /` of
 #       every server that has micro locations, and nowhere else (cfm_cache.lua
@@ -82,9 +84,9 @@
 #       http-level one and it still calls cfm_cache.micro_note (remember-
 #       uncacheable; a server- or location-level log_by_lua would override it).
 #     * lua_shared_dict cfm_cache_uncacheable (remember-uncacheable) exists,
-#       and every micro zone's inactive is at least 30s below cfm_cache.lua's
-#       MICRO_UNCACHEABLE_STALE_TTL (so a stale copy is evicted before the
-#       next probe of a page that stopped being cacheable).
+#       and every micro zone's inactive is above its tier's longest lifetime and
+#       at most twice that (the bound of how old a copy is that a visitor may
+#       get while the page is fetched again).
 #     * proxy_cache_convert_head is never turned off, anywhere (the key has no
 #       method: a body-less HEAD entry would be served to GETs).
 #     * disk rails: every proxy_cache_path carries min_free=2g; every Tier A
@@ -385,14 +387,18 @@ for f in "$EDG"; do
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]cfm_micro_too_big[[:space:];]")) m = m " proxy_no_cache-$cfm_micro_too_big(a-5MB+-dynamic-download-could-fill-the-micro-zone)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_cart_token[[:space:];]")) m = m " proxy_no_cache-$upstream_http_cart_token(a-WooCommerce-cart-session-could-be-stored)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_woocommerce_session[[:space:];]")) m = m " proxy_no_cache-$upstream_http_woocommerce_session(a-WooGraphQL-session-could-be-stored)"
+        if (body !~ (A "proxy_set_header[[:space:]]+Cookie[[:space:]]+[$]cfm_cache_cookie[[:space:]]*;") || cnt(lb, A "proxy_set_header[[:space:]]+[\"\047]?cookie[\"\047]?[[:space:]]") != 1) m = m " Cookie-not-$cfm_cache_cookie(one-visitor-s-consent-in-everyone-s-page)"
+        # a 304 would renew a copy past its lifetime; an intercepted error would answer in its place
+        if (body ~ (A "(proxy_cache_revalidate|proxy_intercept_errors)[[:space:]]")) m = m " micro-proxy_cache_revalidate/proxy_intercept_errors-not-allowed"
         if (body !~ (A "proxy_cache_background_update[[:space:]]+off[[:space:]]*;")) m = m " micro-proxy_cache_background_update-must-be-off(stale-page-served-while-refresh-cannot-store)"
         if (cnt(body, A "proxy_cache_use_stale[[:space:]]") != 1 || body !~ (A "proxy_cache_use_stale[[:space:]]+updating[[:space:]]+error[[:space:]]+timeout[[:space:]]+http_500[[:space:]]+http_502[[:space:]]+http_503[[:space:]]+http_504[[:space:]]*;")) m = m " micro-proxy_cache_use_stale-must-be-exactly-updating-error-timeout-http_500-http_502-http_503-http_504"
-        # The bucket TTL is the only TTL now: the location name, its zone and
-        # its one proxy_cache_valid must all say the same N.
+        # The lifetime of a site is set by cfm-edge (cfm_cache_keep); the one of the
+        # location is what a page gets when nobody set one: the least, 5 s. The
+        # location name and its zone must say the same tier.
         zn = ""; if (match(body, A "proxy_cache[[:space:]]+cfm_micro_[0-9]+s[[:space:]]*;")) { zn = substr(body, RSTART, RLENGTH); sub(/^.*cfm_micro_/, "", zn); sub(/s.*$/, "", zn) }
         hn = lh; sub(/^location @cfm_micro_/, "", hn); sub(/s \{$/, "", hn)
         if (zn == "" || hn != zn) m = m " micro-location-name-and-zone-disagree(@cfm_micro_" hn "s-vs-cfm_micro_" zn "s)"
-        else if (cnt(body, A "proxy_cache_valid[[:space:]]") != 1 || body !~ (A "proxy_cache_valid[[:space:]]+200[[:space:]]+" zn "s[[:space:]]*;")) m = m " micro-proxy_cache_valid-must-be-exactly-200-" zn "s(the-bucket-TTL)"
+        else if (cnt(body, A "proxy_cache_valid[[:space:]]") != 1 || body !~ (A "proxy_cache_valid[[:space:]]+200[[:space:]]+5s[[:space:]]*;")) m = m " micro-proxy_cache_valid-must-be-exactly-200-5s(a-page-whose-lifetime-nobody-set)"
       }
       # Tier B forwards no client-forgeable client-IP / geo / TLS-hint / proxy
       # header (an app that reads one would store the forged answer for all):
@@ -581,6 +587,8 @@ for f in "$EDG"; do
         if (fw == "proxy_cache_path") { z = ST[k]; gsub(/[[:space:]]+/, " ", z); print "CZONE " z }
         if (fw == "proxy_cache_methods" && u ~ /[[:space:]]["\047]?(post|put|patch|delete)["\047]?([[:space:];]|$)/) print "ERR line " SL[k] ": proxy_cache_methods lists a non-GET/HEAD method — a cached POST/PUT result would be served to every client."
       }
+      if (cnt(all, A "cfm_cache_hide_consent[[:space:]]") != 1 || all !~ (A "cfm_cache_hide_consent[[:space:]]+on[[:space:]]*;")) print "ERR no single `cfm_cache_hide_consent on;` — every visitor who answered a consent banner would pass by the page cache."
+      if (cnt(all, A "cfm_cache_keep[[:space:]]") != 1 || all !~ (A "cfm_cache_keep[[:space:]]+on[[:space:]]*;")) print "ERR no single `cfm_cache_keep on;` — every page would be good for 5 s, and an old copy whose page may not be stored any more would stay for its tier."
       if (nm1 != 1) print "ERR $cfm_req_auth is written by " nm1 " copies of its map — it must have exactly one."
       if (nm2 != 1) print "ERR $cfm_cache_non200 is written by " nm2 " copies of its map — it must have exactly one."
       if (nm3 != 1) print "ERR $cfm_cc_nostore is written by " nm3 " copies of its map — it must have exactly one."
@@ -770,7 +778,7 @@ for f in "$EDG"; do
   n_why=$(grep -cE '^[[:space:]]*set[[:space:]]+\$cfm_micro_why[[:space:]]' "$f" || true)
   [ "$n_max" = "$n_why" ] && [ "$n_max" -ge 2 ] || err "$f: 'set \$cfm_micro_max' appears $n_max time(s), want one per main server ($n_why, next to \$cfm_micro_why) — the HTTPS server must carry it."
   if [ -z "$got_max" ]; then
-    err "$f: no 'set \$cfm_micro_max \"$want_max\";' — cfm_cache.lua would clamp every micro TTL to the 120s bucket of an older conf."
+    err "$f: no 'set \$cfm_micro_max \"$want_max\";' — cfm_cache.lua would cache no page."
   elif [ "$got_max" != "$want_max" ]; then
     err "$f: \$cfm_micro_max is [$(tr '\n' ' ' <<< "$got_max")], not the largest cfm_cache.lua MICRO_BUCKETS entry ($want_max)."
   fi
@@ -799,27 +807,25 @@ done
 # its render cfm-edge.conf) — gone with OpenResty (2026-12-13): one conf.
 static_n=${nstatic_of[$EDG]:-?}
 
-# ── (e2) a stale copy must age out while its key is marked uncacheable: after an
-# EXPIRED refresh that cannot be stored, cfm_cache.lua skips micro for the key
-# for MICRO_UNCACHEABLE_STALE_TTL, and nothing reads the entry meanwhile — so
-# every micro zone's inactive must end well inside that window (30s margin for
-# the fetch itself), or the next probe finds the old copy and serves it again
-# to the requests that arrive during its fetch.
-stale_ttl=$(sed -n 's/^local MICRO_UNCACHEABLE_STALE_TTL[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$LUA_CACHE" 2>/dev/null || true)
-if [ -z "$stale_ttl" ]; then
-  err "$LUA_CACHE: no 'local MICRO_UNCACHEABLE_STALE_TTL = <seconds>' — cannot check the micro zones' inactive against it."
-else
-  for f in "$EDG"; do
-    # the parsed statements: comments stripped, a directive wrapped over lines
-    # joined, and the LAST inactive= wins (as in nginx)
-    inact=$(sed -nE 's/.*[[:space:]]inactive=([0-9]+)(s|m)?([[:space:]].*|;.*)$/\1 \2/p' <<< "${mzones_of[$f]:-}")
-    [ "$(wc -l <<< "$inact")" = "$(wc -w <<< "$micro_ttls")" ] && [ -n "$inact" ] || { err "$f: could not read the inactive= of every micro zone ($micro_ttls; want <n>s or <n>m)."; continue; }
-    while read -r n u; do
-      secs=$n; [ "$u" = "m" ] && secs=$((n * 60))
-      [ $((secs + 30)) -le "$stale_ttl" ] || err "$f: a micro zone has inactive=${n}${u:-s}, not at least 30s below cfm_cache.lua MICRO_UNCACHEABLE_STALE_TTL=${stale_ttl}s — a stale copy would survive its key's uncacheable mark and be served again at the next probe."
-    done <<< "$inact"
-  done
-fi
+# ── (e2) how old a copy may get: a page nobody asked for stays until its zone's
+# inactive, and is given to whoever comes while it is fetched again. So a tier's
+# inactive is above its longest lifetime (N, in its name) and at most twice that. A
+# copy whose page may not be stored any more goes at once (cfm_cache.lua
+# micro_setcookie_filter).
+# (that they do it: cfm_cache_test.lua, cfm-edge tests/cfm-conf.sh)
+grep -q '^ .*act("cfm_cache_drop_v1")' "$LUA_CACHE" && grep -q '^ .*act("cfm_cache_keep_v1"' "$LUA_CACHE" || err "$LUA_CACHE: nothing calls cfm_cache_keep_v1 or cfm_cache_drop_v1 — every page would be good for 5 s, and an old copy whose page may not be stored any more would be served again at each fetch."
+# the policies: without them cfm-edge says nothing, and nothing is cached
+[ "$(grep -cE '^[[:space:]]*cfm_cache_policy[[:space:]]+/var/lib/cfm/site-cache\.policy[[:space:]]+spare=/run/cfm/site-cache\.policy;' "$EDG")" = 1 ] \
+  || err "$EDG: no 'cfm_cache_policy /var/lib/cfm/site-cache.policy spare=/run/cfm/site-cache.policy;' — nothing would be cached."
+for f in "$EDG"; do
+  # the parsed statements: comments stripped, a directive wrapped over lines
+  # joined, and the LAST inactive= wins (as in nginx)
+  inact=$(sed -nE 's#.*/cfm_micro_([0-9]+)s[[:space:]].*[[:space:]]inactive=([0-9]+)s([[:space:]].*|;.*)$#\1 \2#p' <<< "${mzones_of[$f]:-}")
+  [ -n "$inact" ] && [ "$(wc -l <<< "$inact")" = "$(wc -w <<< "$micro_ttls")" ] || { err "$f: could not read the inactive= of every micro zone ($micro_ttls; want <n>s)."; continue; }
+  while read -r n secs; do
+    [ "$secs" -gt "$n" ] && [ "$secs" -le $((n * 2)) ] || err "$f: zone cfm_micro_${n}s has inactive=${secs}s, not above ${n}s and at most twice that — a copy would go before its time, or be given far too old."
+  done <<< "$inact"
+done
 
 # ── (f) every @cfm_micro_<n>s block was delimited: one span per MICRO_BUCKETS
 # entry, from the line of its location statement to the line of the brace
@@ -882,4 +888,4 @@ if [ "$fail" -ne 0 ]; then
   echo "[site-cache-config] FAILED — see errors above (invariant: caching is bypass-by-default; the gate must come from Lua)." >&2
   exit 1
 fi
-echo "[site-cache-config] OK: cfm_static zone declared, Tier B micro buckets = cfm_cache.lua MICRO_BUCKETS ($micro_ttls; zone + internal @cfm_micro_<n>s location, no more, no fewer), \$cfm_cache_skip bypass-by-default, every proxy_cache location gated + buffered + (micro) internal, only-200 rail (\$cfm_cache_non200) enforced, encoding rail (\$cfm_cache_no_ae on every cache location, exact 3-entry map), request-identity rails (\$cfm_req_auth bypass + map, full g\$cfm_cache_gen|\$server_addr|\$scheme|\$cf_xfp:// key, per-tier lock_timeout, forwarded headers pinned) on every cache location, every location + every proxy_cache directive accounted for, cache dirs provisioned by the daemon and cfm-cache-dirs.sh == the proxy_cache_path dirs, Vary never ignored, Cache-Control/Expires/X-Accel-Expires/Set-Cookie ignored only in micro with the \$cfm_cc_nostore/\$cfm_xae_nocache/\$cfm_micro_too_big rails (volatile maps) + the \$cfm_sc_unsafe rail (server default \"1\", one server header filter calling micro_setcookie_filter, none in a micro location) + background_update off + use_stale incl. http_5xx + proxy_cache_valid == the bucket, the \$cfm_micro_conf sentinel only in a redirect-free location / of the micro server (server default \"\"), the cfm_cache_uncacheable dict with micro inactive < MICRO_UNCACHEABLE_STALE_TTL, convert_head never off, the include set pinned, no other writer of a guarded or header-family variable (named capture, map/geo/set*, string-form *_by_lua; inline Lua, long strings included, uses ngx.var only as ngx.var.<name>), GET/HEAD-only cache methods ($static_n static locations)."
+echo "[site-cache-config] OK: cfm_static zone declared, Tier B micro buckets = cfm_cache.lua MICRO_BUCKETS ($micro_ttls; zone + internal @cfm_micro_<n>s location, no more, no fewer), \$cfm_cache_skip bypass-by-default, every proxy_cache location gated + buffered + (micro) internal, only-200 rail (\$cfm_cache_non200) enforced, encoding rail (\$cfm_cache_no_ae on every cache location, exact 3-entry map), request-identity rails (\$cfm_req_auth bypass + map, full g\$cfm_cache_gen|\$server_addr|\$scheme|\$cf_xfp:// key, per-tier lock_timeout, forwarded headers pinned) on every cache location, every location + every proxy_cache directive accounted for, cache dirs provisioned by the daemon and cfm-cache-dirs.sh == the proxy_cache_path dirs, Vary never ignored, Cache-Control/Expires/X-Accel-Expires/Set-Cookie ignored only in micro with the \$cfm_cc_nostore/\$cfm_xae_nocache/\$cfm_micro_too_big rails (volatile maps) + the \$cfm_sc_unsafe rail (server default \"1\", one server header filter calling micro_setcookie_filter, none in a micro location) + background_update off + use_stale incl. http_5xx + proxy_cache_valid 5s, the \$cfm_micro_conf sentinel only in a redirect-free location / of the micro server (server default \"\"), the cfm_cache_uncacheable dict, each micro inactive within twice its tier, cfm_cache_keep on, convert_head never off, the include set pinned, no other writer of a guarded or header-family variable (named capture, map/geo/set*, string-form *_by_lua; inline Lua, long strings included, uses ngx.var only as ngx.var.<name>), GET/HEAD-only cache methods ($static_n static locations)."

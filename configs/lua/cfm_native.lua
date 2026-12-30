@@ -13,7 +13,7 @@
 --                  uses it where the native one decides.
 --   asn_first()    asn_arg, only where it decides, for the clearance path's
 --                  policy question (cfm_fppolicy.lookup_ip).
---   asn()          the ASN itself, only where it decides (cfm_client_deny).
+--   asn()          the ASN itself, only where it decides (cfm_tables.lua deny).
 --   fp_count()     how many connections have cfm-edge's fingerprints of the
 --                  ClientHello (NATIVE-FP.md; read in cfm_tlsfp.ja4).
 --   tuple_count()  whether a TLS request had cfm-edge's `tls_fp` tuple (the same).
@@ -184,7 +184,7 @@ function _M.asn_first(ip)
 end
 
 -- The ASN itself where the native one decides, as digits; "0": looked up, no
--- record. nil: not known here (cfm_client_deny.lua then asks the daemon).
+-- record. nil: not known here (cfm_tables.lua deny: the daemon is asked then).
 function _M.asn(ip)
   if not first() then return nil end
   local asn = native_var("cfm_asn", ip)
@@ -309,10 +309,16 @@ function _M.stats()
   local out = { ts = ngx.time(), geo_decides = decides(), fp_seen = fp_stats() }
   local st, why = _M.status()
   if st then out.native = st else out.not_reported = why end
-  local dok, deny = pcall(require, "cfm_client_deny")
-  if dok and type(deny) == "table" and deny.stats then out.client_deny = deny.stats() end
   local cok, clr = pcall(require, "cfm_clearance")
   if cok and type(clr) == "table" and clr.native_stats then out.clearance = clr.native_stats() end
+  local tok, tab = pcall(require, "cfm_tables")
+  if tok and type(tab) == "table" and tab.stats then out.tables_seen = tab.stats() end
+  local aok, sip = pcall(require, "cfm_selfip")
+  if aok and type(sip) == "table" and sip.native_stats then out.addr_seen = sip.native_stats() end
+  local lok, lg = pcall(require, "log-cfm")
+  if lok and type(lg) == "table" and lg.native_stats then out.log_seen = lg.native_stats() end
+  local sok, sc = pcall(require, "cfm_cache")
+  if sok and type(sc) == "table" and sc.stats then out.cache_seen = sc.stats() end
   return out
 end
 

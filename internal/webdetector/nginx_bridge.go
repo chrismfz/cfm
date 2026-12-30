@@ -17,10 +17,6 @@
 //   POST /nginx/vhost       { "host":"example.com", "action":"challenge", "ttl_sec":600 }
 //   POST /nginx/vhost/clear { "host":"example.com" }
 //   GET  /nginx/status      → NginxBridgeStatus (for cfm status / debug)
-//   GET  /nginx/edgeban?epoch=E&seq=N → the edge-ban changes since N, or the
-//                              whole list (cfm_edgeban.lua; edge_ban_feed.go)
-//   GET  /nginx/clearance/revoked?v=V → the IPs whose clearance a malpath
-//                              challenge revoked (cfm_clearance.lua; clearance_revoke.go)
 //
 // The edge asks per request over the same socket (cfm_decision.lua).
 
@@ -86,7 +82,7 @@ type NginxBridge struct {
 	okState map[okStateKey]time.Time // (ip,host,scope) → solved-ok expiry (bypasses matching vhost challenge)
 	// bypassFn is IGNORE_IPS / IGNORE_NETS (SetBypassFunc; read through
 	// bypassed). Atomic: a detectors.conf reload sets it again while the
-	// handlers and the edge ban rebuild beside the polls read it.
+	// handlers and the edge tables' loop read it.
 	bypassFn atomic.Pointer[func(string) bool]
 	// wafTestFn is [webdetector] WAF_TEST_IPS (SetWAFTestFunc; read through
 	// IsWAFTestIP): an operator's own test addresses. Their decisions are the
@@ -98,12 +94,11 @@ type NginxBridge struct {
 	stats          bridgeStatsState
 
 	// clrRevoked: ip → until, the IPs whose clearance a malpath challenge
-	// revoked (clearance_revoke.go); clrRevokeVer changes with it (the edge
-	// polls the list by version). Guarded by mu.
-	clrRevoked     map[string]time.Time
-	clrPublished   map[string]time.Time // ip → the until last published (a version bump)
-	clrRevokeVer   uint64
-	clrRevokeEpoch string
+	// revoked (clearance_revoke.go); clrRevokeVer changes with it
+	// (edge_tables.go). Guarded by mu.
+	clrRevoked   map[string]time.Time
+	clrPublished map[string]time.Time // ip → the until last published (a version bump)
+	clrRevokeVer uint64
 
 	// onClearanceRevoked is told of each NEWLY recorded revocation (none was
 	// live for the IP) and its end: the edge will challenge the cleared
@@ -138,7 +133,7 @@ type NginxBridge struct {
 
 	// OnTrigger is called when an external push (e.g. cfm_waf.lua) sets a new
 	// IP decision via POST /nginx/ip. The hook receives the IP, action
-	// ("logonly"|"challenge"|"challenge_v2"|"block" — the verbatim edge tier,
+	// ("logonly"|"challenge"|"challenge_v2"|"challenge_click"|"block" — the verbatim edge tier,
 	// even where ipState stores the normalized "challenge" for a
 	// challenge_v2 push), reason (e.g. "WAF_XSS"), TTL, the per-request
 	// forensic fields (UA / Referer / Content-Type) that Lua attaches to every
@@ -156,19 +151,13 @@ type NginxBridge struct {
 	// held; dispatched async.
 	OnWAFStats func(hourUnix int64, host string, count int)
 
-	// OnCacheStats is called once per row of the Site Cache stats snapshot
-	// pushed by Lua (cfm_cache.lua schedule_stats_flush_if_needed). Each row carries a per-vhost
-	// map of cache status (HIT/MISS/BYPASS/…) to an ABSOLUTE count since the
-	// edge dict was created; the persister UPSERTs (replaces) the vhost's
-	// counts. Set via SetCacheStatsHook. Called without b.mu held; a push's
-	// rows are delivered by ONE async hook event, in order.
-	OnCacheStats func(host string, counts map[string]int)
-
 	// OnObserve is called when the edge (or others) reports an observed request outcome.
 	// Typical use: WAF returns 403, but we want webdetector to "see" that 403 and escalate.
 	// Called without b.mu held.
 	OnObserve func(ip, host, uri, method string, status int, reason string, wafRuleID int, ua string)
 
+	// ListUAEmergency returns the live user-agent emergency rules (edge_tables.go).
+	ListUAEmergency func() []UAEmergencyRule
 	// ListWAFExcludes returns current dynamic WAF exclude entries.
 	ListWAFExcludes func() []excludeEntry
 
@@ -191,10 +180,8 @@ type NginxBridge struct {
 	// ListCachePolicy returns the per-vhost Site Cache policy feed: every vhost
 	// with an enabled tier, plus an opt-out row (no tier) for an all-off entry
 	// — exact host or narrower wildcard — that a broader armed wildcard covers
-	// (siteCacheStore.PolicyFeed). The Lua
-	// worker polls this via /nginx/cache/config to refresh its per-worker
-	// cache, which gates the edge's proxy_cache locations. See
-	// configs/lua/cfm_cache.lua and site_cache.go.
+	// (siteCacheStore.PolicyFeed). edge_cache.go writes it to the file cfm-edge
+	// reads.
 	ListCachePolicy func() []CachePolicyRow
 
 	// RuleDecision evaluates dynamic traffic rules for the current request
@@ -290,7 +277,7 @@ type NginxBridge struct {
 	// retired bridge stays the listener's handler until its successor
 	// attaches, so a handler can dispatch after the bridge stopped.
 	hookMu sync.RWMutex
-	// hooksMu guards OnTrigger / OnObserve / OnWAFStats / OnCacheStats: the
+	// hooksMu guards OnTrigger / OnObserve / OnWAFStats: the
 	// wrapper may clear them when its Engine stops while the retired bridge
 	// still answers (bridge_listener.go). Handlers read them once, through
 	// triggerHook etc., and call the copy they read.
@@ -298,8 +285,9 @@ type NginxBridge struct {
 	// hookDone is the drainer's done channel (ServeDecisions), for retire.
 	hookDone <-chan struct{}
 
-	// edgeBanJournal backs /nginx/edgeban (edge_ban_feed.go).
-	edgeBanJournal edgeBanJournal
+	// bypassVer moves with SetBypassFunc: the edge's ban list leaves IGNORE_IPS
+	// out (edge_tables.go).
+	bypassVer atomic.Uint64
 }
 
 func (b *NginxBridge) SetEnricher(e *enrich.Enricher) {
@@ -314,16 +302,18 @@ func (b *NginxBridge) SetEnricher(e *enrich.Enricher) {
 	}
 }
 
-// nginxUploadAllowedDirs: where an upload path the edge hands over may live.
-// Decided per edge engine, never derived (CLAUDE.md §5). cfm-edge adds none:
-// nothing it needs reaches this list (CFM's conf sets the same
-// client_body_temp_path on every engine, a directory this list does not
-// name, and the ClamAV spool is checked separately, above). OpenResty's
-// client_body_temp went with OpenResty support (2026-12-13).
-var nginxUploadAllowedDirs = []string{
-	"/tmp",
-	"/var/tmp",
-}
+// edgeBodyDir is where the edge writes a request body that does not fit its memory
+// buffer (client_body_temp_path in configs/cfm-edge.conf; a test holds the two
+// together): every upload over 1 MB is handed over as a file there.
+const edgeBodyDir = "/var/lib/cfm/nginx/client_body_temp"
+
+// maxUploadMsg holds the longest request line the edge takes, each byte of it escaped.
+const maxUploadMsg = 256 << 10
+
+// nginxUploadAllowedDirs: where an upload the edge hands over by its path may be, directly, besides
+// the ClamAV spool, which is checked separately. Decided per edge engine, never
+// derived (CLAUDE.md §5). A path elsewhere is not scanned, and the log says so.
+var nginxUploadAllowedDirs = []string{edgeBodyDir}
 
 type bridgeCfg struct {
 	Enabled    bool
@@ -570,49 +560,6 @@ type nginxWAFStatsRow struct {
 	Count    int    `json:"count"`
 }
 
-// nginxCacheStatsMsg is the Site Cache snapshot pushed by Lua's
-// cfm_cache.lua schedule_stats_flush_if_needed. Each row is one armed vhost's absolute
-// cache-verdict counts (status -> count); Go upserts idempotently
-// so repeated pushes replace a vhost's counts.
-type nginxCacheStatsMsg struct {
-	Rows []nginxCacheStatsRow `json:"rows"`
-}
-
-type nginxCacheStatsRow struct {
-	Host   string                    `json:"host"`
-	Counts map[string]cacheStatCount `json:"counts"`
-}
-
-// cacheStatCount is one pushed counter. The edge encodes it with cjson, which
-// writes a number of 1e14 or more in exponent form ("1e+14"): decoded into an
-// int that failed the WHOLE push, so every vhost lost its stats for it. Any
-// JSON number is accepted, clamped to [0, 2^53].
-type cacheStatCount int
-
-func (c *cacheStatCount) UnmarshalJSON(b []byte) error {
-	var f float64
-	if err := json.Unmarshal(b, &f); err != nil {
-		return err
-	}
-	switch {
-	case f < 0:
-		f = 0
-	case f > 1<<53:
-		f = 1 << 53
-	}
-	*c = cacheStatCount(f)
-	return nil
-}
-
-// ints returns the row's counts as the hook takes them.
-func (r nginxCacheStatsRow) ints() map[string]int {
-	out := make(map[string]int, len(r.Counts))
-	for k, v := range r.Counts {
-		out[k] = int(v)
-	}
-	return out
-}
-
 type nginxIPClearMsg struct {
 	IP string `json:"ip"`
 }
@@ -668,9 +615,7 @@ func (b *NginxBridge) SetBypassFunc(fn func(string) bool) {
 	} else {
 		b.bypassFn.Store(&fn)
 	}
-	// The edge ban list leaves IGNORE_IPS out: a new list (a config reload)
-	// rebuilds it on the next poll.
-	b.edgeBanResync()
+	b.bypassVer.Add(1)
 }
 
 // bypassed reports whether ip is on IGNORE_IPS / IGNORE_NETS.
@@ -821,7 +766,7 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method", http.StatusMethodNotAllowed)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadMsg)
 
 	var msg nginxUploadMsg
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
@@ -842,21 +787,46 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		ip, host, uri, filename, reason, waf.Token())
 
 	cw := b.clamWired()
-	if bodyFile == "" || cw.mgr == nil || !cw.mgr.Enabled() {
+
+	// Said for each upload that is not scanned: without a line nobody misses its result.
+	notScanned := func(result, why string) {
+		logging.LogfCLAM("[clam_scan] result=%s ip=%s host=%s uri=%s src=%q why=%q", result, ip, host, uri, bodyFile, why)
 		w.WriteHeader(http.StatusOK)
+	}
+	if bodyFile == "" || cw.mgr == nil || !cw.mgr.Enabled() {
+		notScanned("skipped", "the scanner is off")
 		return
 	}
-
 	srcPath, ok := validateUploadSourcePath(bodyFile, msg.AlreadyCopied, cw.pending)
 	if !ok {
-		w.WriteHeader(http.StatusOK)
+		notScanned("refused_path", "not a file the edge may hand over")
 		return
 	}
 
 	fi, err := os.Stat(srcPath)
-	if err != nil || fi.IsDir() || fi.Size() == 0 {
-		w.WriteHeader(http.StatusOK)
+	switch {
+	case err != nil:
+		notScanned("error", err.Error())
 		return
+	case fi.IsDir() || fi.Size() == 0:
+		notScanned("skipped", "empty")
+		return
+	case fi.Size() > clam.MaxUpload:
+		if msg.AlreadyCopied {
+			_ = os.Remove(srcPath)
+		}
+		notScanned("skipped_size", fmt.Sprintf("%d bytes", fi.Size()))
+		return
+	}
+	done := func() {}
+	if q, ok := cw.mgr.(interface {
+		Reserve(int64) (func(), bool)
+	}); ok && !msg.AlreadyCopied {
+		if done, ok = q.Reserve(fi.Size()); !ok {
+			notScanned("queue_full", "not copied")
+			return
+		}
+		defer done()
 	}
 
 	var scanPath string
@@ -870,25 +840,19 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		safeIP := sanitizeForFilename(ip)
 		// A new file (O_EXCL), read without following a symlink: pending
 		// is writable by the edge's user (safefs.CopyToNew).
-		dst, err := safefs.CopyToNew(srcPath, cw.pending,
-			fmt.Sprintf("upload_%d_%s_", time.Now().UnixNano(), safeIP))
+		dst, err := safefs.CopyToNewMax(srcPath, cw.pending,
+			fmt.Sprintf("upload_%d_%s_", time.Now().UnixNano(), safeIP), clam.MaxUpload)
 		if err != nil {
-			logging.LogfCLAM("[upload] copy_failed src=%q err=%v", srcPath, err)
-			w.WriteHeader(http.StatusOK)
+			notScanned("copy_failed", err.Error())
 			return
 		}
 		scanPath = dst
 		tempOwned = true
 	}
 
-	label := "UPLOAD"
-	if reason != "" {
-		label += ":" + reason
-	}
-	if filename != "" {
-		label += ":" + filename
-	}
+	label := clam.UploadLabel(reason, filename)
 
+	done()
 	enqueued := cw.mgr.Enqueue(clam.Job{
 		Path:        scanPath,
 		IP:          ip,
@@ -954,7 +918,7 @@ func (b *NginxBridge) handleUploadScanSync(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "method", http.StatusMethodNotAllowed)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadMsg)
 
 	allow := func(verdict string) clamSyncResponse { return clamSyncResponse{Verdict: verdict} }
 	writeVerdict := func(resp clamSyncResponse) {
@@ -981,11 +945,13 @@ func (b *NginxBridge) handleUploadScanSync(w http.ResponseWriter, r *http.Reques
 	cw := b.clamWired()
 	scanner, _ := cw.mgr.(clamSyncScanner)
 	if cw.mgr == nil || !cw.mgr.Enabled() || scanner == nil {
+		logging.LogfCLAM("[upload_sync] ip=%s host=%s uri=%s verdict=scanner_unavailable block=false", ip, host, uri)
 		writeVerdict(allow("scanner_unavailable"))
 		return
 	}
 	srcPath, ok := validateUploadSourcePath(msg.BodyFile, msg.AlreadyCopied, cw.pending)
 	if !ok {
+		logging.LogfCLAM("[upload_sync] ip=%s host=%s uri=%s verdict=bad_path block=false src=%q", ip, host, uri, msg.BodyFile)
 		writeVerdict(allow("bad_path"))
 		return
 	}
@@ -1048,11 +1014,24 @@ func validateUploadSourcePath(bodyFile string, alreadyCopied bool, clamPending s
 		return srcPath, true
 	}
 	for _, base := range nginxUploadAllowedDirs {
-		if p, ok := validatePathWithinDir(srcPath, base); ok {
+		// Directly in it: a directory below could be swapped for a symlink between this and the copy.
+		if p, ok := validatePathWithinDir(srcPath, base); ok && filepath.Dir(srcPath) == filepath.Clean(base) && filepath.Base(p) == filepath.Base(srcPath) && sameDir(p, base) {
+			// One link, as above: the edge's user can write there too.
+			if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+				return "", false
+			} else if sys, ok := fi.Sys().(*syscall.Stat_t); ok && sys.Nlink != 1 {
+				return "", false
+			}
 			return p, true
 		}
 	}
 	return "", false
+}
+
+// sameDir: the resolved path p is directly in base, itself perhaps behind a link of root's.
+func sameDir(p, base string) bool {
+	real, err := filepath.EvalSymlinks(base)
+	return err == nil && filepath.Dir(p) == real
 }
 
 func validatePathWithinDir(path, base string) (string, bool) {
@@ -1124,8 +1103,6 @@ func NewNginxBridge(sockPath, token string, defaultTTL, okIPTTL time.Duration) *
 		},
 		decisionSem: make(chan struct{}, decisionConcurrencyCap()),
 		goodBot:     newBridgeGoodBotState(),
-
-		clrRevokeEpoch: newClearanceRevokeEpoch(),
 	}
 
 	return b
@@ -1400,19 +1377,6 @@ func (b *NginxBridge) SetWAFStatsHook(fn func(hourUnix int64, host string, count
 	b.hooksMu.Unlock()
 }
 
-// SetCacheStatsHook registers a callback that fires once per row of the Site
-// Cache stats snapshot pushed by Lua. Rows carry a per-vhost map of cache
-// status to absolute count; the consumer should UPSERT (replace) the vhost's
-// counts.
-func (b *NginxBridge) SetCacheStatsHook(fn func(host string, counts map[string]int)) {
-	if b == nil {
-		return
-	}
-	b.hooksMu.Lock()
-	b.OnCacheStats = fn
-	b.hooksMu.Unlock()
-}
-
 // hookQueueSize is the buffer depth for the async hook dispatcher. Sized so
 // that a short scanner burst (a few thousand WAF triggers/sec for a second
 // or two) can be absorbed without dropping; sustained overload will drop
@@ -1490,12 +1454,6 @@ func (b *NginxBridge) wafStatsHook() func(hourUnix int64, host string, count int
 	b.hooksMu.RLock()
 	defer b.hooksMu.RUnlock()
 	return b.OnWAFStats
-}
-
-func (b *NginxBridge) cacheStatsHook() func(host string, counts map[string]int) {
-	b.hooksMu.RLock()
-	defer b.hooksMu.RUnlock()
-	return b.OnCacheStats
 }
 
 // HookDroppedCount returns the cumulative number of hook events dropped
@@ -1993,18 +1951,11 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/clam/overrides", b.instrument("/nginx/clam/overrides", b.handleClamExcludes))
 	mux.HandleFunc("/nginx/clam/mode_overrides", b.instrument("/nginx/clam/mode_overrides", b.handleClamModeOverrides))
 	mux.HandleFunc("/nginx/h3/config", b.instrument("/nginx/h3/config", b.handleHTTP3Config))
-	mux.HandleFunc("/nginx/cache/config", b.instrument("/nginx/cache/config", b.handleCacheConfig))
 	mux.HandleFunc("/nginx/waf/stats", b.instrument("/nginx/waf/stats", b.handleWAFStats))
-	mux.HandleFunc("/nginx/cache/stats", b.instrument("/nginx/cache/stats", b.handleCacheStats))
 	mux.HandleFunc("/nginx/status", b.instrument("/nginx/status", b.handleStatus))
 	mux.HandleFunc("/nginx/upload", b.instrument("/nginx/upload", b.handleUpload))
 	mux.HandleFunc("/nginx/upload/scan", b.instrument("/nginx/upload/scan", b.handleUploadScanSync))
-	mux.HandleFunc("/nginx/fppolicy", b.instrument("/nginx/fppolicy", b.handleFpPolicy))
 	mux.HandleFunc("/nginx/ippolicy", b.instrument("/nginx/ippolicy", b.handleIPPolicy))
-	mux.HandleFunc("/nginx/clientdeny", b.instrument("/nginx/clientdeny", b.handleClientDeny))
-	mux.HandleFunc("/nginx/edgeban", b.instrument("/nginx/edgeban", b.handleEdgeBan))
-	mux.HandleFunc("/nginx/lockdown", b.instrument("/nginx/lockdown", b.handleLockdownFeed))
-	mux.HandleFunc("/nginx/clearance/revoked", b.instrument("/nginx/clearance/revoked", b.handleClearanceRevoked))
 
 	hookDone := b.startHookDispatcher()
 	b.hookDone = hookDone // read by retire, when a successor replaces this bridge
@@ -2021,6 +1972,9 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 		return err
 	}
 	logging.Logf("[nginx_bridge] decision handler attached on unix:%s", sockPath)
+	go b.runEdgeTables(ctx)
+	go b.runEdgeCache(ctx)
+	go b.runEdgeUploads(ctx)
 
 	<-ctx.Done()
 	// Retired: this bridge stays the listener's handler until its successor
@@ -2403,7 +2357,6 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// (it is re-applied after them). The static/host bypasses above still
 	// win, as for every block here.
 	geoFloored, policyDeny := false, false
-	denySet := clientDenySet()
 	switch ph := ClientPolicy(ip, country, func() uint64 { return uint64(asnOf()) }); ph.Action {
 	case "":
 	case "deny":
@@ -2453,8 +2406,8 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		scope = "web"
 	}
 	// Answered on every full decision (clearance_revoke.go): an edge that
-	// still lists the IP after a solve drops its copy on a 0, at once,
-	// instead of on its next poll.
+	// still lists the IP after a solve overrules its list on a 0, at once,
+	// instead of with the next file.
 	clrRevoked := 0
 	if scope == "web" && b.clearanceRevokedLocked(ip, now) {
 		clrRevoked = 1
@@ -2698,11 +2651,6 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		// the 403 counters can skip exactly the policy's 403s
 		// (isClientPolicyDeny403) and nothing else from that client.
 		resp["policy_deny"] = true
-	}
-	if denySet != "" && denySet == clientDenySet() {
-		// The edge compares its own answer with this one
-		// (client_deny_feed.go); not when the denies changed meanwhile.
-		resp["policy_set"] = denySet
 	}
 	if pxListed {
 		resp["rule_action"] = ruleActionObserve // a matched traffic rule below replaces it
@@ -3079,7 +3027,7 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
-	if msg.IP == "" || (msg.Action != "challenge" && msg.Action != "challenge_v2" && msg.Action != "block" && msg.Action != "logonly") {
+	if msg.IP == "" || (msg.Action != "challenge" && msg.Action != "challenge_v2" && msg.Action != wafActionClick && msg.Action != "block" && msg.Action != "logonly") {
 		http.Error(w, "bad fields", http.StatusBadRequest)
 		return
 	}
@@ -3105,17 +3053,22 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 	// (challenge_v2.go, "ChallengeV2 rung marks"). The gate reads it for web-
 	// scope verifies only. Only the web edge pushes /nginx/ip (cfm_panel.lua
 	// never does). The push's host is not needed for the mark.
-	// The OnTrigger hook below still receives the verbatim "challenge_v2" so
+	// challenge_click is the same with the button's click asked of the solve
+	// (markChallengeClickIP).
+	// The OnTrigger hook below still receives the verbatim tier so
 	// cfm.waf.log / waf_trigger history / WAFHitEvent carry the real tier
 	// (wafsec feeds on action=="block" only, so autoblock stays un-keyed).
 	// A WAF test address (WAF_TEST_IPS) keeps no state: no rung mark, no
 	// ipState. The hook below still runs (cfm.waf.log), and skips the rest.
 	wafTest := b.IsWAFTestIP(msg.IP)
 	storeAction := msg.Action
-	if msg.Action == "challenge_v2" {
+	if msg.Action == "challenge_v2" || msg.Action == wafActionClick {
 		storeAction = "challenge"
 		if !wafTest {
 			MarkChallengeV2IP(msg.IP)
+			if msg.Action == wafActionClick {
+				markChallengeClickIP(msg.IP)
+			}
 		}
 	}
 
@@ -3442,37 +3395,6 @@ func (b *NginxBridge) handleHTTP3Config(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewEncoder(w).Encode(map[string]any{"hosts": hosts})
 }
 
-// handleCacheConfig returns the per-vhost Site Cache policy feed (armed vhosts
-// plus opt-out rows — see ListCachePolicy). Polled by configs/lua/cfm_cache.lua
-// every ~60s; it drives the edge's per-vhost cache gates. The body is
-// marshalled to a buffer and sent with an explicit Content-Length so the
-// minimal Lua cosocket reader is never handed a chunked-encoded body (the same
-// requirement the clam-override handlers document).
-func (b *NginxBridge) handleCacheConfig(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	rows := make([]CachePolicyRow, 0)
-	if b.ListCachePolicy != nil {
-		if got := b.ListCachePolicy(); got != nil {
-			rows = got
-		}
-	}
-	buf, err := json.Marshal(map[string]any{"entries": rows})
-	if err != nil {
-		http.Error(w, "encode", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(buf)))
-	_, _ = w.Write(buf)
-}
-
 // maxWAFStatsRows bounds how many (hour,host) rows a single /nginx/waf/stats
 // push may fan out into per-row persistence hooks. The edge flusher snapshots
 // at most get_keys(2000) buckets per push (cfm.lua maybe_flush_waf_insp), so
@@ -3521,70 +3443,6 @@ func (b *NginxBridge) handleWAFStats(w http.ResponseWriter, r *http.Request) {
 				onWAFStats(hr, host, cnt)
 			})
 		}
-	}
-	w.WriteHeader(http.StatusOK)
-}
-
-// maxCacheStatsRows bounds how many per-vhost rows a single /nginx/cache/stats
-// push may hand to the hook. The edge keys only ARMED policies, of which the
-// store holds at most maxSiteCacheEntries — the bound is that, not less (it
-// was 4096, so on a store past that some armed vhosts never got stats);
-// excess rows from a buggy/compromised edge are dropped.
-const maxCacheStatsRows = maxSiteCacheEntries
-
-// maxCacheStatsBody bounds a /nginx/cache/stats push body (see handleCacheStats).
-const maxCacheStatsBody = 4 << 20
-
-// handleCacheStats accepts the periodic Site Cache snapshot pushed by Lua's
-// cfm_cache.lua schedule_stats_flush_if_needed. Body: {"rows":[{host, counts:{status:count,…}}]}
-// with absolute counts per armed vhost; Go upserts each row idempotently.
-//
-// Set via b.OnCacheStats; if no consumer is wired the request is accepted
-// silently so the edge does not spin on retries during a config reload.
-func (b *NginxBridge) handleCacheStats(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	// Cap body size. The edge pushes one row per armed policy key (at most
-	// maxSiteCacheEntries), each a host of up to 253 bytes plus seven counters
-	// (14 digits at most as cjson writes them): ~130 bytes for a typical host
-	// (5000 rows measured at ~0.64 MB), ~445 at worst, so ~2.2 MB — above the
-	// 2 MiB this used to be, which would have rejected the WHOLE push. The
-	// ceiling only stops a compromised edge streaming a huge array.
-	r.Body = http.MaxBytesReader(w, r.Body, maxCacheStatsBody)
-
-	var msg nginxCacheStatsMsg
-	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
-		return
-	}
-	if fn := b.cacheStatsHook(); fn != nil && len(msg.Rows) > 0 {
-		rows := msg.Rows
-		if len(rows) > maxCacheStatsRows {
-			rows = rows[:maxCacheStatsRows]
-		}
-		// ONE hook event per push, not one per row: a push of a few thousand
-		// rows used to overflow the hook queue (hookQueueSize) and drop the
-		// excess, leaving those vhosts without stats.
-		b.dispatchHook(func() {
-			for i := range rows {
-				// Per row: one panicking row must not drop the rest of the
-				// push (the drainer recovers per event, and this is one).
-				func() {
-					defer func() {
-						if r := recover(); r != nil {
-							logging.Logf("[nginx_bridge] cache stats hook panic on %q: %v", siteCacheAuditClip(rows[i].Host, 256), r)
-						}
-					}()
-					fn(rows[i].Host, rows[i].ints())
-				}()
-			}
-		})
 	}
 	w.WriteHeader(http.StatusOK)
 }

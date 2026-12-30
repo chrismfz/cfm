@@ -30,6 +30,64 @@ const GeoDirective = "cfm_geo_table"
 // one build earlier; CFM needs both.
 const GeoSymbol = "cfm_native_status_v1"
 
+// Tables is the native module's own account of a file of the daemon's (the edge
+// tables, the Site Cache's policies), in the worker that was asked.
+type Tables struct {
+	State  string `json:"state"` // on, off, failed
+	Loaded *struct {
+		Seq     uint64 `json:"seq"`
+		Written int64  `json:"written"`
+		At      int64  `json:"at"`    // when that worker read it
+		Spare   bool   `json:"spare"` // from edgetables.SparePath
+		// Trial (the Site Cache's only): sites whose pages are on trial; nil: a cfm-edge that knows of none.
+		Trial *int `json:"trial"`
+		// Viewed (the same): sites that ignore WooCommerce's "recently viewed" cookie; nil: as above.
+		Viewed *int `json:"viewed"`
+	} `json:"loaded"`
+	Trouble *string `json:"trouble"` // why the file on disk is not loaded
+	// HideConsent (the Site Cache's only): the configuration has cfm_cache_hide_consent on; nil: not reported.
+	HideConsent *bool `json:"hide_consent"`
+}
+
+// TablesSeen counts cfm-edge's answers by list since the edge's start
+// (cfm_tables.lua). Native: this cfm-edge has the functions (nil: a Lua from
+// before 2026-12-29).
+type TablesSeen struct {
+	Native   *bool       `json:"native"`
+	Since    int64       `json:"since"`
+	NoneAt   int64       `json:"none_at"` // the last time cfm-edge had no such list
+	Ban      TablesCount `json:"ban"`
+	Revoked  TablesCount `json:"revoked"`
+	Lockdown TablesCount `json:"lockdown"`
+	Deny     TablesCount `json:"deny"`
+	FP       TablesCount `json:"fp"` // the fingerprint policies
+	UA       TablesCount `json:"ua"` // the user-agent emergency rules
+	// Addr: this cfm-edge also answers for the clients left alone and the trusted proxies.
+	Addr     bool        `json:"addr"`
+	Throttle TablesCount `json:"throttle"` // Yes: a request refused; None: one it did not count
+}
+
+// AddrSeen compares cfm-edge's answers about addresses (left alone, the counter's key, a
+// trusted proxy) with the Lua's, which decide (cfm_selfip.lua). Agree is counted by 64 per
+// worker. Once: a difference in the first 3 minutes of its kind (a change of the lists, which the
+// two read at different moments); Differ: one after that.
+type AddrSeen struct {
+	Since    int64 `json:"since"`
+	Agree    int64 `json:"agree"`
+	Once     int64 `json:"once"`
+	Differ   int64 `json:"differ"`
+	DifferAt int64 `json:"differ_at"`
+}
+
+// TablesCount: Yes, an entry applied; None, cfm-edge had no such list; Unsure, a
+// deny needs a country or an ASN that was not known.
+type TablesCount struct {
+	Yes    int64 `json:"yes"`
+	None   int64 `json:"none"`
+	Unsure int64 `json:"unsure"`
+	NoneAt int64 `json:"none_at"` // the last None; 0: none, or an older Lua
+}
+
 // GeoOn reports whether conf holds the directive outside a comment.
 func GeoOn(conf []byte) bool {
 	for l := range strings.Lines(string(conf)) {
@@ -225,28 +283,6 @@ type Decides struct {
 	NoneAt int64  `json:"none_at"`
 }
 
-// ClientDeny is the edge's own match of the armed client denies
-// (cfm_client_deny.lua): the list of the worker that was asked, and the node's
-// counts since the edge's start. Mode is "" until that worker has a list.
-type ClientDeny struct {
-	Mode       string  `json:"mode"`
-	Set        string  `json:"set"`
-	Entries    int64   `json:"entries"`
-	ASNEntries bool    `json:"asn_entries"`     // an ASN is among them
-	CCEntries  bool    `json:"country_entries"` // a country is among them
-	OKAt       float64 `json:"ok_at"`           // when the daemon last confirmed the list
-	Failed     bool    `json:"failed"`
-	Waiting    bool    `json:"waiting"`   // the daemon answered that it has no policies yet
-	DifferAt   int64   `json:"differ_at"` // the last disagreement
-	Since      int64   `json:"since"`
-	Denied     int64   `json:"denied"`
-	AgreeDeny  int64   `json:"agree_deny"`
-	AgreeNone  int64   `json:"agree_none"`
-	EdgeOnly   int64   `json:"edge_only"`
-	DaemonOnly int64   `json:"daemon_only"`
-	Unsure     int64   `json:"unsure"`
-}
-
 // FP counts the TLS connections with cfm-edge's own ClientHello fingerprints and
 // without, since the edge's start, by their first request (cfm_native.lua
 // fp_count). Seen is counted by 16 per worker. Panel: the panel ports. Q: qtp,
@@ -292,32 +328,62 @@ type Stats struct {
 			State string `json:"state"` // on, off, failed
 			Tuple bool   `json:"tuple"` // it has $cfm_tls_tuple
 		} `json:"fp"` // nil: a cfm-edge without them
+		Clear *struct {
+			Guard bool `json:"guard"` // cfm_clear_guard is on
+		} `json:"clear"` // nil: a cfm-edge without it
+		Tables *Tables `json:"tables"` // nil: a cfm-edge without them
+		Cache  *Tables `json:"cache"`  // the Site Cache's policies; nil: a cfm-edge without them
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
-	ClientDeny  *ClientDeny `json:"client_deny"`
 	FP          *FP         `json:"fp_seen"`
-	Clearance   *Clearance  `json:"clearance"` // nil: a cfm-edge or Lua without the twin
+	Clearance   *Clearance  `json:"clearance"`   // nil: an older Lua
+	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
+	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
+	AddrSeen    *AddrSeen   `json:"addr_seen"`   // nil: an older Lua
+	LogSeen     *LogSeen    `json:"log_seen"`    // nil: an older Lua or cfm-edge, or too few requests yet
 }
 
-// Clearance is the edge's count of the clearance tokens its Lua and cfm-edge's
-// cfm_clear both read (cfm_clearance.lua, "The native twin").
+// LogSeen is how the edge's Lua found cfm-edge's line of each request next to its own, which is the one it sends
+// (log-cfm.lua compare). Agree is counted by 256 per worker. What names the columns and keys of the last difference.
+type LogSeen struct {
+	Since    int64  `json:"since"`
+	Agree    int64  `json:"agree"`
+	Differ   int64  `json:"differ"`
+	DifferAt int64  `json:"differ_at"`
+	Failed   int64  `json:"failed"` // not compared, though this cfm-edge can
+	FailedAt int64  `json:"failed_at"`
+	What     string `json:"what"`
+}
+
+// CacheSeen is what the edge's Lua had of cfm-edge's Site Cache rules since the edge's
+// start (cfm_cache.lua).
+type CacheSeen struct {
+	Native bool  `json:"native"` // this cfm-edge has them
+	None   int64 `json:"none"`   // requests it said nothing of
+	NoneAt int64 `json:"none_at"`
+	// Page: a Lua from before 2026-12-29 (it compared its own answers with cfm-edge's).
+	Page json.RawMessage `json:"page"`
+}
+
+// Clearance is the edge's count of the clearance cookies cfm-edge checked and made
+// (cfm_clearance.lua).
 type Clearance struct {
-	Since     int64 `json:"since"`
-	Same      int64 `json:"same"`
-	Reason    int64 `json:"reason"` // both refused it, for different reasons
-	Odd       int64 `json:"odd"`    // a token rewritten by its holder: the Lua alone took it
-	Differ    int64 `json:"differ"` // one took what the other refused
-	DifferAt  int64 `json:"differ_at"`
-	Mint      int64 `json:"mint"` // new tokens each side took from the other
-	MintBad   int64 `json:"mint_bad"`
-	MintBadAt int64 `json:"mint_bad_at"`
-	Error     int64 `json:"error"` // the comparison itself failed
-	ErrorAt   int64 `json:"error_at"`
-	PanelSame int64 `json:"panel_same"` // how many of Same and Mint were for a panel port
-	PanelMint int64 `json:"panel_mint"`
-	// Decides is "native" where [webdetector] EDGE_CLEARANCE_NATIVE = 1, else "lua"
-	Decides string `json:"decides"`
+	// Available: this cfm-edge has the functions. Nil: the edge still runs a Lua
+	// from before 2026-12-28, which counts otherwise.
+	Available     *bool `json:"available"`
+	Since         int64 `json:"since"`
+	OK            int64 `json:"ok"`
+	Expired       int64 `json:"expired"`
+	BadSig        int64 `json:"bad_sig"`
+	IPMismatch    int64 `json:"ip_mismatch"`
+	HostMismatch  int64 `json:"host_mismatch"`
+	ScopeMismatch int64 `json:"scope_mismatch"`
+	Made          int64 `json:"made"`
+	NotMade       int64 `json:"not_made"`
+	NotMadeAt     int64 `json:"not_made_at"`
+	PanelOK       int64 `json:"panel_ok"` // how many of OK and Made were for a panel port
+	PanelMade     int64 `json:"panel_made"`
 }
 
 var token atomic.Pointer[string]

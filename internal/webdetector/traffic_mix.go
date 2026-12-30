@@ -395,8 +395,9 @@ func tmOriginMs(rec LogRec) int64 {
 	}
 	// URT only: RT includes the client's transfer. A fast origin logs 0.000
 	// and a retried one "0.1, 0.2" (URT parses as 0): both count as 0 here.
+	// A 101's is how long the WebSocket stayed open, no work of the origin's.
 	t := rec.URT
-	if t < 0 {
+	if t < 0 || rec.Status == 101 {
 		t = 0
 	}
 	return int64(t * 1000)

@@ -45,10 +45,10 @@ check(not path_for(nil):find("fp=", 1, true), "no ngx.ctx: no fp")
 
 -- G1c: the connection's stack rides with fp= only, through cfm_tlsfp's
 -- shape checks.
-stack.rtt, stack.tcp = "900000/60000/9000/0", "64240_2-4-8-1-3_1460_7/64/d"
+stack.rtt, stack.tcp = "900000/60000/9000/0", "mstnw/64240/1460/7/64/d"
 local p = path_for({ cfm_tlsfp_raw = "771|4865|29|h2" })
 check(p:find("&rtt=900000%2F60000%2F9000%2F0", 1, true), "rtt= sent with fp=")
-check(p:find("&tcp=64240_2-4-8-1-3_1460_7%2F64%2Fd", 1, true), "tcp= sent with fp=")
+check(p:find("&tcp=mstnw%2F64240%2F1460%2F7%2F64%2Fd", 1, true), "tcp= sent with fp=")
 check(not path_for({ cfm_tlsfp_raw = false }):find("rtt=", 1, true), "no fp (a relay): no rtt")
 check(not path_for({ cfm_tlsfp_raw = false }):find("tcp=", 1, true), "no fp (a relay): no tcp")
 stack.rtt, stack.tcp = "", ""

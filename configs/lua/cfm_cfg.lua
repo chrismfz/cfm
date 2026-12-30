@@ -59,11 +59,10 @@ local M = {
   -- `body_scan_budget` (json = 32768 today), otherwise this reader truncates
   -- the body BEFORE the WAF applies its budget and the larger budgets are never
   -- realised — a payload past byte 8192 in a JSON/multipart/xml body escaped
-  -- every body-aware rule. Kept at the max budget so the get_norm_ab rules'
-  -- per-type budget is the effective limit. (Raw-body detectors that ignore
-  -- body_budget — e.g. detect_upload_filename — are truncated directly by this
-  -- cap, so it also sets their scan window, now above the nominal multipart
-  -- budget.) The invariant is asserted by
+  -- every body-aware rule. Kept at the max budget so the
+  -- per-type budget is the effective limit of the rules that go by it. (The rules on a body's own bytes, 401 and the
+  -- like, do not go by this cap: cfm-edge's engine reads them as the body comes, and of
+  -- one put back after a challenge what is stored.) The invariant is asserted by
   -- scripts/tests/cfm_waf_body_budget_test.lua. Well within post_resume_max_len
   -- = 65536, which already buffers the body for challenge replay.
   --
@@ -81,15 +80,6 @@ local M = {
   -- JSON / API bodies; larger uploads stream. Allowlisted paths are unaffected
   -- (they read regardless of size, as before).
   waf_body_read_max_cl = tonumber(os.getenv("CFM_WAF_BODY_READ_MAX_CL") or "1048576"),
-
-  -- A POST body the gate reads only because the location buffers it anyway (no
-  -- Content-Length, or one over waf_body_read_max_cl, on `location /`; added
-  -- 2026-10-09) is enforced like any other since 2026-12-22. "0" puts it back
-  -- in burn-in: its WAF hits are pushed and logged as logonly
-  -- (`waf_body_burnin would=<action>`) and the request is decided without that
-  -- body, except for cfm.lua's BURNIN_ENFORCE_IDS. The switch for a node is
-  -- body_buffered_enforce = false in cfm_waf_config.lua (a reload applies it).
-  waf_body_buffered_enforce = (os.getenv("CFM_WAF_BODY_BUFFERED_ENFORCE") ~= "0"),
 
   -- Challenge POST replay: a challenged POST's body is stashed (shared dict,
   -- base64) and re-applied after the challenge solves, so form content is not

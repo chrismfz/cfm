@@ -81,7 +81,7 @@ func inlineManager(t *testing.T, sock string, mut func(*Config)) *Manager {
 		mut(&cfg)
 	}
 	m := NewManager(cfg)
-	m.started = true // no workers: sync path only; fallback jobs stay queued
+	m.started.Store(true) // no workers: sync path only; fallback jobs stay queued
 	return m
 }
 

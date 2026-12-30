@@ -1049,6 +1049,7 @@ func runDaemon(args []string) {
 	startVhostArmsPersist(ctx)
 	// The vol_z store (shadow): each vhost's client counts over 8 days.
 	startVhostVolumePersist(ctx)
+	startSiteCacheHistoryPersist(ctx)
 	// The clients' unsolved challenges over 3 days (client_repeat.go, shadow).
 	startClientRepeatPersist(ctx)
 	go func() {
@@ -1107,6 +1108,8 @@ func runDaemon(args []string) {
 	)
 
 	blMgr = blocklists.NewManager(blocklists.ApplierFunc(be.ApplyFeed))
+	blMgr.SetNoBanDir(blocklists.NoBanDir)
+	blMgr.SetLatePrune(be.PruneExternalFeeds)
 	blocklists.SetActive(blMgr) // read by GET /api/v1/firewall/feeds
 
 	// The node's own allow/block sets for the proxied-client filter
@@ -1398,8 +1401,8 @@ func runDaemon(args []string) {
 	// Fingerprint-policy pull → webdetector enforcement store (docs/challenge.md,
 	// E3, node slice): the agent Runner pulls the armed per-fingerprint policies
 	// from cfm-web (same channel/creds as the heartbeat) and this sink swaps
-	// the snapshot into the package-level store the /nginx/fppolicy bridge
-	// lookup answers from. Enforcement posture (FP_POLICY / FP_POLICY_ALLOW_FPS)
+	// the snapshot into the package-level store the edge tables are written
+	// from. Enforcement posture (FP_POLICY / FP_POLICY_ALLOW_FPS)
 	// is applied separately from detectors.conf at webdetector registration.
 	agLc.SetFingerprintPolicySink(func(rows []agentpkg.FingerprintPolicyRow) {
 		ps := make([]webdet.FingerprintPolicy, 0, len(rows))
@@ -1536,6 +1539,10 @@ func runDaemon(args []string) {
 		}
 
 		if cfg.Clam.Enabled {
+			uploadsGID := -1
+			if g := sslcollector.CfmGroupID(); g > 0 {
+				uploadsGID = g
+			}
 			clamMgr = clam.NewManager(clam.Config{
 				Enabled:     cfg.Clam.Enabled,
 				Network:     cfg.Clam.Network,
@@ -1545,6 +1552,8 @@ func runDaemon(args []string) {
 				QueueSize:   cfg.Clam.QueueSize,
 				PendingDir:  cfg.Clam.PendingDir,
 				InfectedDir: cfg.Clam.InfectedDir,
+				UploadsDir:  webdet.EdgeUploadsDir,
+				UploadsGID:  uploadsGID,
 				ScanScope:   cfg.Clam.ScanScope,
 				SigIgnore:   cfg.Clam.SigIgnore,
 
@@ -1560,21 +1569,6 @@ func runDaemon(args []string) {
 			clamMgr.Start()
 			detpkg.SetClamManager(clamMgr)
 			_ = detpkg.TryWireClamBridge()
-
-			if cfg.Clam.PendingDir != "" {
-				go func(dir string) {
-					t := time.NewTicker(5 * time.Minute)
-					defer t.Stop()
-					for {
-						select {
-						case <-ctx.Done():
-							return
-						case <-t.C:
-							sweepPendingDir(dir, 10*time.Minute)
-						}
-					}
-				}(cfg.Clam.PendingDir)
-			}
 
 			logging.LogfCLAM("[clam] enabled network=%s address=%s timeout=%s workers=%d queue=%d pending=%s infected=%s nginx_hook=%v",
 				cfg.Clam.Network, cfg.Clam.Address, cfg.Clam.Timeout,
@@ -1799,6 +1793,16 @@ func runDaemon(args []string) {
 		done()
 	}
 
+	// The NOBAN lists' last copies, before anything can ban (the feeds
+	// themselves load after the detectors, below).
+	if cfgDir != "" {
+		if b, err := os.ReadFile(filepath.Join(cfgDir, "cfm.blocklists")); err == nil {
+			if feeds, _, err := blocklists.ParseConfigReport(bytes.NewReader(b)); err == nil {
+				blocklists.PreloadNoBan(blocklists.NoBanDir, feeds)
+			}
+		}
+	}
+
 	done = step("initial:detectorsStart")
 	detpkg.SetFW(be)
 	detpkg.Start(ctx, detpkg.Options{
@@ -2016,34 +2020,5 @@ func resolveOutboundAllowOwners(cfg *cfgpkg.Config) {
 	cfg.Outbound.AllowGIDs = cfg.Outbound.AllowGIDs[:0]
 	for id := range seenGID {
 		cfg.Outbound.AllowGIDs = append(cfg.Outbound.AllowGIDs, id)
-	}
-}
-
-func sweepPendingDir(dir string, maxAge time.Duration) {
-	// Not through a symlink at dir (one planted before scanner became
-	// 0750): it would remove upload_* files wherever it points.
-	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
-		return
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	cutoff := time.Now().Add(-maxAge)
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if !strings.HasPrefix(e.Name(), "upload_") {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil || !info.ModTime().Before(cutoff) {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
-		logging.LogfCLAM("[clam] sweep removed stale temp path=%s age=%s",
-			path, time.Since(info.ModTime()).Round(time.Second))
-		_ = os.Remove(path)
 	}
 }

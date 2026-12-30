@@ -9,7 +9,7 @@ import {
   scRecipeBuild,
   trackingNames,
 } from "./site-cache-recipes.js";
-import { STATIC_RECIPES, MICRO_RECIPES_OFFERED, isBucketTTL, hostError } from "./site-cache-model.js";
+import { STATIC_RECIPES, MICRO_RECIPES_OFFERED, runsAsStored, hostError } from "./site-cache-model.js";
 
 test("recipe keys are unique and non-empty", () => {
   const keys = SC_RECIPES.map((r) => r.key);
@@ -30,7 +30,7 @@ test("every recipe builds valid set patches", () => {
       if (p.micro && p.micro.enabled) {
         assert.ok(MICRO_RECIPES_OFFERED.includes(p.micro.recipe), rcp.key);
         // A micro recipe always sends its TTL: without one the edge runs 5 s.
-        assert.ok(isBucketTTL(p.micro.ttl), `${rcp.key}: ttl ${p.micro.ttl}`);
+        assert.ok(runsAsStored(p.micro.ttl), `${rcp.key}: ttl ${p.micro.ttl}`);
       }
       // A disabled tier sends no recipe (the stored one is kept for a re-enable).
       for (const t of [p.static, p.micro]) if (t && !t.enabled) assert.deepEqual(t, { enabled: false }, rcp.key);
@@ -45,13 +45,13 @@ test("a recipe names only its own tier (the set API merges)", () => {
   assert.deepEqual(stat, [{ host: "a.com", static: { enabled: true, recipe: "static_lean" } }]);
 });
 
-test("near_static carries the chosen bucket", () => {
+test("near_static carries the chosen TTL", () => {
   const rcp = scRecipe("near_static");
   const vars = scRecipeVarsDefaults(rcp, { vhosts: "news.example.com" });
   assert.equal(vars.ttl, "10s");
   assert.equal(scRecipeBuild(rcp, { ...vars, ttl: "30s" })[0].micro.ttl, "30s");
-  assert.equal(scRecipeBuild(rcp, { ...vars, ttl: "60s" })[0].micro.ttl, "60s");
-  assert.match(scRecipeErrors(rcp, { ...vars, ttl: "45s" }).join(" "), /pick one of 10s, 30s, 60s/);
+  assert.equal(scRecipeBuild(rcp, { ...vars, ttl: "1h" })[0].micro.ttl, "1h");
+  assert.match(scRecipeErrors(rcp, { ...vars, ttl: "45s" }).join(" "), /pick one of 10s, 30s, 1m/);
 });
 
 test("errors: required vhosts, an invalid host, a host out of scope", () => {

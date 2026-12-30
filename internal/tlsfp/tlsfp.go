@@ -20,7 +20,8 @@
 // never key on it (the shadow-first invariant for signals). Since the E3 node
 // slice, one ENFORCEMENT path exists: an OPERATOR-armed per-fingerprint policy
 // (cfm-web fingerprint_policies → the agent pull → FingerprintPolicyForID →
-// the /nginx/fppolicy bridge lookup, webdetector/fppolicy.go). The
+// the edge tables, webdetector/edge_tables.go; cfm-edge computes the id too,
+// modules/cfm_tables, held to this one by TestIDFixture). The
 // fingerprint-to-UA mapping remains something to DERIVE from real traffic —
 // writing it from memory is the mistake internal/uaplausible exists to warn
 // about; the cipher names are also OpenSSL-build dependent, so a table lifted
@@ -29,9 +30,8 @@
 // TRUST BOUNDARY (revisited for the E3 enforcement, as promised): the edge
 // clears any client-supplied X-CFM-TLS before setting its own, so in edge mode
 // the value is edge-generated. Enforcement inputs stay on that safe side —
-// the /nginx/fppolicy lookup's tuple is built by the edge itself
-// (cfm_tlsfp.value()) and travels over the token-authed bridge socket, never a
-// client header. A client that reaches the daemon's listener directly
+// the policy lookup's tuple is built by the edge itself
+// (cfm_tlsfp.value()) and looked up there, never a client header. A client that reaches the daemon's listener directly
 // (loopback / legacy DNAT) can still supply a header, which today taints only
 // LOG/EVIDENCE surfaces (solve lines, solver-farm findings): it cannot evade
 // an armed policy (its spoofed value never feeds the edge lookup), and using
@@ -121,9 +121,8 @@ type Print struct {
 	// SHADOW: logged, nothing decides on it; corporate proxies and some VPNs
 	// read as relays too. Empty when absent or not of that shape.
 	TLSRTT string
-	// TCPFP is the client's TCP SYN (cfm-edge's patch 0004, field 12), always
-	// in CFM's own layout (syn.go), whichever of the two the edge sent. It
-	// is the operating system's stack, so a Windows UA over a Linux SYN is a
+	// TCPFP is the client's TCP SYN (cfm-edge's patch 0004, field 12), in
+	// CFM's own layout (syn.go). It is the operating system's stack, so a Windows UA over a Linux SYN is a
 	// relay or a person behind one. SHADOW, like the rest; a NAT or CGNAT
 	// lowers the TTL, a relay sends its own SYN. Empty when absent.
 	TCPFP string

@@ -108,7 +108,6 @@ if not ok_clearance then
     panel_scope = function(...) return "web" end,
   }
 end
-local bit = require "bit"
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -203,8 +202,7 @@ local CFG = setmetatable({
   post_clearance_cadence = (_bridge_cfg.post_clearance_cadence ~= false),
   -- Fingerprint-policy edge gate (Step 0c). Bridge-derived, 10s TTL: flipping
   -- [webdetector] FP_POLICY=0 removes the WHOLE per-request Step-0c cost
-  -- (tlsfp tuple build + md5 + dict + any /nginx/fppolicy lookup), not just
-  -- the daemon's answers. Default on (nil/absent → true), fail-safe idiom.
+  -- (tlsfp tuple build and its lookup). Default on (nil/absent → true), fail-safe idiom.
   fp_policy = (_bridge_cfg.fp_policy ~= false),
 }, { __index = _cfg_static })
 
@@ -261,15 +259,14 @@ end
 local rules_ok, rules = pcall(require, "cfm_rules")
 if rules_ok and rules and rules.init then rules.init(CFG) end
 
--- Box-wide UA emergency rules. The module reads /var/lib/cfm/ua_emergency.json
--- lazily (per-worker, 3s refresh interval). When pcall fails, the check is
--- silently disabled and traffic flows through the normal pipeline.
+-- The counter behind a user-agent emergency rule's throttle (Step 0b).
 local ua_emerg_ok, ua_emerg = pcall(require, "cfm_ua_emergency")
 
--- Vhost LOCKDOWN set (cfm_lockdown.lua, fed from the daemon): Step 0 withdraws
--- the crawler bypass on a locked vhost. A load failure leaves the bypass as it
--- always was (fail-open to the old behaviour).
-local lockdown_ok, lockdown = pcall(require, "cfm_lockdown")
+-- The daemon's lists as cfm-edge answers from them (cfm_tables.lua): lockdowns,
+-- client denies, clearances taken back, fingerprint policies, user-agent rules
+-- (the edge bans through cfm_edgeban.lua). Without the module none of them acts.
+local tables_ok, tables = pcall(require, "cfm_tables")
+tables_ok = tables_ok and type(tables) == "table"
 
 -- WAF module loaded once at worker init, not on every request.
 -- pcall here behaves identically to the previous per-request pcall:
@@ -313,6 +310,9 @@ end
 -- visitor, nor a visitor's page a crawler.
 local function micro_cache_target()
   if ngx.ctx.cfm_no_micro then micro_skip("waf"); return nil end
+  -- A WebSocket handshake stays in its location: the @cfm_micro_<n>s ones do
+  -- not carry it to the origin ($cfm_ws_upgrade; nil on an older conf).
+  if ngx.var.cfm_ws_upgrade == "websocket" then micro_skip("websocket"); return nil end
   if not cache_ok or not cfm_cache or not cfm_cache.micro_gate then return nil end
   local ok, target = pcall(cfm_cache.micro_gate, ngx.ctx.cfm_micro_class)
   if ok and type(target) == "string" then return target end
@@ -323,9 +323,6 @@ end
 -- for the pure ct_is_inspectable() classifier used by the body-read gate (F07).
 -- If it fails to load, the F07 Content-Type branch fails closed (skips the read).
 local wutil_ok, wutil = pcall(require, "cfm_waf_util")
--- WAF body coverage measurement (log-only; docs/waf.md "Body coverage
--- measurement"). Every call into it is pcall'd: it never decides a request.
-local bf_ok, bf = pcall(require, "cfm_body_facts")
 -- cfm_waf_detectors (a dependency of cfm_waf): its Magento SOAP matcher
 -- decides which SOAP bodies waf_should_read_body_or_soap reads.
 local wdet_ok, wdet = pcall(require, "cfm_waf_detectors")
@@ -468,29 +465,6 @@ local function normalize_host(raw)
   return h
 end
 
-local function b64url_decode(s)
-  s = tostring(s or ""):gsub("-", "+"):gsub("_", "/")
-  local pad = #s % 4
-  if pad == 2 then s = s .. "=="
-  elseif pad == 3 then s = s .. "="
-  elseif pad == 1 then return nil end
-  return ngx.decode_base64(s)
-end
-
-local function hex_from_bin(bin)
-  if not bin then return "" end
-  return (bin:gsub(".", function(c) return string.format("%02x", string.byte(c)) end))
-end
-
-local function ct_eq_hex(a, b)
-  if #a ~= #b then return false end
-  local diff = 0
-  for i = 1, #a do
-    diff = bit.bor(diff, bit.bxor(a:byte(i), b:byte(i)))
-  end
-  return diff == 0
-end
-
 -- Self-origin / IGNORE_NETS bypass predicate — extracted to cfm_selfip so the
 -- web edge and cfm_panel.lua share ONE implementation (no drift; §5). The module
 -- encapsulates the cfm_filecache-backed self-ips + ignore-nets caches and the
@@ -604,14 +578,11 @@ local function waf_should_read_body(uri, method)
   -- `uri` is the path ($uri carries no query string): WooCommerce's
   -- `/?wc-ajax=…` endpoint is matched on the query, by argument name. This
   -- entry was dead until 2026-10-09: a body the size/CT gate would not have
-  -- read here is marked like the buffered ones (burn-in when switched off).
-  -- AFTER the path allowlist: anyone can append `wc-ajax=` to any URL, and
-  -- checked above them it put a chunked or large body to most of them (read
-  -- and enforced without it) in burn-in, where only BURNIN_ENFORCE_IDS
-  -- blocks; e.g. a Magento upload with `?wc-ajax=1` (fixed 2026-12-05).
+  -- read here is marked like the buffered ones.
+  -- AFTER the path allowlist: anyone can append `wc-ajax=` to any URL.
   if ("&" .. lower(ngx.var.args or "")):find("&wc-ajax=", 1, true) then
     if not (wutil_ok and wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, false)) then
-      ngx.ctx.cfm_body_burnin = true
+      ngx.ctx.cfm_body_extra = true
     end
     return true
   end
@@ -627,10 +598,9 @@ local function waf_should_read_body(uri, method)
   -- the location buffers it anyway (`buffered`, above); elsewhere it streams.
   local read = wutil_ok and wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, buffered) or false
   -- Read only because the location buffers it (the old gate would not have):
-  -- marked, so Step 2 can put it in burn-in when buffered bodies are not
-  -- enforced (CFG.waf_body_buffered_enforce, waf.body_buffered_enforced).
+  -- marked for a body that cannot be read (below).
   if read and buffered and not wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, false) then
-    ngx.ctx.cfm_body_burnin = true
+    ngx.ctx.cfm_body_extra = true
   end
   return read
 end
@@ -642,8 +612,7 @@ end
 -- 10028 (CVE-2026-48356). Read only where the gate above would not, and
 -- never more than it would read (waf_body_read_max_cl, or a buffering
 -- location), so a large or chunked PUT / PATCH keeps streaming (an unread
--- body is 10028's to refuse). Such a body is marked like a buffered one: in
--- burn-in for every rule outside BURNIN_ENFORCE_IDS when switched off.
+-- body is 10028's to refuse). Such a body is marked like a buffered one.
 local function waf_should_read_body_or_soap(uri, method)
   if waf_should_read_body(uri, method) then return true end
   local m = lower(method or "")
@@ -654,64 +623,12 @@ local function waf_should_read_body_or_soap(uri, method)
   local cl = tonumber(ngx.var.http_content_length or "")
   local buffered = m == "post" and ngx.var.cfm_body_buffered == "1"
   if not ((cl and cl <= (CFG.waf_body_read_max_cl or 0)) or buffered) then return false end
-  ngx.ctx.cfm_body_burnin = true
+  ngx.ctx.cfm_body_extra = true
   return true
-end
-
--- Body coverage measurement: this request's body decision, kept in
--- ngx.ctx.cfm_bf for the count after waf.check() (cfm_body_facts). The
--- cfm_bf_seen mark tells the log phase the WAF reached the decision.
-local function note_body(o, len, seen, spool)
-  ngx.ctx.cfm_bf_seen = true
-  if not bf_ok then return end
-  local ok, f = pcall(bf.body_decision, o, ngx.req.get_method(), ngx.var.http_content_type,
-                      tonumber(ngx.var.http_content_length or ""), len, seen, spool,
-                      ngx.ctx.cfm_body_burnin)
-  if ok then ngx.ctx.cfm_bf = f end
-end
-
--- Why waf_should_read_body_or_soap left a body unread, for note_body: the
--- gate's own reason (cfm_waf_util.waf_body_gate_reason) on the inputs the
--- gate was given.
-local function body_skip_reason(method)
-  local m = lower(method or "")
-  if m ~= "post" and m ~= "put" and m ~= "patch" then return "skip_method" end
-  if not (wutil_ok and wutil.waf_body_gate_reason) then return "skip_other" end
-  local buffered = m == "post" and ngx.var.cfm_body_buffered == "1"
-  local why = wutil.waf_body_gate_reason(lower(ngx.var.http_content_type or ""),
-                                         tonumber(ngx.var.http_content_length or ""),
-                                         CFG.waf_body_read_max_cl, buffered)
-  return why and ("skip_" .. why) or "skip_other"
-end
-
-local function body_read_outcome(len, max_len)
-  if len == 0 then return "empty" end
-  if len > max_len then return "cut" end
-  return "full"
-end
-
--- Shadow marker scan of a cut body (cfm_body_facts kind=markers): which
--- attack markers sit past waf_body_max_len, where the rules never look, and
--- what one pass over the whole body costs. Log only, under pcall; off with
--- body_markers = false in cfm_waf_config.lua (waf.body_markers_enabled).
-local function note_markers(body, path, max_len)
-  local f = ngx.ctx.cfm_bf
-  if not (bf_ok and bf.markers and f and f.o == "cut") then return end
-  if not waf_ok or (waf.body_markers_enabled and not waf.body_markers_enabled()) then return end
-  pcall(bf.markers, f, body, path, max_len)
 end
 
 local function get_req_body_for_waf(uri, method, max_len)
   if not waf_should_read_body_or_soap(uri, method) then
-    if not ngx.ctx.cfm_bf_seen then
-      -- Most requests are a GET without a body: mark them seen, count nothing.
-      local m = lower(method or "")
-      if ngx.var.http_content_length ~= nil or m == "post" or m == "put" or m == "patch" then
-        note_body(body_skip_reason(method))
-      else
-        ngx.ctx.cfm_bf_seen = true
-      end
-    end
     return ""
   end
   if ngx.ctx.waf_body ~= nil then return ngx.ctx.waf_body end
@@ -722,17 +639,16 @@ local function get_req_body_for_waf(uri, method, max_len)
   -- every check after the WAF. The body then stays unread, as a stream.
   -- Under fail_closed the error still goes to request_failure (500) for a
   -- body the size gate or the path allowlist reads; one read only because the
-  -- location buffers it (cfm_body_burnin) stays unread and goes on, enforced
-  -- or not: a 500 for a client whose only fault is HTTP/3 without a length is
-  -- its own decision (docs/waf.md "Which request bodies the WAF reads").
+  -- location buffers it (cfm_body_extra) stays unread and goes on: a 500 for a
+  -- client whose only fault is HTTP/3 without a length is its own decision
+  -- (docs/waf.md "Which request bodies the WAF reads").
   local read_ok, read_err = pcall(ngx.req.read_body)
   if not read_ok then
-    if not CFG.fail_open and not ngx.ctx.cfm_body_burnin then error(read_err, 0) end
+    if not CFG.fail_open and not ngx.ctx.cfm_body_extra then error(read_err, 0) end
     local rip = real_ip()
     if not SH or SH:add("bodyunread|" .. tostring(rip), 1, 60) then
       log_ev(ngx.WARN, "[cfm] waf_body_unread ip=", rip, " uri=", uri, " err=", tostring(read_err))
     end
-    note_body("err")
     ngx.ctx.waf_body = ""; return ""
   end
   -- Read in full here, so nginx sends the origin a real Content-Length even
@@ -741,8 +657,6 @@ local function get_req_body_for_waf(uri, method, max_len)
   local data = ngx.req.get_body_data()
   if data and data ~= "" then
     local result = (#data > max_len) and string.sub(data, 1, max_len) or data
-    note_body(body_read_outcome(#data, max_len), #data, #result, false)
-    note_markers(data, nil, max_len)
     ngx.ctx.waf_body = result; return result
   end
   local body_file = ngx.req.get_body_file()
@@ -750,17 +664,11 @@ local function get_req_body_for_waf(uri, method, max_len)
     local f = io.open(body_file, "rb")
     if f then
       local chunk = f:read(max_len) or ""
-      local size = f:seek("end") -- the whole body's length, for note_body only
       f:close()
-      size = tonumber(size) or #chunk
-      note_body(body_read_outcome(size, max_len), size, #chunk, true)
-      note_markers(nil, body_file, max_len)
       ngx.ctx.waf_body = chunk; return chunk
     end
-    note_body("err")
     ngx.ctx.waf_body = ""; return ""
   end
-  note_body("empty", 0, 0, false)
   ngx.ctx.waf_body = ""; return ""
 end
 
@@ -912,6 +820,7 @@ local function try_apply_post_resume(ip, host)
     ngx.req.set_uri(target_uri, false); ngx.req.set_uri_args({})
   end
   ngx.ctx.cfm_resumed_post = true
+  ngx.ctx.cfm_resumed_body = body -- for the native WAF, once
   log_route(ngx.INFO, "post_resume_applied ip=" .. tostring(ip) ..
     " host=" .. tostring(host) .. " uri=" .. tostring(target_uri))
   return true
@@ -1114,7 +1023,7 @@ local STATIC_ASSET_EXT = {
 -- multi-extension handler (`x.php.css` under Apache's AddHandler). Mirrored
 -- by scriptExt in internal/webdetector/engine.go (the /.well-known/ scoring
 -- exemption); both read scripts/tests/fixtures/wellknown_exempt.txt. The
--- static-asset nginx location and cfm_cache.lua's script_ext keep their own,
+-- static-asset nginx location and cfm-edge's Site Cache rules keep their own,
 -- PHP-only lists on purpose.
 local SCRIPT_EXT = {
   php = true, phtml = true, pht = true, phar = true, phps = true,
@@ -1325,7 +1234,6 @@ end
 -- `native off`): the daemon then looks it up. The Lua's own MaxMind lookup and
 -- its cache are in edge-native/0003-country-lookup.
 local native_ok, native = pcall(require, "cfm_native")
-local deny_ok, client_deny = pcall(require, "cfm_client_deny")
 local function geo_country(ip_str)
   if not native_ok then return "" end
   local ok, cc = pcall(native.country, ip_str)
@@ -1335,10 +1243,6 @@ end
 -- ─────────────────────────────────────────────────────────────────────────────
 -- MAIN ENFORCEMENT
 -- ─────────────────────────────────────────────────────────────────────────────
-
--- cfm_body_facts: the log phase tells "cfm.lua ran here" from a location
--- without it (nowaf_reason). One ngx.ctx field, set before any step can exit.
-ngx.ctx.cfm_bf_ran = "web"
 
 local ip      = real_ip()
 local peer_ip = ngx.var.realip_remote_addr or ""
@@ -1374,7 +1278,13 @@ local function origin_pass_for(s_in)
   -- proxy conf + reload); without this guard, arming the knob against an
   -- older live conf would proxy_pass to a nonexistent upstream and 502
   -- every allowed request. With the guard it degrades to direct proxying.
-  if CFG.origin_keepalive and ngx.var.cfm_origin_ka_conf == "1" then
+  --
+  -- Never a WebSocket: a pooled connection that turned out closed is tried
+  -- again, and $cfm_ws_accepted knows a single 101, not "502, 101"; and a
+  -- connection that may have become a tunnel must not go back to a pool the
+  -- vhosts share.
+  if CFG.origin_keepalive and ngx.var.cfm_origin_ka_conf == "1"
+     and ngx.var.cfm_ws_upgrade ~= "websocket" then
     return (s_in == "https") and "https://cfm_origin_https" or "http://cfm_origin_http"
   end
   -- An IPv6 destination goes in brackets: nginx parses "https://2001:db8::1:443"
@@ -1473,8 +1383,8 @@ do
     local held = false
     if bp == "1" then
       ngx.ctx.cfm_micro_class = "crawler"
-      if lockdown_ok and lockdown then
-        local ok, act = pcall(lockdown.active, host)
+      if tables_ok then
+        local ok, act = pcall(tables.lockdown, host)
         held = ok and act == true
       end
     end
@@ -1499,11 +1409,11 @@ end
 -- cookie (2b) and a cached clean allow (Step 3, up to 90 s) must not let a
 -- banned client through, as nft would not for a direct one. In
 -- EDGE_BAN_MODE=log it only counts and logs (enforce, 403, is the default). Never
--- raises (step pcalls itself) and fails open: a missing module or list
+-- raises (verdict pcalls itself) and fails open: a missing module or list
 -- answers "not banned".
 do
   local ok, eb = pcall(require, "cfm_edgeban")
-  if ok and type(eb) == "table" and eb.step and eb.step(ip, decision, cjson.decode) == "block" then
+  if ok and type(eb) == "table" and eb.verdict and eb.verdict(ip) == "block" then
     ngx.header["X-CFM-Action"] = "block"
     ngx.header["X-CFM-Edge-Ban"] = "1"
     ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
@@ -1621,9 +1531,16 @@ end
 -- The panel ports (cfm_panel.lua) still exempt the whole prefix: cpsrvd is
 -- not a front controller. The log-driven engine mirrors this test
 -- (isWellKnownChallengeExempt).
+-- Nor is a WebSocket handshake a fetch: an app that takes one at any path
+-- would be open here to a blocked or challenged client. Any other Upgrade
+-- stays exempted (HTTP clients offer h2c on a plain GET; it never reaches the
+-- origin). Read from the header: $cfm_ws_upgrade keeps the value of its first
+-- read, which must come after the POST resume below. The log has no Upgrade,
+-- so the engine's test does not know this one.
 do
   if lower(uri):find("/.well-known/", 1, true) == 1
-     and well_known_plain(method, uri, ngx.var.args, ngx.var.request_uri) then
+     and well_known_plain(method, uri, ngx.var.args, ngx.var.request_uri)
+     and not lower(ngx.var.http_upgrade):find("websocket", 1, true) then
     ngx.header["X-CFM-Bypass"] = "well-known"
     log_route(ngx.INFO, "bypass=well-known host=" .. host .. " uri=" .. uri)
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
@@ -1638,14 +1555,14 @@ end
 --
 -- Only "throttle" and "block" are supported. An "allow" action keyed on
 -- the UA string would be a trivially spoofable WAF bypass.
-if ua_emerg_ok and ua_emerg then
-  local emerg = ua_emerg.check(ngx.var.http_user_agent)
+if tables_ok then
+  local emerg = tables.ua(ngx.var.http_user_agent)
   if emerg then
     if emerg.action == "block" then
       log_route(ngx.WARN, "ua_emerg=block ua=" .. tostring(emerg.ua) ..
         " ip=" .. tostring(ip) .. " host=" .. host)
       return ngx.exit(444)
-    elseif emerg.action == "throttle" then
+    elseif emerg.action == "throttle" and ua_emerg_ok and ua_emerg then
       local hit, retry = ua_emerg.throttle(emerg.ua)
       if hit then
         ngx.header["X-CFM-UA-Emergency"] = "throttle"
@@ -1666,8 +1583,8 @@ local function cfm_enforce()
 
 -- ── Step 0c: Fleet-armed fingerprint policy (Phase C, docs/challenge.md, E3) ─
 -- The operator arms a per-fingerprint action in cfm-web; the daemon pulls the
--- list and answers /nginx/fppolicy lookups; cfm_fppolicy caches per distinct
--- fingerprint so the hot path pays one shdict get. Runs BEFORE clearance on
+-- list into its file and cfm-edge computes the fingerprint's id and answers from
+-- it (cfm_tables.lua). Runs BEFORE clearance on
 -- purpose: `deny` must bite a client that SOLVED the challenge (the farm
 -- does), and the fingerprint rides every request's handshake. challenge /
 -- challenge_v2 are a FLOOR only — recorded here, honoured at Step 3 for
@@ -1677,23 +1594,14 @@ local function cfm_enforce()
 -- CFG.fp_policy (bridge-published FP_POLICY, 10s TTL) gates the whole step:
 -- off = zero per-request cost here, not merely empty answers.
 local fp_action = ""
-if CFG.fp_policy then
+if CFG.fp_policy and tables_ok then
   local ok_fp, act, fpid = pcall(function()
     -- Stashed in ngx.ctx so the WAF push (Step 2) reuses the tuple instead of
     -- asking again.
     local raw = require("cfm_tlsfp").value()
     ngx.ctx.cfm_tlsfp_raw = raw or false
     if not raw then return "", nil end
-    return require("cfm_fppolicy").lookup({
-      raw = raw,
-      -- Dedicated dict (churn isolation — see cfm_fppolicy.lua); fall back to
-      -- the decisions dict only on upgrade lag before the proxy reloads the
-      -- conf that declares it.
-      sh  = ngx.shared.cfm_fppolicy or SH,
-      rpc = function(path)
-        return decision:rpc("fppolicy", "GET", path, nil, { ip = ip, host = host })
-      end,
-    })
+    return tables.fp(raw)
   end)
   if ok_fp and type(act) == "string" and act ~= "" then
     fp_action = act
@@ -1778,14 +1686,13 @@ end
 local clearance_scope = "web"
 local clearance_cookie = ngx.var.cookie_cfm_clearance
 local clearance_ok, clearance_status = validate_clearance_token(clearance_cookie, ip, host, clearance_scope)
--- A malpath challenge revokes the IP's clearance (cfm_clearance.lua "Clearance
--- revocation"): its cookie is not honoured while the daemon lists the IP, so
--- the request takes the decision path (Step 3) and gets that challenge. Only a
--- cleared request reads the list, and only one starts its poll. A module
--- without these functions (upgrade lag) revokes nothing.
-if clearance_ok and SH and clearance_validator.revoked then
-  clearance_validator.revoke_tick("cfm_decisions", decision, cjson.decode)
-  if clearance_validator.revoked(SH, ip) then
+-- A malpath challenge (CHALLENGE_PATHS) revokes the IP's clearance
+-- (internal/webdetector/clearance_revoke.go): the cookie is stateless, so the
+-- daemon lists the IP, and its cookie is not honoured while it does: the
+-- request takes the decision path (Step 3) and gets that challenge. A solve, an
+-- unblock or the challenge's own end takes it off the list.
+if clearance_ok and SH and tables_ok then
+  if tables.revoked(SH, ip) then
     clearance_ok, clearance_status = false, "revoked"
     if not SH:get("clrrv_log|" .. ip) then
       SH:set("clrrv_log|" .. ip, 1, 60)
@@ -1806,52 +1713,6 @@ if CFG.debug_headers then ngx.header["X-CFM-Clearance"] = clearance_status end
 -- UNCLEARED replay — the loop they exist to stop.
 local clearance_allow = clearance_ok
 
--- Burn-in (Step 2): the strongest of the body's own hits is the one recorded.
-local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
--- Body rules whose block is enforced in burn-in too (it matters only where
--- buffered bodies are switched back to burn-in; Step 2). 10021 (CVE-2026-109618,
--- the PHP multipart OOM shapes) and 10024 (CVE-2026-109619, the session
--- upload progress field PHP2Shell sends) are new to every body, and their
--- exploit is exactly a large or chunked body on `location /` (POST / to
--- WordPress's index.php), which the burn-in would otherwise turn into a
--- logonly hit: on 2026-10-21 PHP2Shell's POST / passed this edge.
--- 10027 / 10028 (CVE-2026-48356, Magento PolyShell) gate themselves on a
--- Magento cart-save request, and their exploit can arrive as a SOAP body the
--- edge reads in burn-in (waf_should_read_body_or_soap).
--- 10030 (Drupal render-array callback keys, Drupalgeddon2) is keyed on a
--- field name or JSON key Drupal alone builds, and its POST /user/register
--- can come chunked or large (not on the POST allowlist), so in burn-in.
--- 10034 (CVE-2026-125812, the WP Rocket beacon) can come on a renamed ajax
--- path off the read list, chunked or large. 10031 / 10033 (CVE-2026-129289,
--- a FastCGI request smuggled behind a multipart body PHP stops reading) are
--- body shapes like 10021's, so a chunked or > 1 MB POST / carries them too.
--- 10039 / 10040 (CVE-2025-54236, Magento SessionReaper) block a `sess_`
--- file upload (10039 SESSION_FILE / OVERSIZE on the address file upload,
--- 10040 OTHER_ROUTE, ban held, run early in the second pass like 10028);
--- off the read list, a chunked or large upload is in burn-in (a renamed
--- route, `?wc-ajax=` on a clean URL); 10041 (10039's SESSION_OBJECT /
--- SESSION_CONFIG, ban held) is the stage-2 cart call, a SOAP body or a large
--- REST one.
--- 10011 (wp2shell, CVE-2026-63030 / -60137) is gated on WordPress's REST batch
--- route, and its exploit came as a 2.7-3.1 MB POST /?rest_route=/batch/v1
--- (antalaktica.gr, 2026-11-15): past waf_body_read_max_cl on `location /`,
--- read only in burn-in. Its block tags (DESYNC, SQLI) and 10042 (its
--- OVERSIZE without a login, ban held) are enforced there too.
--- 10038 (Magento CosmicSting, CVE-2024-34102) is a REST or SOAP body, as
--- 10027's; its ban is held and check() records it last.
--- 10043 (vBulletin runMaths, CVE-2026-61511) is a POST to index.php, which
--- can come chunked.
--- 10044 (Tatsu font upload, CVE-2021-25094) is an admin-ajax.php upload; a
--- chunked or large one is in burn-in.
--- 10045 (YOOtheme customizer, CVE-2026-154967) is a ~21 KB form POST to the
--- site's front page; a padded or chunked one is in burn-in.
--- check() runs the held ones (10028, 10040, 10041, 10042, 10034, 10043, 10044,
--- 10031 / 10033) early in the burn-in second pass only.
-local BURNIN_ENFORCE_IDS = { ["10011"] = true, ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
-                             ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
-                             ["10038"] = true, ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true, ["10043"] = true,
-                             ["10044"] = true, ["10045"] = true }
-
 -- Set by a logonly WAF hit, which records and pushes it, then goes on through
 -- Steps 2b-4 like a clean request (it used to route to the origin there and
 -- then, so an IP block, a vhost challenge, a traffic rule, a throttle and the
@@ -1866,16 +1727,6 @@ local waf_allow_action
 -- upload through just because the client is browser-capable.
 -- A crawler a vhost lockdown held at Step 0 skips it (see there).
 local waf_runs = not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled()
-if not waf_runs and not lockdown_held then
-  -- The WAF is off on this node or did not load: cfm_body_facts counts the
-  -- body as wafoff, not as an exemption step (nowaf_exempt). A request
-  -- without a body costs nothing here (the log phase skips it as well).
-  local m = lower(method or "")
-  if ngx.var.http_content_length ~= nil or m == "post" or m == "put" or m == "patch" then
-    note_body("wafoff")
-    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, nil, host, uri, method, ngx.var.server_port) end
-  end
-end
 if waf_runs then
   local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri, {
     country = function() return geo_country(ip) end,
@@ -1887,8 +1738,6 @@ if waf_runs then
   })
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
-    note_body("wafoff")
-    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, nil, host, uri, method, ngx.var.server_port) end
   else
     if CFG.debug_headers and waf_critical_only then ngx.header["X-CFM-WAF-Critical-Only"] = "1" end
     if CFG.debug_headers and skip_rule_ids then
@@ -1920,37 +1769,27 @@ if waf_runs then
     -- cfm-edge's body facts ($cfm_body_facts, ngx_cfm): complete once the body
     -- is read, since the module finishes the line at the body's last buffer.
     -- nil = not reported (an edge without ngx_cfm, cfm_body off, no body read):
-    -- rules 418 / 419 / 420 then stand down. pcall: an edge without the variable.
-    local body_facts, body_facts_line
-    if req_body ~= "" and waf.parse_body_facts then
-      local okf, line = pcall(function() return ngx.var.cfm_body_facts end)
-      if okf and line then
-        local okp, f = pcall(waf.parse_body_facts, line)
-        if okp then body_facts, body_facts_line = f, line end
+    -- rules 418 / 419 / 420 then do not run. pcall: an edge without the variable.
+    local body_facts_line
+    if req_body ~= "" then
+      local okf, line
+      if ngx.ctx.cfm_resumed_post then
+        -- a replayed POST: the variable knows the GET that carried it, not this body
+        okf, line = pcall(waf.native_replay, ngx.ctx.cfm_resumed_body)
+        ngx.ctx.cfm_resumed_body = nil
+      else
+        okf, line = pcall(function() return ngx.var.cfm_body_facts end)
       end
+      if okf and line and line ~= "" then body_facts_line = line end
     end
     local self_origin = is_self_origin(ip)
-    -- A body read only because the location buffers it (chunked, or over
-    -- waf_body_read_max_cl, on `location /`) decides like any other since
-    -- 2026-12-22. Switched off (body_buffered_enforce = false in
-    -- cfm_waf_config.lua, or cfm_cfg waf_body_buffered_enforce), it is in
-    -- burn-in: the request is decided without it, and its own hits are
-    -- checked after, pushed and logged as logonly (BURNIN_ENFORCE_IDS block).
-    local buffered_enforced = CFG.waf_body_buffered_enforce
-                              and not (waf.body_buffered_enforced and not waf.body_buffered_enforced())
-    local body_burnin = ngx.ctx.cfm_body_burnin and not buffered_enforced
-                        and req_body ~= ""
     local waf_ctx = {
       uri = uri, args = ngx.var.args or "", method = method,
       raw_uri = ngx.var.request_uri,
       host = host, ip = ip, cookie = ngx.var.http_cookie or "",
       peer = peer_ip, cf_ip = cf_ip, shdict = SH,
-      headers = req_headers, body = body_burnin and "" or req_body, self_origin = self_origin,
-      body_facts = body_facts,
+      headers = req_headers, body = req_body, self_origin = self_origin,
       body_facts_line = body_facts_line, -- as the variable has it, for the native engine
-      -- The body is held back for the second (burn-in) pass below: a rule
-      -- that reads an empty body as "not read" must not decide on it here.
-      body_deferred = body_burnin or nil,
       skip_rule_ids = skip_rule_ids,
       critical_only = waf_critical_only or nil,
       -- Rule 10022 (CVE-2026-109618): the request declared no body length
@@ -1976,26 +1815,12 @@ if waf_runs then
     -- the request now goes on without the WAF; under fail_closed the check
     -- runs unwrapped, so a raise still reaches that handler (500), as before.
     local waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id
-    -- check() time for the body coverage measurement (both passes, below).
-    -- A cut body's check is also timed per detector function (bf.prof_begin
-    -- swaps in timed wrappers until bf.prof_end; log-only, cfm_body_facts).
-    -- Off with body_prof = false in cfm_waf_config.lua (waf.body_prof_enabled).
-    local bf_prof
-    if bf_ok and bf.prof_begin and not (waf.body_prof_enabled and not waf.body_prof_enabled()) then
-      local okp, p = pcall(bf.prof_begin, ngx.ctx.cfm_bf)
-      if okp then bf_prof = p end
-    end
-    local waf_t0 = bf_ok and bf.now_us and bf.now_us()
     if CFG.fail_open then
       waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id = xpcall(waf.check, debug.traceback, waf_ctx)
     else
       waf_ran = true
       hit, reason, ttl, waf_action, waf_hits, waf_rule_id = waf.check(waf_ctx)
     end
-    local waf_us = waf_t0 and bf.now_us()
-    if waf_us then waf_us = waf_us - waf_t0 end
-    -- Paused between the passes: the burn-in pass below resumes it.
-    if bf_prof then pcall(bf.prof_pause, true) end
     if not waf_ran then
       -- `hit` is the error with the rule's stack (debug.traceback). Logged
       -- per request, as request_failure was.
@@ -2010,74 +1835,7 @@ if waf_runs then
       -- maybe_flush_waf_insp piggybacks on the request to push the snapshot
       -- to Go without needing an init_worker timer.
       waf_insp_incr(host)
-      if body_burnin and (not hit or waf_action ~= "block") then
-        -- The body's own hits: shdict nil, so the burst counters the check
-        -- above already moved are not counted twice (those rules need it,
-        -- and they decided above). With no hit above, a body hit becomes the
-        -- (logonly) hit; after a logonly or challenge one it is only logged.
-        -- A BURNIN_ENFORCE_IDS block is the exception: it is enforced, over a
-        -- challenge too (which a cleared client would otherwise turn into
-        -- logonly below and pass upstream with the body).
-        waf_ctx.body, waf_ctx.shdict, waf_ctx.body_deferred = req_body, nil, nil
-        -- check() orders the held 10028, 10034 and 10031 / 10033 early in
-        -- this pass only (it ends at the first block, and only
-        -- BURNIN_ENFORCE_IDS blocks are enforced).
-        waf_ctx.burnin_pass = true
-        if bf_prof then pcall(bf.prof_pause, false) end
-        local b_t0 = waf_us and bf.now_us()
-        local b_ok, b_hit, b_reason, b_ttl, b_action, b_hits, b_rule = pcall(waf.check, waf_ctx)
-        local b_t1 = b_t0 and bf.now_us()
-        if bf_prof then pcall(bf.prof_pause, true) end
-        if b_t1 then waf_us = waf_us + (b_t1 - b_t0) end
-        if not b_ok then
-          if not SH or SH:add("bodyburnin|" .. tostring(ip), 1, 60) then
-            log_ev(ngx.ERR, "[cfm] waf_body_burnin error ip=", ip, " host=", host, " uri=", uri,
-                   " err=", tostring(b_hit))
-          end
-        elseif b_hit then
-          -- Only the body's own hits: a rule the body-free check above also
-          -- produced (a logonly URI / header rule) fires again here and is
-          -- not the body's. The strongest of the rest is the burn-in record.
-          -- An enforced block always counts: 10045 may have tagged the query
-          -- (TOKEN, a challenge) before the body holds its block.
-          local seen, best = {}, nil
-          for _, h in ipairs(waf_hits or {}) do seen[tostring(h.waf_rule_id)] = true end
-          for _, h in ipairs(b_hits or {}) do
-            local id = tostring(h.waf_rule_id)
-            if (not seen[id] or (h.action == "block" and BURNIN_ENFORCE_IDS[id]))
-               and (not best or (BURNIN_SEV[h.action] or 0) > (BURNIN_SEV[best.action] or 0)) then
-              best = h
-            end
-          end
-          if best then
-            if not SH or SH:add("bodyburnin|" .. tostring(ip), 1, 60) then
-              log_ev(ngx.WARN, "[cfm] waf_body_burnin would=", tostring(best.action), " ip=", ip, " host=", host,
-                     " uri=", uri, " reason=", tostring(best.reason), " waf_rule_id=", tostring(best.waf_rule_id))
-            end
-            local enf
-            for _, h in ipairs(b_hits or {}) do
-              if h.action == "block" and BURNIN_ENFORCE_IDS[tostring(h.waf_rule_id)] then enf = h; break end
-            end
-            if enf then
-              hit, reason, ttl, waf_action, waf_hits, waf_rule_id = true, enf.reason, enf.ttl, "block", b_hits, enf.waf_rule_id
-            elseif not hit then
-              hit, reason, ttl, waf_action, waf_hits, waf_rule_id = true, best.reason, best.ttl, "logonly", b_hits, best.waf_rule_id
-            end
-          end
-        end
-      end
     end
-    -- A body-PHP rule's hit on a body whose facts hold no marker: what a facts
-    -- pre-filter would miss (measurement only, cfm_waf body_facts_prefilter_log).
-    if body_facts and waf_ran and waf.body_facts_prefilter_miss then
-      local okm, miss = pcall(waf.body_facts_prefilter_miss, body_facts, waf_hits)
-      if okm and miss and (not SH or SH:add("bfpfmiss|" .. tostring(miss), 1, 60)) then
-        log_ev(ngx.WARN, "[cfm] body_facts_prefilter_miss waf_rule_id=", tostring(miss),
-               " request_id=", ngx.var.request_id or "-")
-      end
-    end
-    if bf_prof then pcall(bf.prof_end) end
-    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port, bf_prof) end
     maybe_flush_waf_insp()
     -- A WAF test address ([webdetector] WAF_TEST_IPS) is told the verdict:
     -- the matched rule ids and actions ("none" when the WAF ran clean), so a
@@ -2096,6 +1854,10 @@ if waf_runs then
       -- the conversion to cfm_waf so the high-risk reason classifier stays
       -- next to the WAF code that emits the reason strings.
       local converted_from_challenge = false
+      if clearance_allow and waf_action == "block" and waf and waf.cleared_headline then
+        local h = waf.cleared_headline(waf_hits, waf_rule_id, CFG.waf_after_clearance_high_risk)
+        if h then reason, ttl, waf_rule_id = h.reason, h.ttl or ttl, h.waf_rule_id end
+      end
       if clearance_allow and waf and waf.post_clearance_action then
         local converted, did_convert = waf.post_clearance_action(
           waf_action, reason,
@@ -2131,7 +1893,7 @@ if waf_runs then
       -- be scanned. (A logonly hit is scanned before Step 3 decides; one
       -- Step 3 then blocks or challenges costs a scan that was not needed,
       -- the same trade as a challenge-tier hit.)
-      local waf_challenge_tier = (waf_action == "challenge" or waf_action == "challenge_v2")
+      local waf_challenge_tier = (waf_action == "challenge" or waf_action == "challenge_v2" or waf_action == "challenge_click")
       if clamav_ok and waf_action ~= "block"
          and not (waf_challenge_tier and ngx.ctx.cfm_resumed_post) then
         -- notify() returns non-nil ONLY when the vhost runs in inline mode and
@@ -2322,8 +2084,8 @@ if waf_runs then
         ngx.header["X-CFM-Action"] = converted_from_challenge and "block_pc" or "block"
         ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
         observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
-      else -- challenge tier: "challenge" or "challenge_v2" (only reachable when
-           -- clearance_allow == false). Both rungs serve the SAME challenge
+      else -- challenge tier: "challenge", "challenge_v2" or "challenge_click" (only reachable
+           -- when clearance_allow == false). They all serve the SAME challenge
            -- page here — the v2 rung difference bites at verify, keyed on the
            -- per-IP mark the ip_push below records daemon-side.
         if ngx.ctx.cfm_resumed_post then
@@ -2388,14 +2150,14 @@ if not waf_ok and clamav_ok then
 end
 
 -- NATIVE: an armed client deny (country / ASN / ip) is matched here, from
--- cfm-edge's own country and ASN and the daemon's list (cfm_client_deny.lua),
+-- cfm-edge's own country and ASN and the daemon's list (cfm_tables.lua),
 -- before the daemon is asked: at Step 2b for a cleared client, at Step 3 for
--- the rest. [webdetector] EDGE_CLIENT_DENY = enforce is the default; log only
--- compares: the daemon decides. true: refuse. nil: ask as before. The daemon leaves
+-- the rest. [webdetector] EDGE_CLIENT_DENY = enforce is the default; log and
+-- off leave it to the daemon. true: refuse. nil: ask as before. The daemon leaves
 -- IGNORE_IPS (Step 0a here) and the WAF test addresses out, so does this.
 local function edge_client_deny(country)
-  if not (deny_ok and CFG.fp_policy) or (_bridge_cfg.waf_test_ips or {})[ip] then return nil end
-  local ok, v = pcall(client_deny.deny, ip, country, native_ok and native.asn or nil)
+  if not (tables_ok and CFG.fp_policy) or (_bridge_cfg.waf_test_ips or {})[ip] then return nil end
+  local ok, v = pcall(tables.deny, ip, country, native_ok and native.asn or nil)
   return ok and v == true or nil
 end
 
@@ -2521,15 +2283,12 @@ if edge_client_deny(country) then
   return exit_refused(CFG.block_code)
 end
 local d        = decision:get(ip, host, uri, qs_raw, method, scheme, ua_raw, country, clearance_scope, plain_target)
-if deny_ok and CFG.fp_policy then
-  pcall(client_deny.compare, ip, country, native_ok and native.asn or nil, d)
-end
--- A revoked clearance the daemon has since ended (the client solved): drop the
--- edge's copy now rather than on the next poll, or the fresh cookie is ignored
--- for up to RV_POLL_SEC. Only an explicit 0 from a live (uncached) decision:
+-- A revoked clearance the daemon has since ended (the client solved): its file
+-- says so a second or two later, and until then the fresh cookie would be
+-- ignored. Only an explicit 0 from a live (uncached) decision:
 -- a fail-open answer or an older daemon carries no clrrv.
 if clearance_status == "revoked" and SH and d and not d._cache and d.clrrv == 0 then
-  SH:delete("clrrv|" .. ip)
+  if tables_ok then pcall(tables.revoke_over, SH, ip) end
 end
 
 local ip_action        = d.ip_action        or "allow"
@@ -2644,10 +2403,6 @@ end
 
 local ok, err = xpcall(main, debug.traceback)
 if not ok then
-  -- A raise between bf.prof_begin and bf.prof_end (outside waf.check, which
-  -- is xpcall'd): put the detector functions back now, not at the log phase,
-  -- which for a proxied upload under fail_open can be minutes away.
-  if bf_ok and bf.prof_end then pcall(bf.prof_end) end
   local req_id = ngx.var.request_id or "-"
   local client = ngx.var.remote_addr or "-"
   -- host/uri are client-controlled and ngx.var.uri is percent-decoded (can

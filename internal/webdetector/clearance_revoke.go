@@ -1,9 +1,6 @@
 package webdetector
 
 import (
-	"encoding/json"
-	"net/http"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -26,16 +23,15 @@ import (
 //     solved-ok check for a revoked IP; deleting it scanned all of okState
 //     under the write lock for every newly revoked IP), and refuses a web
 //     ok-touch for it while the revocation lives;
-//   - lists the IP on GET /nginx/clearance/revoked, which the edge polls
-//     every few seconds (cfm_clearance.lua revoke_tick) into its decisions
-//     dict. cfm.lua Step 1 does not honour a clearance cookie for a listed
+//   - lists the IP in the edge tables (edge_tables.go), which cfm-edge answers
+//     from. cfm.lua Step 1 does not honour a clearance cookie for a listed
 //     IP, so the request takes the decision path and gets the challenge.
 //
 // The revocation lives as long as the challenge (it is extended with it,
 // and with the v2-reject hold: up to an hour after the last reject) and
 // ends with it: a solve (ClearIPScoped, the web-scope solve's release), an
 // /nginx/ip/clear and a force unblock remove it. After a solve the client's
-// new cookie is honoured again once the edge's next poll drops the IP; until
+// new cookie is honoured again once the edge's file drops the IP; until
 // then the decision path answers allow (the solve cleared the challenge) —
 // and under a vhost-wide challenge that request is sent through the
 // challenge page once more, which waves the now unrevoked cookie back to
@@ -54,7 +50,7 @@ import (
 // drops the list, the holds and the marks, failing open.
 //
 // Residuals (HONEST LIMITS in challenge_v2.go): the edge learns of a
-// revocation on its next poll (~5 s, plus the log-driven detector's own lag),
+// revocation from its file (~2 s, plus the log-driven detector's own lag),
 // and a challenge that expires unsolved ends the revocation with it — the
 // cookie works again after CHALLENGE_PATHS_TTL (a client that fails a verify
 // gets the hour-long hold of challenge_v2_paths_ban.go).
@@ -83,16 +79,6 @@ func clearanceRevokeArms(reason string) bool {
 // revocation is not recorded (fails toward the old behaviour), and
 // revokeClearanceLocked says so for the caller to report.
 const clearanceRevokeMax = 4096
-
-// newClearanceRevokeEpoch names one bridge's list (NewNginxBridge): a
-// restart AND a config reload (a new Engine builds a new bridge, with an
-// empty list and its version back at 0) start a new epoch, so an edge
-// holding version N of the old list never matches N of the new one.
-var clearanceRevokeEpochSeq atomic.Uint64
-
-func newClearanceRevokeEpoch() string {
-	return strconv.FormatInt(time.Now().UnixNano(), 36) + "." + strconv.FormatUint(clearanceRevokeEpochSeq.Add(1), 36)
-}
 
 // revokeClearanceLocked records (or extends) ip's revocation until `until`
 // and drops its okState. It answers false when the list is full and nothing
@@ -169,44 +155,4 @@ func (b *NginxBridge) ClearanceRevoked(ip string) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.clearanceRevokedLocked(strings.TrimSpace(ip), time.Now())
-}
-
-// handleClearanceRevoked serves GET /nginx/clearance/revoked to the edge
-// (cfm_clearance.lua revoke_tick).
-//
-//	?v=<version>   the version the edge holds
-//
-// Replies:
-//
-//	{"v":"<version>","same":true}                 nothing changed
-//	{"v":"<version>","ips":{"203.0.113.5":540}}   the whole list, seconds left
-//
-// An entry that runs out with no write is dropped by its TTL at the edge.
-func (b *NginxBridge) handleClearanceRevoked(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	now := time.Now()
-	b.mu.RLock()
-	ver := b.clrRevokeEpoch + ":" + strconv.FormatUint(b.clrRevokeVer, 10)
-	out := map[string]any{"v": ver}
-	if r.URL.Query().Get("v") == ver {
-		out["same"] = true
-	} else {
-		ips := make(map[string]int, len(b.clrRevoked))
-		for ip, u := range b.clrRevoked {
-			if left := u.Sub(now); left > 0 {
-				ips[ip] = int((left + time.Second - 1) / time.Second)
-			}
-		}
-		out["ips"] = ips
-	}
-	b.mu.RUnlock()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
 }

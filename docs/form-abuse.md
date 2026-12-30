@@ -292,8 +292,7 @@ count nor arm them, even in a flood.
   shape. To read them: `abuse_shadow` / `cfm_log_tail`, `node="all"`,
   `signal=form_abuse path=…admin-ajax.php?action=`.
 - **Limits.**
-  - The edge reads the name lowercased (php_request_fields with a
-    want-list), so a crafted `ACTION=` body field reads as the action
+  - The edge reads the name lowercased, so a crafted `ACTION=` body field reads as the action
     although PHP's key is case-sensitive. An `action[]=` array reads as its
     value although admin-ajax refuses a non-scalar action with a 400 (which
     creates no endpoint). On a URL without a query action, either can only
@@ -331,7 +330,8 @@ endpoint, the edge adds one more column the way column 14 (the login
 column) did. An older daemon folds extra columns into the bypass flag
 (log-cfm.lua), so this ships the same way. The column carries:
 - **which body fields are present**, never their values (`register` /
-  `email` vs `login` / `password`), read through `php_request_fields`;
+  `email` vs `login` / `password`), read by cfm-edge (`cfm_waf_fields_v1`; an older one:
+  `b=0`, unknown);
 - **the `wordpress_logged_in_` cookie** set on the response. WooCommerce
   logs the user in right after registering, so this means **an account
   was created**: the cost, known instead of inferred;

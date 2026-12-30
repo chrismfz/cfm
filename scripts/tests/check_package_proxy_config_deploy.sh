@@ -594,12 +594,43 @@ out=$(run_or "$pkg" "$live")
 cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
 rg -q 'cfm_certs_shadow' "$live/nginx.conf" \
   || { echo "FAIL: a cfm-edge with own= must get the config" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' "$out" | rg -q "cannot check CFM's clearance cookie" \
+  || { echo "FAIL: a cfm-edge without cfm_clear_check_v1 must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' '# cfm_certs_own_v1 cfm_clear_check_v1' >>"$bin_dir/fake-engine"
+out=$(run_or "$pkg" "$live")
+cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
+! printf '%s\n' "$out" | rg -q "clearance cookie" \
+  || { echo "FAIL: a cfm-edge with it must not be" >&2; printf '%s\n' "$out" >&2; exit 1; }
 # a commented directive asks for nothing
 pkg="$tmp/pkg-own2"; live="$tmp/live-own2"
 mk_pkg "$pkg" "$live"; seed_live "$live"
 printf '%s\n' '    # cfm_certs_shadow /x/dump.json own=on;' >>"$pkg/edge2.conf"
 run_or "$pkg" "$live" >/dev/null
 rg -q 'cfm_certs_shadow' "$live/nginx.conf" || { echo "FAIL: a commented directive was taken for one" >&2; exit 1; }
+# the same for the guard of the challenge's cookies
+pkg="$tmp/pkg-guard"; live="$tmp/live-guard"
+mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
+printf '%s\n' '    cfm_clear_guard on;' >>"$pkg/edge2.conf"
+out=$(run_or "$pkg" "$live")
+assert_untouched "$live" "$before" "cfm-edge without cfm_clear_guard"
+printf '%s\n' "$out" | rg -q 'no cfm_clear_guard' \
+  || { echo "FAIL: a cfm-edge without cfm_clear_guard must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' '# cfm_clear_guard' >>"$bin_dir/fake-engine"
+run_or "$pkg" "$live" >/dev/null
+cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
+rg -q 'cfm_clear_guard' "$live/nginx.conf" || { echo "FAIL: a cfm-edge with cfm_clear_guard must get the config" >&2; exit 1; }
+# and for the throttles' counters
+pkg="$tmp/pkg-throttle"; live="$tmp/live-throttle"
+mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
+printf '%s\n' '    cfm_throttle on;' >>"$pkg/edge2.conf"
+out=$(run_or "$pkg" "$live")
+assert_untouched "$live" "$before" "cfm-edge without cfm_throttle"
+printf '%s\n' "$out" | rg -q 'no cfm_throttle' \
+  || { echo "FAIL: a cfm-edge without cfm_throttle must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' '# cfm_throttle' >>"$bin_dir/fake-engine"
+run_or "$pkg" "$live" >/dev/null
+cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
+rg -q 'cfm_throttle' "$live/nginx.conf" || { echo "FAIL: a cfm-edge with cfm_throttle must get the config" >&2; exit 1; }
 # and the shipped config is one the helper recognises
 sh -c '. "$1"; wants_own_store "$2"' sh "$tmp/functions.sh" configs/cfm-edge.conf \
   || { echo "FAIL: wants_own_store does not see configs/cfm-edge.conf's directive" >&2; exit 1; }
@@ -1230,6 +1261,10 @@ printf '%s\n' "$el_main" | rg -q -A1 '"\$body_cli" edge body default \|\|$' \
 el_geo=$(printf '%s\n' "$el_main" | rg -n '"\$body_cli" edge geo default \|\|$' | cut -d: -f1 || true)
 [ -n "$el_geo" ] && [ "$el_body" -lt "$el_geo" ] && [ "$el_geo" -lt "$el_proc" ] \
   || { echo "FAIL: the deploy must run cfm edge geo default (|| WARNING) after body default, before process_engine" >&2; exit 1; }
+# The native WAF engine's, after both.
+el_waf=$(printf '%s\n' "$el_main" | rg -n '"\$body_cli" edge waf default \|\|$' | cut -d: -f1 || true)
+[ -n "$el_waf" ] && [ "$el_geo" -lt "$el_waf" ] && [ "$el_waf" -lt "$el_proc" ] \
+  || { echo "FAIL: the deploy must run cfm edge waf default (|| WARNING) after geo default, before process_engine" >&2; exit 1; }
 awk '/^cleanup_on_exit\(\)/,/^}/' "$tmp/functions.sh" | rg -q '^ *drop_test_created_cfmedge_logs$' \
   || { echo "FAIL: cleanup_on_exit does not drop the test-created cfm-edge logs" >&2; exit 1; }
 

@@ -65,9 +65,11 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | L | `certs-native-fresh` | the daemon's certificate index, its `dump.json` header, the edge's `/__ssl_debug` (`native=`) |
 | M | `waf-native-rules` | `/etc/cfm-edge/cfm-waf.conf`, the rules file it names, the edge's `/__ssl_debug?waf_set=…&waf_ids=…` |
 | N | `native-geo` | `/etc/cfm-edge/cfm-geo.conf`, the edge's `/cfm-admin/native-stats`, the daemon's ASN counts, `/var/lib/cfm/edge-geo.bin` |
-| O | `client-deny` | the edge's `/cfm-admin/native-stats` |
 | P | `native-fp` | the edge's `/cfm-admin/native-stats` |
 | Q | `native-clearance` | the edge's `/cfm-admin/native-stats` |
+| R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin`, `/run/cfm/edge-tables.bin` |
+| S | `native-cache` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/site-cache.policy`, `/run/cfm/site-cache.policy` |
+| T | `native-log` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -523,11 +525,27 @@ CFM reads the rules file itself (`internal/edgewaf`) and asks one running
 worker (`/__ssl_debug?waf_set=<the file's sha256, first 12 hex>&waf_ids=<its
 ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
 `waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
-`waf_engine` must be there. For a rule that is not, its Lua twin decides, so
-within the first 32 KB of a body nothing is lost but the comparison. Rule 426
-(logonly) then reads no upload past them.
+`waf_engine` must be there. One that is not does not run at all: no WAF rule has anything
+behind the engine (since 2026-12-29).
 - all of them loaded: `ok`; the rules for a newer cfm-edge are named
   (evidence `needs_newer_engine`), they are no fault;
+- all of them loaded, and the engine had no answer for a reason of ours: `warn`. The edge counts
+  that by the hour (`waf_silent=`, evidence `no_answer`; this hour and the last), and writes one
+  `[cfm_waf] kind=waf_no_answer what= why=` line a minute and kind:
+  - `rules`: rules it did not report: the body facts are off (`cfm edge body on`; without them the
+    rules on uploaded files and form fields do not run: `docs/edge-body-facts.md` "In the WAF"), or a rule
+    failed three times and the worker gave it up (`panicked` in the edge's error log). Counted
+    from engine 18 on: an older one cannot tell these from what the request brought about;
+  - `gave_up`: a worker that asks no more after three errors, or never could, until the edge's
+    reload;
+  - `request`, `body` (from 20 on; a few come with a reload, and are named in the `ok`): a call,
+    or a body, without an answer; `request` also a login or an XML-RPC call that could not be
+    counted (`why=count=<501|502|512>,rc=…`).
+
+  There the request passes without the rule. The counts
+  outlive a reload, so the warning stays for up to two hours after its cause is gone. What the
+  request itself brings about, and a rule's first two faults, are rule 614's hits, not this. An
+  edge whose Lua does not count yet: `no_answer: not reported`;
 - one missing: `warn` (the load line's `not_loaded=` says why);
 - none loaded: the workers hold another version of the file, or none. `ok`
   with `measured: false` within 15 min of the file's install
@@ -535,8 +553,8 @@ within the first 32 KB of a body nothing is lost but the comparison. Rule 426
   file the engine refused);
 - the file missing, unreadable as rules or empty, no rule in it for this
   engine, or a running cfm-edge without the engine: `warn`;
-- no `cfm_waf_rules` in the drop-in: `ok` (`measured: false`), the engine is
-  off;
+- no `cfm_waf_rules` in the drop-in: `warn` (`measured: false`), the engine is
+  off, and no WAF rule runs;
 - the drop-in or the edge unreadable, a drop-in that only includes another
   file, or an edge config or Lua that does not
   report the rules yet: `unknown`.
@@ -603,60 +621,21 @@ the databases.
 - the drop-in or the edge unreadable, or an edge config that predates
   `/cfm-admin/native-stats`: `unknown`.
 
-### O. The edge's own match of the client denies (`client-deny`)
+### O. The edge's own match of the client denies
 
-An armed country / ASN / ip deny (cfm-web, Emergency arms) is matched at the
-edge by `cfm_client_deny.lua`, from the daemon's own list (`GET
-/nginx/clientdeny`, refreshed every 5 s per worker), and by the daemon, which
-the edge asks when it is not sure.
-`[webdetector] EDGE_CLIENT_DENY`:
+In check R since 2026-12-29: cfm-edge matches an armed country / ASN / ip deny from the daemon's
+file. `[webdetector] EDGE_CLIENT_DENY = enforce` (default): a match at the edge is the 403, for a
+cleared client (Step 2b) and for the rest (Step 3), logged `cfm_block_policy` as the daemon's is.
+With no match, or in doubt, the daemon is asked. `log` and `off` leave it to the daemon.
 
-- `log`: the daemon decides. Each decision it makes while a deny is
-  armed names the list it used (`policy_set`), and the edge counts its own
-  answer next to it when it holds the same list. Decisions served from the
-  edge's cache are not compared.
-- `enforce` (default): a match at the edge is the 403, for a cleared client (Step 2b) and
-  for the rest (Step 3), logged `cfm_block_policy` as the daemon's is. With no
-  match, or in doubt, the daemon is asked as before.
-- `off`: no list.
+**The panel ports** (`:2083`, `:2087`, `:2096`; `cfm_panel.lua`) do the same where they ask the
+daemon for a decision, the login pages, under `PANEL_DECISION_MODE = enforce`; in `logonly` the
+daemon's verdict is only recorded, and the edge refuses nobody. The API / SSO / transfer paths and a
+page of an open panel session are not asked about, here or there. The edge leaves `IGNORE_IPS` /
+`IGNORE_NETS` out from its own copy of the list, as on the web.
 
-**The panel ports** (`:2083`, `:2087`, `:2096`; `cfm_panel.lua`) do the same
-where they ask the daemon for a decision, the login pages, under
-`PANEL_DECISION_MODE = enforce`; in `logonly` the daemon's verdict is only
-recorded, and the edge refuses nobody. The API / SSO / transfer paths and a page
-of an open panel session are not asked about, here or there. The panel has no
-country of its own unless `cfm edge geo native on`: without it a country deny
-is the daemon's there (`unsure`). The edge leaves `IGNORE_IPS` / `IGNORE_NETS`
-out from its own copy of the list, as on the web.
-
-A daemon that does not answer, or that restarted and has not pulled the policies
-yet, leaves the last list in use for 10 min. The list is each worker's own
-memory: a reload of the edge meanwhile starts without one. A disarm reaches a
-worker within about 5 s of the daemon (15 s at worst); the daemon hears of it
-at its next pull.
-
-| Count | Meaning |
-|---|---|
-| `agree_deny`, `agree_none` | both deny the client; neither does |
-| `edge_only`, `daemon_only` | one of them does: `warn` for 24 h after the last, one line per 30 s (`kind=client_deny` in the edge's error log) |
-| `unsure` | the edge could not tell (its country or ASN is unknown while a deny asks for one, or the deny is within 2 s of its expiry): the daemon's answer alone |
-| `denied` | refused by the edge itself (`enforce`) |
-
-The country and the ASN are known at the edge only where `cfm edge geo native
-on`; elsewhere a client that only a deny by country or ASN covers is the
-daemon's, and the finding says so.
-`warn` too when a list with denies was not confirmed for a minute; `unknown`
-when there is none and the daemon did not answer the last question. The list is that of
-the one worker that answered; the counts are the node's (`cfm_metrics`, zero
-after an edge restart).
-
-The comparison exists only in `log`: with `enforce` the check cannot see the
-two differ, only what the edge refused (`denied`). To compare again (a new geo
-database format, a change to the match), set `EDGE_CLIENT_DENY = log` on a
-node, arm a deny for an address of your own and visit through the
-edge with no clearance cookie (a private window: Step 2b refuses a cleared
-client without a decision to compare): `agree_deny` must grow. The address must be in neither `WAF_TEST_IPS` nor
-`IGNORE_IPS`, which the daemon lets through before it looks at policies.
+The country and the ASN are known at the edge only where `cfm edge geo native on`; elsewhere a
+client that only a deny by country or ASN covers is the daemon's (`unsure`).
 
 ### P. The edge's own TLS fingerprints (`native-fp`)
 
@@ -678,7 +657,7 @@ without, at each reading. Never behind a trusted proxy.
 | `panel`, `panel_none` | the same on the panel ports |
 | `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
 | `*_run` | how many had none since the last one seen (web: since the last 16 seen by a worker) |
-| `syn` (the daemon's count, since its start) | the two layouts cfm-edge gives of one SYN, on a connection's first request: `same`, `differ`, `new_only` (no readable older value) and `older_only` (no `$cfm_syn`: an older cfm-edge or Lua); `older`, `new` and `bad_at` the last pair that was not alike. CFM decides from the older one |
+| `syn` (the daemon's count, since its start) | TLS connections with the client's SYN (`$cfm_syn`) and without, by their first request: `seen`, `none`, and `none_run`, how many in a row had none |
 | `tuple` | the requests that needed a `tls_fp`: `seen` (by 16 per worker), `none`, `none_at` the last time there was none, `panel_seen` and `panel_none` on the panel ports. `tuple_measured` is false until one was counted: with `FP_POLICY = 0` only a WAF hit and `/__cfm_verify` need one |
 
 `warn`:
@@ -687,7 +666,9 @@ without, at each reading. Never behind a trusted proxy.
   off, or where `cfm_fp` did not start: no policy on a fingerprint acts there;
 - from 50 connections without a `ja4`, when they are more than 1 in 20 of their
   kind or the run is at 50;
-- one SYN in the last 24 h that the two layouts do not say alike.
+- by the same rule, connections without the client's SYN (a cfm-edge older than
+  1.31.11-20261227.231205, or a SYN flood): `os_lie` and the group challenge's SYN
+  reading do not see them.
 
 `unknown` when the edge's Lua does not count them (workers older than CFM's Lua),
 or when no request read a tuple in 1000 connections and `FP_POLICY` is on.
@@ -698,40 +679,101 @@ cfm-edge`: nothing is reported then, and what the tuple decides
 stops (the group ask goes on, on a wider key: one without the fingerprint). Remove it to turn
 them on.
 
-### Q. The clearance cookie, the Lua and cfm-edge (`native-clearance`)
+### Q. The clearance cookie (`native-clearance`)
 
-cfm-edge can check and make `cfm_clearance` itself (its `NATIVE-CLEARANCE.md`). `[webdetector] EDGE_CLEARANCE_NATIVE` says who decides
-(`decides`, first in the summary):
-
-- **`0`, the default: the Lua.**
-- **`1`: cfm-edge, with the Lua behind it.** A cookie passes only when both take it (cfm-edge
-  alone, if the Lua finds no HMAC library), a new
-  cookie is cfm-edge's (once the Lua has read it), and where cfm-edge has no answer the
-  Lua's stands. It applies about 15 s after the file is saved, with no reload, and so does
-  the way back. Cookies made under one setting are good under the other.
-
-Either way every token the edge is asked about, web and panel ports, is read by both, and
-each side reads the other's new token (`cfm_clearance.lua`, "The native twin").
+cfm-edge checks `cfm_clearance` and makes the new one on each accepted request (its
+`NATIVE-CLEARANCE.md`; `cfm_clearance.lua` asks it). Nothing else at the edge can. The counts start
+again with the edge; a request without the cookie is not counted.
 
 | Count | Meaning |
 |---|---|
-| `same` | both took the token, or both refused it for the same reason |
-| `reason` | both refused it, for different reasons: a made-up token the native side reads more strictly. No decision differs |
-| `odd` | the Lua took a token written as neither side writes one, and the native side refused it (which stands where it decides): the signature covers the values, so a visitor can write their own token another way. Also a new token for a host with two forms (`[a:1]`), which both refuse. No fault |
-| `differ`, `differ_at` | one took what the other refused, and the last time |
-| `mint` | new tokens each side took from the other |
-| `panel_same`, `panel_mint` | how many of `same` and `mint` were for a panel port (the rest: the sites) |
-| `mint_bad`, `mint_bad_at` | one of the two was refused or not made |
-| `error`, `error_at` | the native side gave no answer it should have, or the comparison itself failed |
+| `available` | this cfm-edge has the check |
+| `ok` | cookies taken |
+| `expired`, `ip_mismatch`, `host_mismatch`, `scope_mismatch` | refused: past its time, another address (a phone that changed network), another host, another panel port |
+| `bad_sig` | refused: not signed by this node, or not written as CFM writes one |
+| `made` | new ones made |
+| `not_made`, `not_made_at` | asked for and not made, and the last time: the visitor keeps the old one, until its end |
+| `panel_ok`, `panel_made` | how many of `ok` and `made` were for a panel port |
 
-`warn` when `differ`, `mint_bad` or `error` grew in the last 24 h. Where the Lua decides no visitor
-is affected, and the native side may not decide yet; where cfm-edge decides, each
-`differ` was a cookie refused (`mint_bad` and `error` refuse nobody: a new cookie is always
-one the Lua takes): look at the log line, and `EDGE_CLEARANCE_NATIVE = 0` puts the Lua back. The edge's error log then has `native twin` lines, one a
-minute at most, with the two verdicts and never the token. A request
-without the cookie is not counted, nor any while the Lua finds no HMAC library (it
-then refuses every cookie, and its own log line says so). The counts start again with the edge. `measured: false`
-on a cfm-edge without the functions, and before a first cookie.
+`warn`:
+- `available: false`: the running cfm-edge is older than 1.31.11-20261227.231205. The packages
+  refuse the pair, but they see the installed one: after an upgrade of both it is so until cfm-edge's
+  restart, which comes at the end (`/etc/cfm-edge/no-upgrade-restart` leaves it to you). On the
+  sites whoever solves the challenge meets it again, the panel ports let everybody pass it.
+  Upgrade cfm-edge, or restart it;
+- a new cookie not made in the last 24 h;
+- `guard: false`: nothing keeps a site from setting or deleting these cookies (`cfm_clear_guard`, in the
+  edge's config). A cookie-consent plugin that clears unknown cookies then makes each of its
+  visitors meet the challenge on every page. What the guard takes out is in the edge's error log
+  (`cfm_clear_guard: a site's Set-Cookie`).
+
+`unknown` while the edge runs a Lua from before 2026-12-28 (a reload that has not
+happened yet: check I), or when cfm-edge gives no status of its own.
+
+### R. The edge tables (`native-tables`)
+
+cfm-edge answers from a file the daemon writes (`cfm edge tables`; cfm-edge `NATIVE-TABLES.md`):
+edge bans, client denies, vhost lockdowns, clearances taken back, fingerprint policies and user-agent
+rules, and since 2026-12-29 the clients CFM leaves alone and the trusted proxies (the last two next to the Lua). **Nothing is behind the first six**: without the file none of them acts at the edge (nft goes on
+dropping its own bans; what a CDN carries passes).
+
+| Count, by list, since the edge's start | Meaning |
+|---|---|
+| `yes` | requests an entry applied to |
+| `none` | cfm-edge had no such list (once a second per worker): a mode that is off, or a deny or policy list the daemon has not confirmed for 10 minutes |
+| `unsure` | a deny asks for a country or an ASN that is not known at the edge: the daemon was asked |
+
+`critical`: this cfm-edge cannot read the file (too old), the edge's config does not have
+`cfm_tables`, or nothing is loaded. None of the lists acts.
+
+`warn`:
+- the daemon's file is not usable, or older than 150 s (it is written every minute), or cfm-edge does
+  not have it 10 s after it was written (`trouble` says why): an unban does not reach the edge;
+- the daemon cannot write `/var/lib/cfm/edge-tables.bin` (a full disk) and writes
+  `/run/cfm/edge-tables.bin`, in memory, which cfm-edge reads too: the lists are current;
+- cfm-edge was asked about a list it did not have in the last hour (`none_at`), and the list is neither
+  off nor still to come from cfm-web;
+- cfm-edge did not count a request of a rule that throttles in the last hour (`throttle` `none`): the Lua's counter did;
+- the daemon's file does not have the clients left alone or the trusted proxies (`trusted_proxies.conf` could not be read);
+- cfm-edge and the edge's Lua gave different answers about an address in the last day (`addresses`: `agree`, `differ`):
+  whether CFM leaves the client alone (this server's own addresses, `IGNORE_IPS`, `IGNORE_NETS`), the key it is counted under,
+  whether it is a trusted proxy's. The Lua decides. The two read a
+  change at different moments, so what differs in the first 3 minutes of a kind is counted apart (`once`) and is no warning;
+  many of them with no change of `IGNORE_IPS`, `IGNORE_NETS` or the addresses are worth a look. `grep '\[cfm_selfip\]' /var/log/cfm-edge/error.log` has the address, one line a minute, and `cfm edge
+  tables find <address>` what the file says of it.
+
+A daemon that stopped leaves the last file: bans, lockdowns, clearances taken back and user-agent rules
+stay until each one's end, denies and fingerprint policies for 10 minutes.
+
+`unknown` while the edge runs a Lua from before 2026-12-29 (a reload that has not happened yet:
+check I).
+
+### S. The Site Cache's rules (`native-cache`)
+
+The rules of the Site Cache (which request may be served from a stored copy, which answer may be
+stored) are cfm-edge's alone since 2026-12-29 (its `NATIVE-CACHE.md`), by the policies the daemon writes to
+`/var/lib/cfm/site-cache.policy`.
+
+`warn`, each meaning that nothing is cached unless it says otherwise:
+- this cfm-edge has no such rules, or the edge's config no `cfm_cache_policy`;
+- it has no policies loaded;
+- it does not have the daemon's file 10 s after it was written: a purge or a changed policy did not reach it, and it goes
+  on with the last;
+- it said nothing of requests in the last hour (`none`; a few at a reload are no fault).
+
+Never `critical`: the sites are served as without a cache.
+
+### T. The line of a request (`native-log`)
+
+The edge sends the daemon a line of each request (`/run/cfm/ingest.sock`), which the web detector lives on. The edge's Lua makes it
+(`log-cfm.lua`), and since 2026-12-30 cfm-edge makes one too (its `NATIVE-LOG.md`); the Lua compares the two and sends its own.
+
+- `lines`: `agree`, `differ`, `differ_at`, `failed` (not compared, though this cfm-edge can), and `what`: the columns of the last difference, or the readings' keys (`ext.<key>`).
+- `warn`: they differed in the last day. Nothing is lost by it. `grep '\[log-cfm\]' /var/log/cfm-edge/error.log` names the
+  columns, one line a minute for each set of them, never a value. `trt`, the kernel's round trip, is read twice and may change in
+  between: only whether both lines have it counts.
+- `unknown`: requests of the last day could not be compared; the same log says why.
+- `ok` with `measured` false: an older cfm-edge, or fewer than 256 requests of a worker since the edge's start.
 
 ## Output
 
@@ -752,7 +794,7 @@ on a cfm-edge without the functions, and before a first cookie.
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–Q, most severe first
+    // one finding per check A–C, E–S, most severe first
   ]
 }
 ```

@@ -1,8 +1,10 @@
 package webdetector
 
 import (
+	"cfm/internal/edgetables"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,6 +23,8 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	defaultStateDir, defaultLogDir = dir, dir
+	edgeTablesSpare = filepath.Join(dir, "spare-"+edgetables.FileName)
+	edgeCacheSpare = filepath.Join(dir, "spare-"+edgeCacheFile)
 	ChallengeGroupsPath = dir + "/challenge_groups.json"
 	FormAbusePath = dir + "/form_abuse.json"
 	VhostArmsPath = dir + "/vhost_arms.json"
@@ -28,9 +32,8 @@ func TestMain(m *testing.M) {
 	ClientRepeatPath = dir + "/client_repeat.bin"
 	ChallengeFlowPath = dir + "/challenge_flow.json"
 	VhostVolumePath = dir + "/vhost_volume.json.gz"
-	// A poll's rebuild of the edge ban list runs in the poll in the tests
-	// (TestEdgeBanRebuildBesideThePoll covers the production path).
-	edgeBanRebuildAsync = false
+	SiteCacheHistoryPath = dir + "/site_cache_history.json.gz"
+	SiteCacheGainPath = dir + "/site_cache_gain.json.gz"
 	// The pixel's restart gate (pixelSince) would read every test's missing
 	// fetch as unknown; TestPixel_RestartGate covers it.
 	pixelSince = time.Time{}

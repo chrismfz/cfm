@@ -27,15 +27,16 @@ import (
 //	rs  $ssl_session_reused as 1 / 0 (TLS, cr = 1 only): a returning
 //	    browser resumes its session; a fresh exit does not.
 //	j / rtt / tcp  the connection's JA4N, $cfm_tls_rtt and its SYN
-//	    ($cfm_tcpfp) (cr = 1 only; stack_readings.go).
-//	syn the same SYN as cfm-edge writes it in CFM's own layout ($cfm_syn,
-//	    cr = 1 only): compared with tcp and counted (edgenative.SYN),
-//	    read by nothing else.
+//	    ($cfm_syn) (cr = 1 only; stack_readings.go).
 //	qt  the QUIC transport parameters' fingerprint ($cfm_qtp, cr = 1
 //	    on HTTP/3 only; 2026-12-15): kept on the client ledger line.
 //	sf  the browser-header presence bits (header_readings.go).
 //	ck  the count of site cookie names (header_readings.go).
 //	trt $tcpinfo_rtt in microseconds (cr = 1 only; rtt_readings.go).
+//	cs / cy / cn / cw  the Site Cache's: its word on the request (h m e b s
+//	    u r), why a page was not asked of it, the name of the cookie that kept
+//	    it out ("." may be in it), 1 a save or 2 an order
+//	    (site_cache_history.go, site_cache_cookies.go, site_cache_autopurge.go).
 //	ho / hn  the header order: a CRC-32 of the request header names in
 //	    arrival order (8 hex digits) and their count, on a GET for a page
 //	    only (hdrorder_readings.go).
@@ -104,6 +105,11 @@ type ingestExt struct {
 	// proxied_ext, 2026-12-14): only the visitor's own headers (sf, ck) are
 	// read from it, booked apart (header_readings.go px_*).
 	Proxied bool
+	// The Site Cache's (0, "", 0 = not reported).
+	CacheStatus byte
+	CacheWhy    string
+	CacheCookie string
+	CacheWrote  int8
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
@@ -120,7 +126,7 @@ func parseIngestExt(s string) ingestExt {
 	// is a connection's first request, the one noteStack reads: on every
 	// line they doubled parseSocketTSV's cost (the 2026-12-13 cross-PR
 	// review measured 1.8 µs against 0.8).
-	var rawJ, rawQT, rawRTT, rawTCP, rawSYN, rawHO, rawH2 string
+	var rawJ, rawQT, rawRTT, rawTCP, rawHO, rawH2 string
 	hn := 0
 	for _, kv := range strings.Split(s[1:len(s)-1], ",") {
 		k, v, ok := strings.Cut(kv, ":")
@@ -141,8 +147,6 @@ func parseIngestExt(s string) ingestExt {
 				rawRTT = sv
 			case `"tcp"`:
 				rawTCP = sv
-			case `"syn"`:
-				rawSYN = sv
 			case `"ho"`:
 				rawHO = sv
 			case `"h2"`:
@@ -154,6 +158,18 @@ func parseIngestExt(s string) ingestExt {
 			case `"al"`:
 				if sv == "x" || sv == "n" || (len(sv) == 2 && sv[0] >= 'a' && sv[0] <= 'z' && sv[1] >= 'a' && sv[1] <= 'z') {
 					out.AcceptLang = sv
+				}
+			case `"cs"`:
+				if len(sv) == 1 && strings.IndexByte("hmebsur", sv[0]) >= 0 {
+					out.CacheStatus = sv[0]
+				}
+			case `"cy"`:
+				if len(sv) <= 40 {
+					out.CacheWhy = sv
+				}
+			case `"cn"`:
+				if len(sv) <= 64 && siteCacheCookieToken(sv) {
+					out.CacheCookie = sv
 				}
 			case `"ac"`:
 				if len(sv) == 1 && strings.IndexByte("hson", sv[0]) >= 0 {
@@ -194,6 +210,10 @@ func parseIngestExt(s string) ingestExt {
 			if n <= hdrAllBits {
 				out.Hdr, out.HdrKnown = uint8(n), true
 			}
+		case `"cw"`:
+			if n == 1 || n == 2 {
+				out.CacheWrote = int8(n)
+			}
 		case `"px"`:
 			out.Proxied = n == 1
 		}
@@ -203,7 +223,8 @@ func parseIngestExt(s string) ingestExt {
 		// whatever the line carried (the page hints are the visitor's
 		// headers)
 		return ingestExt{TLSResumed: -1, Hdr: out.Hdr, HdrKnown: out.HdrKnown, Cookies: out.Cookies, Proxied: true,
-			Platform: out.Platform, AcceptLang: out.AcceptLang, Accept: out.Accept}
+			Platform: out.Platform, AcceptLang: out.AcceptLang, Accept: out.Accept,
+			CacheStatus: out.CacheStatus, CacheWhy: out.CacheWhy, CacheCookie: out.CacheCookie, CacheWrote: out.CacheWrote}
 	}
 	if out.ConnReq == 1 && len(rawH2) == 8 && rawH2 == strings.ToLower(rawH2) {
 		if h, err := strconv.ParseUint(rawH2, 16, 32); err == nil {
@@ -231,7 +252,9 @@ func parseIngestExt(s string) ingestExt {
 		if rawTCP != "" {
 			out.TCPFP = tlsfp.TCPFPField(rawTCP)
 		}
-		edgenative.SYN.See(out.TCPFP, rawSYN)
+		// a value of another shape is an edge worker's from before an upgrade
+		// (the older layout): not counted
+		edgenative.SYN.See(out.TCPFP != "", out.TLSRTT != "" && rawTCP == "")
 	}
 	return out
 }

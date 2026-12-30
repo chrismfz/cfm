@@ -14,6 +14,20 @@ _G.ngx = {
 }
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
+-- What cfm-edge's engine finds in these requests: 101, 201, 301, 302, 305, 320 and 10019 have no Lua.
+local TOOLS = { sqlmap = "UA_SQLMAP", Nikto = "UA_NIKTO", Nuclei = "UA_NUCLEI" }
+local FINDS = { { "etc/passwd", 101, "TRAVERSAL" }, { ";wget", 320, "RCE" }, { "script", 302, "XSS" },
+                { "UNION%20SELECT", 301, "SQLI" }, { "php://", 305, "WRAP_PHP" } }
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.says(function(q)
+  local list = {}
+  for name, tag in pairs(TOOLS) do
+    if (q.headers["user-agent"] or ""):find(name, 1, true) then list[#list + 1] = { 201, tag } end
+  end
+  if q.body:find("trp_get_translations_regular", 1, true) then list[#list + 1] = { 10019, "STRING_IDS" } end
+  for _, f in ipairs(FINDS) do if q.query:find(f[1], 1, true) then list[#list + 1] = { f[2], f[3] } end end
+  return list
+end)
 
 local fails = 0
 local function check(cond, msg)
@@ -89,10 +103,7 @@ end
 -- At step 1 the block stopped evaluation; now later rules run, and under
 -- fail_open a raise would let the scanner through uninspected.
 do
-  local det = require("cfm_waf_detectors")
-  local orig = det.detect_rce
-  det.detect_rce = function() error("boom") end
-  local function restore() det.detect_rce = orig end
+  engine.raises(true)
   local ok, hit, reason, _, action, hits, rule_id = pcall(waf.check, {
     uri = "/index.php", args = "id=1", raw_uri = "/index.php?id=1", method = "GET", ip = "203.0.113.5", body = "",
     headers = { ["user-agent"] = SQLMAP, accept = "*/*" } })
@@ -129,7 +140,7 @@ do
   end
   ngx.log = olog
   check(logged == 1, "three raises behind 201 with a dict: one ERR line (" .. logged .. ")")
-  restore()
+  engine.raises(false)
 end
 
 if fails > 0 then

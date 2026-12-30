@@ -71,13 +71,13 @@ readonly CFM_SHARED_LUA_DIR="/var/lib/cfm/lua"
 # other two installers: a missing module either takes the edge down or
 # silently disables an armed security control, so the pre-flight dies on it.
 readonly CFM_LUA_MANIFEST=(
-    cfm.lua cfm_body_facts.lua cfm_bridge_cfg.lua cfm_cache.lua cfm_cache_log.lua cfm_certs.lua cfm_cfg.lua
-    cfm_clamav.lua cfm_clearance.lua cfm_client_deny.lua cfm_decision.lua cfm_edgeban.lua cfm_filecache.lua
-    cfm_fppolicy.lua cfm_h3_config.lua cfm_hostmatch.lua cfm_ipkey.lua cfm_lockdown.lua cfm_native.lua
+    cfm.lua cfm_bridge_cfg.lua cfm_cache.lua cfm_certs.lua cfm_cfg.lua
+    cfm_clamav.lua cfm_clearance.lua cfm_decision.lua cfm_edgeban.lua cfm_filecache.lua
+    cfm_fppolicy.lua cfm_h3_config.lua cfm_hostmatch.lua cfm_ipkey.lua cfm_native.lua
     cfm_origin_ka.lua cfm_panel.lua cfm_panel_hosts.lua cfm_panel_tunnel.lua
-    cfm_pcw.lua cfm_purge.lua cfm_rules.lua cfm_selfip.lua cfm_shdict.lua cfm_stats.lua
+    cfm_pcw.lua cfm_purge.lua cfm_rules.lua cfm_selfip.lua cfm_shdict.lua cfm_stats.lua cfm_tables.lua
     cfm_tlsfp.lua cfm_ua_emergency.lua cfm_waf.lua cfm_waf_detectors.lua
-    cfm_waf_excl.lua cfm_waf_native_request.lua cfm_waf_util.lua log-cfm.lua
+    cfm_waf_excl.lua cfm_waf_modes.lua cfm_waf_native_request.lua cfm_waf_util.lua log-cfm.lua
 )
 
 readonly EDGE_BIN="/usr/sbin/cfm-edge"
@@ -409,6 +409,18 @@ require_own_store() {
     local rc=0
     grep -qaF cfm_certs_own_v1 "$EDGE_BIN" || rc=$?
     [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no own=, cfm-edge before 2026-12-24): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
+    # and CFM's Lua has no check of the clearance cookie behind cfm-edge's
+    rc=0
+    grep -qaF cfm_clear_check_v1 "$EDGE_BIN" || rc=$?
+    [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's Lua (it cannot check the clearance cookie, cfm-edge before 1.31.11-20261227.231205): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
+    # its config, the guard of the challenge's cookies (cfm-edge NATIVE-CLEARANCE.md, C5)
+    rc=0
+    grep -qaF cfm_clear_guard "$EDGE_BIN" || rc=$?
+    [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_clear_guard): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
+    # and the throttles' counters (cfm-edge NATIVE-TABLES.md, "The throttles")
+    rc=0
+    grep -qaF cfm_throttle "$EDGE_BIN" || rc=$?
+    [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_throttle): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
 }
 
 adopt_cfm_edge() {
@@ -539,6 +551,19 @@ ensure_edge_geo() {
     fi
     snapshot_edge_logs
     cfm edge geo default || warn "Geo table: not turned on (see above); check with 'cfm edge geo'"
+    drop_test_created_logs
+    return 0
+}
+
+# The native WAF engine decides CFM's rules by default (cfm-edge NATIVE-WAF.md):
+# `cfm edge waf default`, on the same terms.
+ensure_edge_waf() {
+    command_exists cfm || { warn "Native WAF: cfm is not on PATH; run 'cfm edge waf default' later"; return 0; }
+    if ! cfm edge waf --help 2>/dev/null | grep -q 'on|off|default'; then
+        return 0
+    fi
+    snapshot_edge_logs
+    cfm edge waf default || warn "Native WAF: not turned on (see above); check with 'cfm edge waf'"
     drop_test_created_logs
     return 0
 }
@@ -757,6 +782,7 @@ main() {
     ensure_origin_realip
     ensure_edge_listen_v6
     ensure_edge_geo
+    ensure_edge_waf
 
     print_next_steps
     log "Done"
