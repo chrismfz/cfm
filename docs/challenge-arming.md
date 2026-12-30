@@ -1228,7 +1228,7 @@ read to decide who gets challenged.
 | **P7** | an operator-armed, one-vhost, short-TTL JA4 challenge from a suggestion on the vhost card | JA4 on the solve lines | low priority: the farms run real Chrome, so a JA4 catches only farms on their own client |
 | **P8** | challenge the crowd's segments, not the whole vhost; the whole vhost when no small set covers it | `would_target` (S0) | ~12-21 read → S1 (a suggestion, operator click) → S2 (automatic, via a traffic rule; needs `asn_in` and `ja4_in` matches and the ledger booking segment arms; kill switch `CHALLENGE_VHOST_TARGET`, reserved, off until decided). §4's G2 is P8 with a learned group as the segment |
 | **P9** | form abuse: a path-scoped challenge on a registration / contact / newsletter endpoint whose POSTs depart from its own near-zero baseline (plan: [`form-abuse.md`](form-abuse.md)) | `signal=form_abuse` (F0, 2026-12-10); `[challenge][form] action=auto_on` | **the automatic arm ENFORCING 2026-12-11** (operator): a `would_arm=1` endpoint gets a 24 h POST `challenge_v2` traffic rule (`auto:form_abuse`, caps 20/node and 2/vhost, `CHALLENGE_V2_AUTO_FORM`). Built before P8 S2 and F1; its ledger rows, outcome and per-client mark are still to build ([`form-abuse.md`](form-abuse.md) §5 F2 "As built") |
-| **P10** | a tiered per-ASN reputation, learnt from challenge outcomes across the fleet, as one more tell on a crowd (it never arms alone) and as a key that narrows a challenge group (fingerprint × ASN) (proposal 2026-12-12, §6.6) | `seg=` on vhost-arm solves / rejects / asks (shadow 12-15), from the node's `asn_rep.go` counts (`asn_reputation`) | **12-19 read:** `seg=in` held 13,302 farm and 39 people (81 % of the farm, 0.9 % of the people under vhost arms); cfm-web's list covers 90 % of farm at 29 % of people (its `people_cost` counts GR/CY only). **Built 2026-12-19, default off:** `CHALLENGE_VHOST_SEGMENT` (§6.6, the segment arm); `seg_spared=` on `arm_outcome` |
+| **P10** | a tiered per-ASN reputation, learnt from challenge outcomes across the fleet, as one more tell on a crowd (it never arms alone) and as a key that narrows a challenge group (fingerprint × ASN) (proposal 2026-12-12, §6.6) | `seg=` on vhost-arm solves / rejects / asks (shadow 12-15), from the node's `asn_rep.go` counts (`asn_reputation`) | **12-19 read:** `seg=in` held 13,302 farm and 39 people (81 % of the farm, 0.9 % of the people under vhost arms); cfm-web's list covers 90 % of farm at 29 % of people (its `people_cost` counts GR/CY only). **Built 2026-12-19, default on since 2026-12-30:** `CHALLENGE_VHOST_SEGMENT` (§6.6, the segment arm); `seg_spared=` on `arm_outcome` |
 | **P11** | arm below `UNIQIP_ON` on a one-shot crowd from many countries, the residential farm that rotates UAs and networks and so never reads `contra` (motopegasus.com, 2026-12-24) | `would_arm reason=oneshot_crowd` | built as a shadow 2026-12-24 (operator); the read decides a switch, default off. It needs a behaviour tell and an audience tell together, and reads how many countries, never which |
 | **If P6 works** | (a) self-declared bots out of the scorer, both halves; (b) `UNIQIP_ON` to 200+ with the anomaly reading as the arm below it | — | each needs the replay's numbers and its own shadow read |
 
@@ -1804,8 +1804,16 @@ Built, shadow:
   built there (cfm-web #222) and not pulled: it lost to the node's reading
   on 12-21 and counts any input as people (journal 2026-12-22).
 
-**The segment arm (built 2026-12-19, `CHALLENGE_VHOST_SEGMENT`, default
-off; `vhost_segment.go`).** On the 12-19 read of `seg=` (journal
+**The segment arm (built 2026-12-19, `CHALLENGE_VHOST_SEGMENT`, default on
+since 2026-12-30, operator; `vhost_segment.go`).** It ran on orion and rigel
+first, titan and qualityweb from 12-25, all 8 nodes from 12-30. On earth,
+mars and virgo, before it was on there, 1,140 GR/CY solves in 4.5 days came from ASNs it would have
+spared, and no foreign reject did (journal 2026-12-30). To watch:
+a hosting network that reads clean (HostRoyale on orion and mars, Alibaba on
+titan), because its farm then passes every automatic vhost arm of that node
+until the reading ends; a manual arm still stops it. The other way too: spared
+people solve less, so an ISP can run out of solves after 7 days and is
+challenged again until it has 5 new ones. On the 12-19 read of `seg=` (journal
 2026-12-19): under automatic vhost arms the suspect segment held 13,302 farm
 clients and 39 people, outside it 3,072 farm and 4,116 people (81 % of the
 farm at 0.9 % of the people). With the switch on, the bridge's decision under
@@ -1870,8 +1878,8 @@ cost.
   older cfm-web = not reported. Only the
   vhost-wide challenge is in question: an infected device on a clean network
   still meets the WAF, the bans and the per-IP challenges.
-- **Where it is on:** orion and rigel since 2026-12-22, titan since
-  2026-12-25 18:31 EET (`/etc/cfm/detectors.d/73-vhost-segment.conf`).
+- **Where it is on:** everywhere by default since 2026-12-30. The 8 nodes had
+  it before through `/etc/cfm/detectors.d/73-vhost-segment.conf`, which may go.
 - **No Greek-first carve-out.** The shadow's `out_el` is not applied: the
   edge sends no `Accept-Language` on a decision, and the read found 3 people
   and no farm in it.
@@ -1982,7 +1990,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~~2026-12-18~~ | ~~P1 `contra`: the two-week read since 12-04~~ read 12-18 (journal): precise at the arm (1 people of 487), 25 % recall, 113 of 153 unarmed hosts below 150 unlabelled. Open: the operator's call on keeping it a reading, and whether to measure `contra` + a farm arm in the last 24 h as a shadow | operator |
 | ~~2026-12-21~~ | ~~P8 `would_target` two-week read (§6.3)~~ read 12-21 (journal): P8's named segments keep 0.8 % of farm, and 83 % of the farm met an arm with no named segment, so S1 is not next and P8 stays a reading. Node `seg=in` + `out_new` keeps 89.6 % of farm and spares 96.1 % of people, but only 13 % of farm clients carry a reading (an ask line has no `seg`). Open: the operator's call on a `CHALLENGE_VHOST_SEGMENT` canary after the 12-24 read | operator |
 | 2–3 days after its deploy | **`uniq_no_group`** (§5.3): the `group_rule=skip` arms by outcome label, the people and the farm each one challenged beyond G3, and the `would_lift_group` lines → a switch or not | operator |
-| 2026-12-28 | The segment arm on titan (on since 12-25 18:31 EET), with the farm backoff canary: `seg_spared=`, people challenged, origin load | operator |
+| ~~2026-12-28~~ | ~~The segment arm on titan, with the farm backoff canary~~ read 12-28 and 12-30 (journal): default on (operator, 12-30) | done |
 | a week after the deploy (cfm-web first) | **P10, the fleet's clean ASNs as the segment arm's second source** (§6.6, shadow): `fleet_clean=1` with `seg=out_new`, people against farm, per node; bar to build the switch: 85 %+ of GR/CY solves spared by either source, under 0.5 % of the foreign farm added | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | ~2026-12-19 | P10 ASN reputation: the measurement (§6.6 steps 1–3), with the `vol_z` read; then a shadow `asn_rep=` or the operator list | operator |

@@ -40,6 +40,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`kind=waf_judge_differs`), without the visitor's address, host or path. `WAF_JUDGE = lua` turns it off within 15 seconds.
 
 ### Changed
+- **An automatic challenge on a whole site now spares visitors from networks the node knows as people's (`CHALLENGE_VHOST_SEGMENT`, on by default).** A
+  network counts with 5+ challenges solved there with strong input in the last 7 days (each visitor once a day) and fewer farm clients: mostly the Greek
+  ISPs. Everyone else is challenged as before; manual challenges, a lockdown, a site under attack, the WAF, per-address challenges and blocks are untouched. `CHALLENGE_VHOST_SEGMENT = 0` turns it off.
+  A `detectors.d` file that sets it to 1 is no longer needed. `docs/challenge-arming.md` §6.6.
 - **`cfm.ignore` now does what its name says: no detector bans an address on it.** Until now it only spared it the port-scan / flood
   autoblock, and a detector's ban went through. A line you remove now stops counting at once (it stayed in nft until a reset), and one whose
   `until=` has passed is no longer made permanent by a restart. **Look at each node's file before you upgrade**: every address in it stops

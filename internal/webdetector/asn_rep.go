@@ -21,7 +21,7 @@ import (
 func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.HumanityInputSome }
 
 // ASN reputation, per node (2026-12-15). Scored by nothing; since 2026-12-19
-// the segment arm reads its clean rule (off by default).
+// the segment arm reads its clean rule (on by default).
 //
 // Per ASN and per UTC day, the last asnRepDays days: the clients that solved
 // a challenge with real input (people: an upper bound, a farm can fake
@@ -281,7 +281,9 @@ func (s *asnRepStore) suspect(asn uint, now time.Time) (suspect, known bool) {
 // clean on one node. A "person" is a client counted once a day, so one
 // regular visitor can count on several days. No count, a thin one or a
 // mixed one is not clean: the client is challenged as before, and its
-// outcome then feeds the counts (the arm never starves its own evidence).
+// outcome then feeds the counts. A clean ASN's clients are spared by the
+// segment arm and so solve less: its count can run out after 7 days, and it is
+// challenged again until it has 5 new ones.
 const asnCleanMinPeople = 5
 
 // clean reports whether asn reads clean by the node's own counts.
