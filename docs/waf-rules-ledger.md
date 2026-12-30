@@ -25,7 +25,7 @@ State of 2026-12-28.
 | `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
 | `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (17) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 614, 701 |
+| `wait` (18) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 614, 701 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (101) | right where it is | the rest |
 
@@ -67,6 +67,9 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
 - **445, 446 (template injection) and 605's `CRLF_PATH`:** new and logonly. Read who sends them, 446 first; before a
   step up of either, measure again what a hostile body costs it. A rule change has its corpus numbers before the merge
   (`make waf-corpus` in cfm-edge; `docs/waf.md`, "Labelled corpora").
+- **447 (a PHP file in a folder of data):** new and logonly. Read its hits by folder a week after it is on the nodes, and of
+  each folder those that no block stands beside: a 200 from a script of the site's own is a false positive, a 200 from
+  anything else is a shell. The step up is a 403 with the ban held, folder by folder (`modes` by tag), `UPLOADS` first.
 - **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 418 on form
   fields on 2027-01-04.
 
@@ -212,6 +215,7 @@ who met a challenge and left.
 | 444 | `php_hidden_deep` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): the shapes of 431, 434 and 436 to 439 in the first 32 KB of a body, where those read 2; and in a form's decoded text (`FORM_`). Its hits decide which of them reads further. | wait |
 | 445 | `template_injection` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): an expression that makes a template engine run code, or a server-side include, in the path or the query. Access logs of a week on five nodes before it: its only matches were 66 requests of one scanner. | wait |
 | 446 | `template_injection_body` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): 445 in a POST body. Bodies are not logged, so its hits are the first to say who sends one: editors of templates and of code may. | wait |
+| 447 | `php_in_data_dir` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): a PHP file asked for in a folder of data, or of code that others include (`docs/waf.md`, "A PHP file in a folder of data"). Access logs of 3.5 to 7 days on 8 nodes before it: about 349 000 such requests, 86 % of them refused by other rules or bans, up to 25 000 at the origin. Scripts that visitors do run there, in a month of logs: Autoptimize's and WebP Converter's, which are let through, and on two sites images with a name in `.php`, which are not. | wait |
 | 501 | `auth_burst` | challenge_v2 | 2026-05-05 / 2026-09-23 | 2,371 | 802 | 19 | 19 | 2026-12-27 | Real people logging in meet it by design and solve it. Never block. One site's own mobile login path meets it each time: an exclude of the rule for that path, on its node. | keep |
 | 502 | `auth_wp_checks` | challenge_v2 | 2026-05-05 / 2026-09-23 | 100 | 72 | 1 | 23 | 2026-12-27 | A third of the addresses solve the challenge; most of the rest are hosting networks with a tool User-Agent. The challenge does the job. | keep |
 | 510 | `xmlrpc_multicall` | block | 2026-05-05 / 2026-08-23 | 23,480 | 23,040 | 0 | 0 | 2026-12-27 | No FP known. Jetpack's own networks are exempt. | keep |

@@ -3817,6 +3817,41 @@ no other rule's headline (445 and 446 both). Tests: cfm-edge's `modules/cfm_waf/
 **605 reads the path too** since then, tag `CRLF_PATH`, `logonly` at any mode and recorded last as well: a line end and a
 response's header in the path. No match in the same logs.
 
+### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
+
+Since 2026-12-29. A backdoor that came in through a plugin's hole is put where a site keeps its files and is run by its address. Its name
+says nothing (`about.php`, `x7f.php`); the folder does. `rule_php_in_data_dir` reads the path only, as nginx decoded it, in any case, and
+wants a `.php`, `.php<N>`, `.phtml`, `.pht` or `.phar` in it, also with a path behind (`x.php/a.css`):
+
+| `WAF_PHP_DIR:` | Folder |
+|---|---|
+| `UPLOADS` | `wp-content/uploads/` |
+| `CACHE` | `wp-content/cache/`, but for Autoptimize's `autoptimize/…/autoptimize_<hash>.php` |
+| `MU_PLUGINS` | `wp-content/mu-plugins/` |
+| `CONTENT_DATA` | `wp-content/` `languages/`, `upgrade/`, `fonts/`, `gallery/`, `blogs.dir/`, `backup…/`, `wflogs/`, `litespeed/` and their like |
+| `CONTENT` | a file of `wp-content/` itself, but for WebP Converter's `webpc-passthru.php` |
+| `INCLUDES` | `wp-includes/` |
+| `ADMIN` | `wp-admin/` `css/`, `js/`, `images/`, `includes/`, `maint/`, but for WordPress's `maint/repair.php` |
+| `WELL_KNOWN` | `.well-known/` |
+| `SITE_DIR` | at the site's root: `images/`, `tmp/`, `files/`, `uploads/`, `logs/`, `backup/` and their like, Drupal's `sites/<x>/files/` |
+
+WordPress's folders count at any depth, a site in a folder being one too. Behind a script at the root (`/index.php/wp-content/…`) nothing
+counts: that script runs, and the rest is its text. cPanel's own pages (`/cpsess<N>/`) and its web disk are left out.
+
+**Left out on purpose:** plugins and themes (scripts are called there all day), Joomla's `/media/` and `/cache/` (`…css.php`,
+`js-<hash>.php`), `/img/`, and the names of `SITE_DIR` further down.
+
+**Measured** before it was written, on 8 nodes: about 349 000 such requests in 3.5 to 7 days, 86 % of them refused already by other rules
+or a ban, at least 7 % challenged, and up to 25 000 at the origin. In a month of logs, of the files that do exist there, visitors ran
+three kinds: the two that are let through above, and on two sites images named `resizeme-<n>.php` in `uploads/`. Those will be hits;
+before a step up the site gets an exclude.
+
+**Not covered:** a file dropped in the docroot, a plugin or a theme, or one that carries a name let through in its own folder; a shell
+that another script includes; `x.php.jpg`, which Apache runs where PHP is set by `AddHandler`. It stops a file from being run, not from being written.
+
+A family of its own: `WAF_WEBSHELL` is armed, and this says where a file is, not what it is. It is recorded last, so it takes no other
+rule's headline, and beside a block it stands in `also_rule_ids`. Tests: cfm-edge's `modules/cfm_waf/tests/places.rs`.
+
 ### Cloudflare with no client (337) — `WAF_CF_NOCLIENT`, `logonly`
 
 **Why (fleet scan, 2026-12-15..21, 8 nodes).** A site proxied by Cloudflare
