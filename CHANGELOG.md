@@ -35,6 +35,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`docs/waf.md`, "A PHP file in a folder of data").
 
 ### Fixed
+
 - **WebSockets work through the edge.** With `cfm edge on` every WebSocket on ports 80 and 443 failed: the edge dropped the handshake on its way to
   the site, and the site's answer on its way back. NGM's web terminal ("session ended — reload to reconnect"), live chats and Node.js apps are
   the usual ones. Panel ports (2083, 2087, …) were not affected. A site with the page cache on is covered too. Works with any cfm-edge; nothing to
@@ -42,6 +43,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   open WebSockets close, and a cfm-edge upgrade while an earlier one still waits for them restarts the edge out of the path, as for a long download.
 - **The hours a WebSocket stays open do not count as the site's answer time** in `cfm webtop`, the traffic mix and the
   abuse shadow's origin time.
+- **WAF rule 415 no longer refuses a photo of WordPress 7.1's media library by chance.** The browser now makes the small sizes and sends each by
+  itself to a new address, where the rule did not know that an administrator uploads images: bytes that spell a short PHP tag by chance were a 403,
+  and the rest of the photo went with it. The old upload page is known two directories down too, not one. On both, a file in any
+  other field than WordPress's own no longer gets this leave (it did on the old page): a plugin that adds one may see the rule by chance. `<?php` and
+  anything that reads as code block there as before.
+
+### Removed
+
+- **The edge's Lua no longer scans a long body a second time.** What a body over 32 KB holds is said by cfm-edge, for every body and whole, in
+  `body_facts.log`; the Lua's own scan cost as much as the WAF's check of such a body and in a week on the 8 nodes named nothing more than `<?=` by chance and words inside zip files (ClamAV reads those, where it is on). The
+  `kind=markers`, `kind=parts` and `kind=prof` lines are gone from the edge's error log (`kind=bodies` and `kind=timing` stay); `body_prof` and
+  `body_markers` in `cfm_waf_config.lua` do nothing (`edge-native/0016-body-scan`).
 
 ## 2026.12.29
 

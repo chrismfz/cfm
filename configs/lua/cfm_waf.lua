@@ -153,15 +153,6 @@ local CFG = {
   -- ignores Cache-Control could serve the 301 to shoppers on the same URL.
   -- false turns it off (cfm_waf_config.lua, applied at the next edge reload).
   wc_cart_crawl_redirect = true,
-  -- Per-function timing of a body past 32 KB (cfm_body_facts kind=prof, log
-  -- only; docs/waf.md "Body coverage measurement"). false turns it off: no
-  -- function is wrapped. Read by cfm.lua through body_prof_enabled() below.
-  body_prof = true,
-  -- Shadow scan of a body past 32 KB for attack markers beyond what the rules
-  -- see (cfm_body_facts kind=markers, log only; docs/waf.md "Body coverage
-  -- measurement"). false turns it off. Read by cfm.lua through
-  -- body_markers_enabled() below.
-  body_markers = true,
   -- rule_xmlrpc_multicall (510): system.multicall in XML-RPC body
   -- rule_xmlrpc_pingback (511): pingback.ping in XML-RPC body. Edge 403 only: autoblock held in code (RULE_511 = 0), WordPress's own pingback client sends it. Recorded late, after the armed families.
   -- rule_xmlrpc_post_burst (512): generic repeated POST /xmlrpc.php
@@ -591,7 +582,8 @@ do
   local ok, usercfg = pcall(require, "cfm_waf_config")
   if ok and type(usercfg) == "table" then
     for k, v in pairs(usercfg) do
-      if k == "native_source" then
+      if k == "body_prof" or k == "body_markers" then -- they turned off a scan that is gone
+      elseif k == "native_source" then
         -- it named who decides a rule, while the rules had a Lua too
         if ngx and ngx.log then
           ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source ignored: cfm-edge's engine decides every rule ",
@@ -2883,7 +2875,7 @@ local function check_impl(ctx, st)
   -- armed rule's ban (CLAUDE.md §6). 402 (armed) still runs at step 18 and
   -- owns every file whose head it reads.
   -- (Its UPLOAD_PHP_TAG_CHANCE, a short tag that only
-  -- chance put into a binary file and no code in any other, is let go on two upload pages.)
+  -- chance put into a binary file and no code in any other, is let go on Roundcube's and WordPress's upload pages.)
   if in_body[415] and body_inspect_ok and not legit_archive_upload
      and not (in_body[415].tag == "UPLOAD_PHP_TAG_CHANCE"
               and det.upload_chance_let_go(body, headers, raw_uri, args, ctx.host)) then
@@ -3697,19 +3689,6 @@ end
 -- This exposes the full CFG table (rule modes + tuning values) to cfm_stats.lua
 -- without copying data or adding any runtime overhead to the hot path.
  
--- cfm.lua's question before a body's check: may cfm_body_facts time it per
--- function? Off only with body_prof = false in cfm_waf_config.lua.
-function _M.body_prof_enabled()
-  return CFG.body_prof ~= false
-end
-
--- cfm.lua's question after reading a body past 32 KB: may cfm_body_facts scan
--- it for markers past the window? Off only with body_markers = false in
--- cfm_waf_config.lua.
-function _M.body_markers_enabled()
-  return CFG.body_markers ~= false
-end
-
 -- cfm.lua's question after a logonly verdict: should this request get rule
 -- 530's crawler redirect? True when the hit list carries 530 with its
 -- CRAWLER tag, the rule is not disabled and the redirect is on.

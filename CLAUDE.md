@@ -14,7 +14,7 @@ defence-in-depth across five layers, from the HTTP edge down to the kernel:
 | Layer | What it does | Code |
 |---|---|---|
 | **Challenge engine** | interactive proof-of-work / JS challenge | `internal/webdetector`, `configs/lua/cfm_clearance.lua` |
-| **WAF** | OWASP-inspired request filtering, in-path via edge proxy | `configs/lua/cfm_waf.lua`, `internal/webdetector` |
+| **WAF** | OWASP-inspired request filtering, in-path via edge proxy | `configs/cfm-waf.rules` (what a rule matches, run by cfm-edge's engine), `configs/lua/cfm_waf.lua` (what is done with a hit), `internal/webdetector` |
 | **Web detector** | log-driven L7 behavioural scoring → block/challenge | `internal/webdetector`, `internal/detectors` |
 | **nftables firewall** | L3/L4 enforcement, autoblock, rate/conn limits | `internal/firewall` (`nft/` exec + `nftlib/` netlink) |
 | **cfm-lsm** | CO-RE BPF LSM behavioural detection at syscall boundary | `internal/lsm` |

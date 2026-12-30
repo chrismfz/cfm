@@ -354,9 +354,7 @@ below:
 - no Content-Length where the location streams (`skip_nocl`);
 - more than `waf_body_read_max_cl` (1 MB) where the location streams
   (`skip_big`): every PUT / PATCH, and a POST off the read allowlist. `cfm_body_facts.lua` measures how
-often that happens and what `check()` costs. It decides nothing. It answers
-whether inspecting more of the body (a whole-body pass in Lua, or C in
-cfm-edge) is worth building, and for which traffic.
+often that happens and what `check()` costs. It decides nothing.
 
 Every 10 minutes the edge error log gets two WARN lines per node, written
 30 seconds after the window closes. Each worker counts in its own memory, and
@@ -443,176 +441,23 @@ up to 10 more lines a window, under a cap of their own, one per outcome and
 path rather than per host (every challenge solve is a small POST to
 `/__cfm_verify` on its own host).
 
-**Where a cut body's check spends its time** (`kind=prof`). While the
-check of a `cut` body runs, every function of
-`cfm_waf_detectors` and `cfm_waf_util` is swapped for a timed wrapper, and
-swapped back right after (the log phase swaps back a check that raised).
-No other request pays anything, and no rule code changed for it. Only the
-outermost call is timed: a detector that calls another through the module
-table counts once, under its own name, with the inner call's time included.
-`rest_us` is the time in no wrapped function: cfm_waf's inline rules, the call to
-cfm-edge's engine, and the util helpers it binds as locals at load (`normalize`, `cap`,
-`lower` and two upload checks), which
-therefore never appear by name; a util helper a detector uses counts in that
-detector's time. It also holds time in other modules a rule calls
-(`cfm_shdict`, …) and the wrappers' clock reads. A call that raised is not
-counted, nor are the calls after it in that pass, so a check where a rule
-raised has an inflated `rest_us` (no line marks it). The wrappers add a
-clock read per call, so a profiled `waf_us` reads slightly high.
-
-```text
-[cfm_body_facts] kind=prof v=1 window=600 start=<unix> n=<bodies> total_us=<sum of waf_us> rest_us=<sum> top=det.<fn>:<us>:<calls>,…
-[cfm_body_facts] kind=prof_req host=<host> uri=<path> ct=<media type> len=<bytes> waf_us=<us> rest_us=<us> top=det.<fn>:<us>:<calls>,…
-```
-
-It is on by default. `body_prof = false` in `/etc/cfm/cfm_waf_config.lua`
-turns it off: then no function is wrapped and no `kind=prof` line is written.
-Reload the edge to apply it, as for any `cfm_waf_config.lua` change.
-
-The window line lists the 15 functions with the most time over every
-profiled body. Up to 10 `kind=prof_req` lines per node per window give one
-body each, with its top 6.
-
 ```text
 # MCP, per node: the summaries, then the samples
 edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
 edge_error_tail grep="kind=sample o=cut" lines=200000
 edge_error_tail grep="kind=sample o=nowaf_exempt" lines=200000
-edge_error_tail grep="[cfm_body_facts] kind=prof" lines=200000   # the window lines and the per-body ones
 ```
 
-**Attack markers past the window** (`kind=markers`, shadow). Padding puts a
-payload past the 32 KB the rules read (wp2shell, 2026-11-15: 2.7–3.1 MB of
-it; PHP's session decoder skips any padding before `_|O:`), and today only
-per-CVE size rules (the `OVERSIZE` legs of 10042, 10028, 10039) answer it.
-Every `cut` body is scanned once, right after the edge reads it: its first
-1 MB (from memory, or from nginx's temp file for a spooled body) is
-lowercased and searched with plain `string.find` for a short list of
-high-signal markers, in the forms PHP and the apps decode:
-
-- PHP tags, raw, %-encoded and JSON `\u`-escaped;
-- PHP calls a shell or dropper uses (`eval(`, `base64_decode`, `system(`,
-  `file_put_contents`, …);
-- a serialized object (`O:<n>:"`, `C:<n>:"`) and a session object (`_|O:`);
-- `${jndi` (raw and %-encoded);
-- the `gopher://`, `phar://`, `php://` and `expect://` wrappers;
-- `UNION SELECT` (three spellings) and `information_schema`;
-- well-known webshell names;
-- in multipart only, a file part whose stored name (the basename of
-  `filename=`, double-quoted, single-quoted or bare, close to how PHP reads
-  it) has a PHP-executable extension (`fn_php`) or starts with `sess_` (`fn_sess`).
-
-Each marker is recorded as `head` when it lies inside the first 32 KB (what
-the rules see) and as `past` at the offset of its first occurrence that does
-not. One straddling the boundary counts as past. Nothing decides on it. The
-`past` counts are the padding question: how often, where, and which markers.
-The `head` counts are what a later speed gate (skip a detector whose markers
-are absent) would need. In the harness (Xeon 2.3 GHz) the scan costs, per
-MB: 1–5 ms for binary data, about 12 ms for text or base64, and up to about
-25 ms for a body built against it (one byte repeated, the first byte of many
-needles: `pppp…`, `uuuu…`). It grows linearly with the body; `us_sum` /
-`us_max` and the histogram `t=` measure it on the node. Three bounds keep a
-body built against the scan from costing more:
-
-- a verified needle (`o:`, `c:`) gives up after 4096 hits that fail the
-  check (`cap_v`);
-- the 257th `filename=` is not looked at (`cap_fn`). A filename value ends
-  at its quote or the line end, and only its last 255 bytes are read, with
-  byte loops (no pattern on the client's value). File part names are
-  scanned first, outside the time budget, so a loaded node never skips
-  them on a big upload;
-- the needle loop stops between markers once the scan has run 30 ms
-  (`over`): a safety net for a slow or loaded node, since nothing found in
-  the harness reaches it.
-
-Either way the body still counts, with what was found until then. It also
-costs memory: a lowercase copy of up to 1 MB per cut body, plus the 1 MB
-read from the temp file for a spooled one (page cache in practice). Only
-cut bodies pay any of it.
-
-```text
-[cfm_body_facts] kind=markers v=1 window=600 start=<unix> n=<bodies> bytes=<scanned> trunc=<over 1 MB> cap_v=<n> cap_fn=<n> over=<n> us_sum=<us> us_max=<us> t=<us buckets> past_bodies=<n> past=<marker>:<bodies>,… head=<marker>:<bodies>,…
-[cfm_body_facts] kind=marker_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 cap_v=0|1 cap_fn=0|1 over=0|1 past=<marker>@<offset>,… head=<marker>,…|-
-```
-
-Up to 20 `kind=marker_req` lines per node per window name a body with a
-marker past the window. It is on by default; `body_markers = false` in
-`/etc/cfm/cfm_waf_config.lua` turns it off (reload the edge). Markers past
-1 MB, and bodies the edge streams unread (`skip_*`), are not scanned: those
-are C's case (a body filter in cfm-edge), not this pass's.
-
-```text
-edge_error_tail grep="[cfm_body_facts] kind=marker" lines=200000   # the window lines and the per-body ones
-```
-
-**First reading (2026-12-14, 8 edge nodes, the scan's first ~24 h, read
-from the rotated error logs over SSH: `zcat -f /var/log/cfm-edge/error.log*
-| grep -a`; the binary bytes in the log need `-a`).** ~4 100 cut bodies
-scanned (the scan's first day; the six-day `kind=bodies` count in
-`docs/ROADMAP.md` §9f, ~6 000 a day, is a different window and is not
-reconciled with it), 25 with a marker past 32 KB (titan 22, rigel 2, orion 1):
-
-- **1 attack.** rigel, a WordPress theme-editor save (`admin-ajax.php`,
-  urlencoded, 220 KB, referer `theme-editor.php?file=404.php`) from a
-  hijacked admin session: `php_tag_pct` in the head, `move_uploaded_file`,
-  `shell_exec` and `base64_decode` past the window. The edge answered 200;
-  nothing on disk changed (being investigated apart).
-- **24 legitimate uploads.** Plugin / theme `.zip` uploads
-  (`update.php?action=upload-plugin`: `php_tag` inside the archive) and
-  media uploads (`async-upload.php`: `php_echo`, i.e. `<?=`, three bytes
-  that turn up by chance in binary data).
-- **Cost:** under 1 ms per body as a rule, 31 ms at most (virgo, six
-  `over`); ~60 bodies over 1 MB were scanned only up to 1 MB (`trunc`).
-
-What it says: the padding question is real (an attack past the window, on
-day one), and a marker without context is noise in uploads. The part's
-content decides what to do with it: binary or an archive (magic bytes) is
-ClamAV's (`docs/clamav.md`), text is scanned; `<?=` alone means nothing in
-binary data.
-
-**What a cut body is made of** (`kind=parts`, shadow, a reading for the body
-scanner in `docs/ROADMAP.md` §9f, Order step 0). The same pass, on the same scanned bytes,
-reads what the body carries, so the scanner's design rests on what arrives
-rather than on guesses. A multipart body: each part's kind (`F` a file part,
-`f` a field), field name, file extension, declared Content-Type, the class of
-its first 512 bytes (`zip`, `gzip`, `pdf`, `jpeg`, `png`, `webp`,
-`heif_mp4`, `exe`, `elf`, `php`, `svg`, `html`, `ps`, `uu`, `text`, `bin`, `empty`, …:
-`cfm_body_facts.MAGIC_NAMES`), its size (`+` when the scan ended inside it),
-`~mm` when its extension (first) or declared type names a binary class
-(image, archive, pdf, media) its bytes are not, and the past-window markers
-that fall inside it (`!`; each marker's first occurrence past the window, as
-`kind=markers` records it). An urlencoded body: the field count, the three
-largest fields and the field each past-window marker sits in. The boundary
-comes from the header (`bsrc=hdr`), else the body's first line (`body`),
-else `none`; `_nodelim` when the body never uses it. The multipart
-filename markers (`fn_php`, `fn_sess`) are not placed in a part. Bounded: 64 parts, 16 header lines /
-4 KB a part, 4096 fields; one pass (a real 1 MB body well under a
-millisecond, a hostile one up to ~16 ms, so it is skipped for a body
-whose marker pass ran `over` its budget). A line keeps under 1.8 KB
-whatever its host and path (the parts it names shrink to fit; 6 markers a
-part; `more=` / `+more`): nginx cuts a log line at 2 KB.
-
-```
-[cfm_body_facts] kind=parts v=1 window=600 start=<unix> mp=<bodies> ue=<bodies> parts=<n> fields=<n> cap=<n> badhdr=<n> open=<n> mm=<n> us_sum=<us> us_max=<us> bsrc=<src>:<n>,… file=<class>:<parts>,… field=<class>:<parts>,… past_in=<class>:<markers>,… past_ue=<markers> err=<n>
-[cfm_body_facts] kind=parts_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 us=<us> enc=mp bsrc=<src> n=<parts> closed=0|1 cap=0|1 parts=<F|f>:<name>:<.ext|->:<declared ct|->:<class|->:<size>[+][~mm][~badhdr][!<marker>+…[+more]];… [more=<n>]
-[cfm_body_facts] kind=parts_req host=… enc=ue n=<fields> cap=0|1 big=<field>:<bytes>,… mk=<marker>@<field>,…[,more]|-
-```
-
-Up to 20 `kind=parts_req` lines per node per window, each naming up to 16
-parts; no filename, no field value is written, only names, extensions,
-declared types and sizes. `err` counts a parts scan that raised (its
-marker facts are kept); it should read 0. Nothing reads them: they
-answer what to send to ClamAV, what to scan as text, and which field names
-carry the large text (`edge_error_tail grep="[cfm_body_facts] kind=parts"`).
+What a body holds, its parts, fields and attack markers, whole and at any size, is cfm-edge's to say: one line a body in
+`/var/log/cfm-edge/body_facts.log` (`docs/edge-body-facts.md`). Until 2026-12-30 this file scanned the first 1 MB of a body
+over 32 KB for them too (`kind=markers`, `kind=parts`), and timed the Lua detectors (`kind=prof`); what those lines said, and
+their first readings, are in `edge-native/0016-body-scan`. `body_prof` and `body_markers` in a node's
+`cfm_waf_config.lua` do nothing any more.
 
 The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
-(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample,
-`kind=prof_req`, `kind=marker_req` and `kind=parts_req` rate limits are the only shared-dict
-work done on a request.
-Tests: `scripts/tests/cfm_body_facts_test.lua` (the module),
-`cfm_body_facts_prof_test.lua` (the per-function timing),
-`cfm_body_facts_markers_test.lua` (the marker scan),
-`cfm_body_facts_parts_test.lua` (the parts scan) and
+(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample
+rate limit is the only shared-dict work done on a request.
+Tests: `scripts/tests/cfm_body_facts_test.lua` (the module) and
 `cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
 
 ---
@@ -1392,7 +1237,7 @@ stored outside every docroot. Residual, as for 302: with
 app.
 
 **WordPress's media upload (2026-12-21).** The same waiver holds on
-`/wp-admin/async-upload.php` (at the root or under one directory, the raw
+`/wp-admin/async-upload.php` (at the root or in a directory, the raw
 path exactly, as for Roundcube) for a file under a media extension (images,
 PDF, audio / video, legacy Office) whose own bytes say a binary format, sent
 in the shape WordPress's uploader sends it: a `wordpress_logged_in_*` cookie,
@@ -1400,23 +1245,35 @@ a `_wpnonce` field and the file in the `async-upload` field. An admin on
 beprincess.gr (mars) was refused a WebP product photo four times in five
 minutes on 2026-12-16. WordPress refuses that endpoint without a login that
 may upload files and keeps a file only under an allowed extension. Residual
-(review 2026-12-21): the edge cannot tell that the vhost runs WordPress. On a
+(review 2026-12-21): the edge cannot tell that the vhost runs WordPress, or that the path is its own there. On a
 site whose front controller takes every path and stores uploads without a
 login, a sender who forges that shape and knows the test below gets a
 short-tag file past 415; `<?php` still blocks. The shape keeps the waiver off
 every request not aimed at it.
 
-**On both, the short tag must not look like a statement.** A `<?` in the file
+**WordPress's REST media routes (2026-12-30).** Since WordPress 7.1 the browser makes an image's small sizes and sends each
+by itself, so one photo is many requests, to `/wp-json/wp/v2/media` and `/wp-json/wp/v2/media/<id>/sideload`; an
+administrator's upload on earth was refused at one of them (2026-12-29), and the edge's answer to its address took the
+rest of the photo along. The waiver holds there too: the same cookie, an `X-WP-Nonce` header, the file in the `file`
+field, and no `rest_route` parameter in what the rule reads, named as PHP reads names (WordPress takes the route from that
+before the path). WordPress's code asks for the `upload_files` right on both. The residual above is theirs too. Refused as before:
+plain permalinks and `/index.php/wp-json/`, another REST prefix, a directory with other than letters, digits, `_` and `-`, a client without the
+login cookie or with the nonce elsewhere, a type not in the list.
+
+On all three of WordPress's addresses, since then: up to two directories in front (`async-upload.php` had one), and in what the rule reads
+no file in any other field and no `rest_route`. So a plugin that adds a file of its own to WordPress's upload has no waiver any more.
+
+**On all of them, the short tag must not look like a statement.** A `<?` in the file
 opens one when, before the first non-text byte, the printable text after it
 holds a `;` (or ends with `?>`) and a `(`, a backtick, `include` or
 `require`. That test, and the file's first bytes, are the engine's (tag
-`UPLOAD_PHP_TAG_CHANCE`: such a short tag, and no code in any other file); which of the two
+`UPLOAD_PHP_TAG_CHANCE`: such a short tag, and no code in any other file); which of the
 pages it is, and that every file on WordPress's has a media extension, is `cfm_waf_detectors.lua`'s
 (`upload_chance_let_go`). Everywhere else it counts as code. Chance bytes do not: 4 GB of random bytes
 behind a WebP header tripped the short-tag read in 40 parts (about one per
 100 MB of uploads), and none had such a statement; the longest printable run
 after the opener was 10 bytes. Every short-tag shell of the reviews below
-does, so it still blocks on both endpoints, as does `<?php`, a text file or a
+does, so it still blocks on these pages, as does `<?php`, a text file or a
 non-media name. A sender who knows the test can defeat it (a high byte in a
 string before the call); that is why it waives only where the endpoint
 itself needs a login, never elsewhere. More than 64 openers in a part count
@@ -1791,7 +1648,7 @@ the detector stood. 418 to 420, on `cfm_body`'s facts, are the engine's too, in 
   426, and no ban follows; a file sent without any `name=`, which PHP does store, is.
 - **What stays in Lua:** which requests (a POST with a body, 416 also a PUT or PATCH but to a WebDAV
   target), the installer and code-editor endpoints, `/wp-admin/` for 404, 437 and 438, the Joomla
-  media pages for 414, the two pages where 415 lets a chance match go ("Rule 415"), 416's
+  media pages for 414, the pages where 415 lets a chance match go ("Rule 415"), 416's
   Content-Type class and the mode of its multipart leg, "417 only where 404 has said nothing",
   "438 before 437", 439 recorded last, 418's tags that only log; and the modes, excludes, held bans
   and the order. The engine reads every upload's zip, so a `414:ZIP_PHP` in
@@ -3041,7 +2898,7 @@ cfm webtop waf exclude list
 Wrong answers, for reference:
 - `cfm webtop waf exclude add www.iqdevelopment.gr --type host` — disables the **entire WAF** for that vhost. Way too broad.
 - `rule_bad_ua = "disabled"` in `cfm_waf_config.lua` — turns rule 201 off for every vhost. Worse.
-- Editing the Lua detector — rule 201's bot signal is correct in general; the fix is operator-side configuration.
+- Editing the rule in `configs/cfm-waf.rules` — rule 201's bot signal is correct in general; the fix is operator-side configuration.
 
 ### API
 

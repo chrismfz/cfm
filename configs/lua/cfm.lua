@@ -108,7 +108,6 @@ if not ok_clearance then
     panel_scope = function(...) return "web" end,
   }
 end
-local bit = require "bit"
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -469,29 +468,6 @@ local function normalize_host(raw)
   return h
 end
 
-local function b64url_decode(s)
-  s = tostring(s or ""):gsub("-", "+"):gsub("_", "/")
-  local pad = #s % 4
-  if pad == 2 then s = s .. "=="
-  elseif pad == 3 then s = s .. "="
-  elseif pad == 1 then return nil end
-  return ngx.decode_base64(s)
-end
-
-local function hex_from_bin(bin)
-  if not bin then return "" end
-  return (bin:gsub(".", function(c) return string.format("%02x", string.byte(c)) end))
-end
-
-local function ct_eq_hex(a, b)
-  if #a ~= #b then return false end
-  local diff = 0
-  for i = 1, #a do
-    diff = bit.bor(diff, bit.bxor(a:byte(i), b:byte(i)))
-  end
-  return diff == 0
-end
-
 -- Self-origin / IGNORE_NETS bypass predicate — extracted to cfm_selfip so the
 -- web edge and cfm_panel.lua share ONE implementation (no drift; §5). The module
 -- encapsulates the cfm_filecache-backed self-ips + ignore-nets caches and the
@@ -687,17 +663,6 @@ local function body_read_outcome(len, max_len)
   return "full"
 end
 
--- Shadow marker scan of a cut body (cfm_body_facts kind=markers): which
--- attack markers sit past waf_body_max_len, where the rules never look, and
--- what one pass over the whole body costs. Log only, under pcall; off with
--- body_markers = false in cfm_waf_config.lua (waf.body_markers_enabled).
-local function note_markers(body, path, max_len)
-  local f = ngx.ctx.cfm_bf
-  if not (bf_ok and bf.markers and f and f.o == "cut") then return end
-  if not waf_ok or (waf.body_markers_enabled and not waf.body_markers_enabled()) then return end
-  pcall(bf.markers, f, body, path, max_len)
-end
-
 local function get_req_body_for_waf(uri, method, max_len)
   if not waf_should_read_body_or_soap(uri, method) then
     if not ngx.ctx.cfm_bf_seen then
@@ -739,7 +704,6 @@ local function get_req_body_for_waf(uri, method, max_len)
   if data and data ~= "" then
     local result = (#data > max_len) and string.sub(data, 1, max_len) or data
     note_body(body_read_outcome(#data, max_len), #data, #result, false)
-    note_markers(data, nil, max_len)
     ngx.ctx.waf_body = result; return result
   end
   local body_file = ngx.req.get_body_file()
@@ -751,7 +715,6 @@ local function get_req_body_for_waf(uri, method, max_len)
       f:close()
       size = tonumber(size) or #chunk
       note_body(body_read_outcome(size, max_len), size, #chunk, true)
-      note_markers(nil, body_file, max_len)
       ngx.ctx.waf_body = chunk; return chunk
     end
     note_body("err")
@@ -1921,14 +1884,6 @@ if waf_runs then
     -- runs unwrapped, so a raise still reaches that handler (500), as before.
     local waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id
     -- check() time for the body coverage measurement.
-    -- A cut body's check is also timed per detector function (bf.prof_begin
-    -- swaps in timed wrappers until bf.prof_end; log-only, cfm_body_facts).
-    -- Off with body_prof = false in cfm_waf_config.lua (waf.body_prof_enabled).
-    local bf_prof
-    if bf_ok and bf.prof_begin and not (waf.body_prof_enabled and not waf.body_prof_enabled()) then
-      local okp, p = pcall(bf.prof_begin, ngx.ctx.cfm_bf)
-      if okp then bf_prof = p end
-    end
     local waf_t0 = bf_ok and bf.now_us and bf.now_us()
     if CFG.fail_open then
       waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id = xpcall(waf.check, debug.traceback, waf_ctx)
@@ -1938,7 +1893,6 @@ if waf_runs then
     end
     local waf_us = waf_t0 and bf.now_us()
     if waf_us then waf_us = waf_us - waf_t0 end
-    if bf_prof then pcall(bf.prof_end) end
     if not waf_ran then
       -- `hit` is the error with the rule's stack (debug.traceback). Logged
       -- per request, as request_failure was.
@@ -1954,7 +1908,7 @@ if waf_runs then
       -- to Go without needing an init_worker timer.
       waf_insp_incr(host)
     end
-    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port, bf_prof) end
+    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port) end
     maybe_flush_waf_insp()
     -- A WAF test address ([webdetector] WAF_TEST_IPS) is told the verdict:
     -- the matched rule ids and actions ("none" when the WAF ran clean), so a
@@ -2522,10 +2476,6 @@ end
 
 local ok, err = xpcall(main, debug.traceback)
 if not ok then
-  -- A raise between bf.prof_begin and bf.prof_end (outside waf.check, which
-  -- is xpcall'd): put the detector functions back now, not at the log phase,
-  -- which for a proxied upload under fail_open can be minutes away.
-  if bf_ok and bf.prof_end then pcall(bf.prof_end) end
   local req_id = ngx.var.request_id or "-"
   local client = ngx.var.remote_addr or "-"
   -- host/uri are client-controlled and ngx.var.uri is percent-decoded (can
