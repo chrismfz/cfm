@@ -940,7 +940,8 @@ In both:
 ### Step 3 — The rule in CFM
 
 1. **`configs/cfm-waf.rules`:** the entry, `"phase": "request"`, with `mode` (and `modes` for a tag that is only
-   logged, `hold`: step 5). Then `make waf-modes`.
+   logged, `hold`: step 5) and `cfm`: `pos`, a free number between those of the rules it stands between in `check()`, and `say`,
+   the reason as the site below writes it (`docs/waf.md`, "Promoting a rule"). Then `make waf-modes`.
 2. **`configs/lua/cfm_waf_native_request.lua`:** the id in `RULES` (`same`, unless its number or value goes into the
    reason).
 3. **`configs/lua/cfm_waf.lua`:** a comment in the `CFG` table (the CVE, the source, why that mode), the
