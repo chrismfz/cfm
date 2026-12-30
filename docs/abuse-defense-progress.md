@@ -408,6 +408,7 @@ Client ledger to 12-30 ~12:40 EET, as far back as each node keeps it (orion from
 - **Clean floor, 5 or 10 strong people:** 10 drops Nova, Vodafone, OTEnet and DEH somewhere on five nodes. It would also drop HostRoyale and Fastly on orion, which read clean at 8 and 5.
 - **RSS after 9 h:** titan 897 MB, orion 860, earth 798, rigel 718, mars 704, qualityweb 556, virgo 530, speedhost 339.
 - **Recommended to the operator, open:** a switch on the `distributed_vhost` pair, default off, in place of a filters-only arm; the segment arm on earth, mars and virgo; the floor stays at 5; a deny only after the pair's challenge has run, from the strictest rule.
+- **Operator (same day):** yes to the pair, built as `CHALLENGE_CROWD_ARM` (`challenge-arming.md` §4.5), default off. The segment arm on earth, mars, virgo and speedhost since ~15:20 EET (`/etc/cfm/detectors.d/73-vhost-segment.conf`), and default on in the package.
 
 ### 2026-12-28 — the farm backoff canary, 2.7 days (8 nodes, read-only)
 

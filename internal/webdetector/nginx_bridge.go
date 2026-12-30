@@ -2611,7 +2611,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// The segment arm (CHALLENGE_VHOST_SEGMENT, default off;
+	// The segment arm (CHALLENGE_VHOST_SEGMENT, default on;
 	// vhost_segment.go): under an automatic vhost arm only, a client whose
 	// ASN the node does not read as suspect meets the vhost as unarmed. It
 	// lifts the vhost-wide challenge only; a per-IP challenge or block stays.

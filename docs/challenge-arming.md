@@ -1804,8 +1804,12 @@ Built, shadow:
   built there (cfm-web #222) and not pulled: it lost to the node's reading
   on 12-21 and counts any input as people (journal 2026-12-22).
 
-**The segment arm (built 2026-12-19, `CHALLENGE_VHOST_SEGMENT`, default
-off; `vhost_segment.go`).** On the 12-19 read of `seg=` (journal
+**The segment arm (built 2026-12-19, `CHALLENGE_VHOST_SEGMENT`, default on
+since 2026-12-30, operator; `vhost_segment.go`).** It ran on orion and rigel
+first, titan and qualityweb from 12-25, all 8 nodes from 12-30. On the three it
+was still off on, 1,140 GR/CY solves in 4.5 days came from ASNs it would have
+spared, and no foreign reject did (journal 2026-12-30). To watch: a hosting
+network that reads clean (HostRoyale did on orion, 8 strong and no farm). On the 12-19 read of `seg=` (journal
 2026-12-19): under automatic vhost arms the suspect segment held 13,302 farm
 clients and 39 people, outside it 3,072 farm and 4,116 people (81 % of the
 farm at 0.9 % of the people). With the switch on, the bridge's decision under
@@ -1982,7 +1986,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~~2026-12-18~~ | ~~P1 `contra`: the two-week read since 12-04~~ read 12-18 (journal): precise at the arm (1 people of 487), 25 % recall, 113 of 153 unarmed hosts below 150 unlabelled. Open: the operator's call on keeping it a reading, and whether to measure `contra` + a farm arm in the last 24 h as a shadow | operator |
 | ~~2026-12-21~~ | ~~P8 `would_target` two-week read (§6.3)~~ read 12-21 (journal): P8's named segments keep 0.8 % of farm, and 83 % of the farm met an arm with no named segment, so S1 is not next and P8 stays a reading. Node `seg=in` + `out_new` keeps 89.6 % of farm and spares 96.1 % of people, but only 13 % of farm clients carry a reading (an ask line has no `seg`). Open: the operator's call on a `CHALLENGE_VHOST_SEGMENT` canary after the 12-24 read | operator |
 | 2–3 days after its deploy | **`uniq_no_group`** (§5.3): the `group_rule=skip` arms by outcome label, the people and the farm each one challenged beyond G3, and the `would_lift_group` lines → a switch or not | operator |
-| 2026-12-28 | The segment arm on titan (on since 12-25 18:31 EET), with the farm backoff canary: `seg_spared=`, people challenged, origin load | operator |
+| ~~2026-12-28~~ | ~~The segment arm on titan, with the farm backoff canary~~ read 12-28 and 12-30 (journal): default on (operator, 12-30) | done |
 | a week after the deploy (cfm-web first) | **P10, the fleet's clean ASNs as the segment arm's second source** (§6.6, shadow): `fleet_clean=1` with `seg=out_new`, people against farm, per node; bar to build the switch: 85 %+ of GR/CY solves spared by either source, under 0.5 % of the foreign farm added | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | ~2026-12-19 | P10 ASN reputation: the measurement (§6.6 steps 1–3), with the `vol_z` read; then a shadow `asn_rep=` or the operator list | operator |

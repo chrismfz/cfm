@@ -1192,8 +1192,8 @@ func init() {
 		// P10 (2026-12-19): the segment arm. Under an automatic vhost arm
 		// the clients of a clean ASN (the node's asn_rep: 5+ people with
 		// strong input, less farm) are spared; everyone else is challenged.
-		// Default off.
-		webdet.ConfigureChallengeVhostSegment(kvBool(kv, "CHALLENGE_VHOST_SEGMENT", false))
+		// Default on since 2026-12-30.
+		webdet.ConfigureChallengeVhostSegment(kvBool(kv, "CHALLENGE_VHOST_SEGMENT", true))
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.

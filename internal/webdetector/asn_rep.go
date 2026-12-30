@@ -21,7 +21,7 @@ import (
 func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.HumanityInputSome }
 
 // ASN reputation, per node (2026-12-15). Scored by nothing; since 2026-12-19
-// the segment arm reads its clean rule (off by default).
+// the segment arm reads its clean rule (on by default).
 //
 // Per ASN and per UTC day, the last asnRepDays days: the clients that solved
 // a challenge with real input (people: an upper bound, a farm can fake
