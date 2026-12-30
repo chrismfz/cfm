@@ -1,5 +1,14 @@
 # Build artifacts - DO NOT COMMIT
 /bin/
+# What `make release` leaves: the .deb, its staged tree, checksums.txt, the rpms.
+# checksums.txt was once committed by a `git add .`, and every pull after a
+# release then needed a stash.
+/build/
+/packaging/rpm/BUILD/
+/packaging/rpm/BUILDROOT/
+/packaging/rpm/RPMS/
+/packaging/rpm/SOURCES/
+/packaging/rpm/SRPMS/
 
 # Large data files
 *.mmdb

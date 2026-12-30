@@ -1245,6 +1245,8 @@ make sync       # rsyncs today's .deb/.rpm (+ checksums) to the remote repo
   tracked file it does not commit: the rpm version goes in through
   `--define cfm_version` / `cfm_release`, the checksums go to
   `build/checksums.txt`, and `restore-bpf-objs` puts the committed `.o` back.
+  `.gitignore` covers `/build/` and the rpm output folders, so a `git add .`
+  (`make git`) cannot commit them.
 
 ### CHANGELOG discipline (dating is now automated)
 
