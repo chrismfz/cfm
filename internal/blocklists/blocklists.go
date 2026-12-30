@@ -31,12 +31,12 @@ const (
 	// log by default). For a list whose members include people (Tor exits),
 	// where a block is too much.
 	TypeChallenge
-	// TypeNoBan: never written to nft either. The addresses this node's own
-	// automatic bans and per-IP challenges skip (docs/noban-feeds.md): what
+	// TypeIgnore: never written to nft either. The addresses this node's own
+	// automatic bans and per-IP challenges skip (docs/ignore-list.md): what
 	// ALLOW gives, without opening any port. The daemon keeps the list in
 	// memory (internal/proxyipfilter) and its last good copy on disk
 	// (noban_store.go).
-	TypeNoBan
+	TypeIgnore
 )
 
 // InNFT reports whether a feed of this type has nft sets. The others live
@@ -50,8 +50,8 @@ func (t ListType) String() string {
                 return "ALLOW"
         case TypeChallenge:
                 return "CHALLENGE"
-        case TypeNoBan:
-                return "NOBAN"
+        case TypeIgnore:
+                return "IGNORE"
         default:
                 return "BLOCK"
         }
@@ -59,7 +59,7 @@ func (t ListType) String() string {
 
 type Feed struct {
 	Name     string         // e.g. SPAMDROP
-	Type     ListType       // BLOCK, ALLOW, CHALLENGE or NOBAN
+	Type     ListType       // BLOCK, ALLOW, CHALLENGE or IGNORE
 	Interval time.Duration  // refresh interval
 	Max      int            // 0 = all
 	URL      string         // source URL
@@ -74,7 +74,7 @@ func ParseConfig(r io.Reader) ([]Feed, error) {
 }
 
 // ParseConfigReport is ParseConfig plus one warning per line it skipped for
-// its type (IGNORE, or an unknown one), for the daemon to log. It logs
+// its unknown type, for the daemon to log. It logs
 // nothing itself: the one-shot CLI parses the same file, and the logger
 // writes to stdout there (cfm firewall status --json).
 func ParseConfigReport(r io.Reader) ([]Feed, []string, error) {
@@ -106,19 +106,15 @@ func ParseConfigReport(r io.Reader) ([]Feed, []string, error) {
 			typ = TypeAllow
 		case "CHALLENGE":
 			typ = TypeChallenge
-		case "NOBAN":
-			typ = TypeNoBan
-		case "IGNORE":
-			// Parsed once as its own type, then applied by every consumer as
-			// a BLOCK (the nft appliers and the proxied filter knew only
-			// ALLOW), so an IGNORE feed dropped the addresses it was meant to
-			// spare. Never an alias of NOBAN: a daemon before 2026.11.27
-			// still applies the word as a BLOCK, and one line is often
-			// copied to every node. NOBAN is unknown there, so skipped.
-			warnings = append(warnings, fmt.Sprintf("line %d (%s): type IGNORE is not supported, the feed is skipped (never auto-ban: NOBAN; cancel a block: ALLOW)", ln, name))
-			continue
+		case "IGNORE", "NOBAN":
+			// One type, two words. IGNORE was first (2025-10) but every
+			// consumer applied it as a BLOCK; from 2026.11.27 it was skipped,
+			// and NOBAN (2026.12.30) named the working type so that a line
+			// copied to an older daemon could not ban the addresses it spares.
+			// Such a daemon still blocks an IGNORE feed: docs/ignore-list.md.
+			typ = TypeIgnore
 		default:
-			warnings = append(warnings, fmt.Sprintf("line %d (%s): type %q is none of BLOCK, ALLOW, CHALLENGE, NOBAN: the feed is skipped", ln, name, typS))
+			warnings = append(warnings, fmt.Sprintf("line %d (%s): type %q is none of BLOCK, ALLOW, CHALLENGE, IGNORE: the feed is skipped", ln, name, typS))
 			continue
 		}
 		ivalS := strings.TrimSpace(parts[2])

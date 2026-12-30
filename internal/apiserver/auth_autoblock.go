@@ -99,7 +99,7 @@ func runAuthAutoblock(ctx context.Context, cfg *cfgpkg.Config, be firewall.Backe
 				continue
 			}
 
-			// A NOBAN feed (docs/noban-feeds.md): nothing banned, nothing
+			// The ignore list (docs/ignore-list.md): nothing banned, nothing
 			// reported, in any mode; said once per window.
 			if l := proxyipfilter.NoBan(addr); len(l) > 0 {
 				lastBlock[key] = time.Now()

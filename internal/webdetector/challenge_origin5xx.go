@@ -438,7 +438,7 @@ var nftAllowSource = func(ip string) string {
 	return ""
 }
 
-// noBanSource names the NOBAN feeds ip is on (docs/noban-feeds.md), "" for
+// noBanSource names the ignore list's sources ip is on (docs/ignore-list.md), "" for
 // none: this node starts no per-IP challenge on them, as on an allow source.
 func noBanSource(ip string) string { return strings.Join(proxyipfilter.NoBan(ip), ",") }
 
@@ -453,7 +453,7 @@ func noBanSource(ip string) string { return strings.Join(proxyipfilter.NoBan(ip)
 //     vhost_lockdown.go) when the client reached any locked-down vhost in
 //     the window, not only the sample's: the threshold and unique-host
 //     triggers sum a client's requests across vhosts;
-//   - "noban:<feed>": a NOBAN feed (docs/noban-feeds.md): an uptime monitor or
+//   - "noban:<source>": the ignore list (docs/ignore-list.md): an uptime monitor or
 //     a customer's server cannot solve a challenge either. Withdrawn by a
 //     lockdown, as the allow is;
 //   - "exclude": a challenge exclude rule (isExcluded).

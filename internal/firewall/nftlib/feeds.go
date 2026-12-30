@@ -16,7 +16,7 @@ import (
 // ApplyFeed installs one external blocklist/allowlist feed result.
 // All element writes go through nftlib's own ReplaceSetFlushAdd (zero forks).
 func (b *Backend) ApplyFeed(_ context.Context, f blocklists.Feed, res *blocklists.FetchResult) error {
-	// A CHALLENGE or NOBAN feed has no nft set (the manager never applies
+	// A CHALLENGE or IGNORE feed has no nft set (the manager never applies
 	// one); a stray call must not turn it into a block.
 	if res == nil || !f.Type.InNFT() {
 		return nil

@@ -9,7 +9,7 @@ import (
 	"cfm/internal/proxyipfilter"
 )
 
-// An address on a NOBAN feed is refused by both automatic L7 bans; its
+// An address on the ignore list is refused by both automatic L7 bans; its
 // neighbour in the same /64 is banned alone, never with the /64.
 func TestClientBansSkipANoBanFeed(t *testing.T) {
 	proxyipfilter.ResetForTest()

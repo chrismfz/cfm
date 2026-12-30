@@ -21,14 +21,14 @@ func TestParseConfigNoBan(t *testing.T) {
 		t.Fatalf("feeds %v warnings %q err %v", feeds, warnings, err)
 	}
 	for _, f := range feeds {
-		if f.Type != TypeNoBan || f.Type.String() != "NOBAN" || f.Type.InNFT() {
+		if f.Type != TypeIgnore || f.Type.String() != "IGNORE" || f.Type.InNFT() {
 			t.Errorf("%s: type %v", f.Name, f.Type)
 		}
 	}
-	// IGNORE stays refused, not an alias (daemons before 2026.11.27 block it).
-	feeds, warnings, _ = ParseConfigReport(strings.NewReader("X|IGNORE|3600|0|https://example.org/x\n"))
-	if len(feeds) != 0 || len(warnings) != 1 || !strings.Contains(warnings[0], "NOBAN") {
-		t.Errorf("IGNORE: feeds %v warnings %q", feeds, warnings)
+	// IGNORE is the same type; any other word is still refused.
+	feeds, warnings, _ = ParseConfigReport(strings.NewReader("X|IGNORE|3600|0|https://example.org/x\nY|SPARE|3600|0|https://example.org/y\n"))
+	if len(feeds) != 1 || feeds[0].Type != TypeIgnore || len(warnings) != 1 || !strings.Contains(warnings[0], "IGNORE") {
+		t.Errorf("feeds %v warnings %q", feeds, warnings)
 	}
 }
 
@@ -57,7 +57,7 @@ func startNoBan(t *testing.T, dir string, applied *atomic.Int32) *Manager {
 	return m
 }
 
-// A NOBAN feed never reaches nft. Its last good copy answers after a restart
+// An IGNORE feed never reaches nft. Its last good copy answers after a restart
 // with cfm-web down, only for the same source, and goes with the feed.
 func TestNoBanFeedLifecycle(t *testing.T) {
 	proxyipfilter.ResetForTest()
@@ -65,7 +65,7 @@ func TestNoBanFeedLifecycle(t *testing.T) {
 	ts, down := noBanServer(t, "192.0.2.10\n2001:db8::/32\n")
 	dir := t.TempDir()
 	var applied atomic.Int32
-	feed := Feed{Name: "MYNOBAN", Type: TypeNoBan, URL: ts.URL + "/ignore.txt", Interval: time.Hour}
+	feed := Feed{Name: "MYNOBAN", Type: TypeIgnore, URL: ts.URL + "/ignore.txt", Interval: time.Hour}
 	listed := func() bool { return proxyipfilter.NoBan("192.0.2.10") != nil }
 
 	m := startNoBan(t, dir, &applied)
@@ -88,7 +88,7 @@ func TestNoBanFeedLifecycle(t *testing.T) {
 	m2.Reload([]Feed{feed})
 	waitFor(t, func() bool { st := m2.Status(); return len(st) == 1 && st[0].LastHTTP == 503 })
 	if !listed() {
-		t.Fatal("a restart with cfm-web down lost the NOBAN list")
+		t.Fatal("a restart with cfm-web down lost the IGNORE list")
 	}
 	m2.Stop()
 
@@ -109,7 +109,7 @@ func TestNoBanFeedLifecycle(t *testing.T) {
 		t.Errorf("the removed feed's copy is still there (%v)", err)
 	}
 	if applied.Load() != 0 {
-		t.Fatalf("a NOBAN feed was applied to nft %d times", applied.Load())
+		t.Fatalf("an IGNORE feed was applied to nft %d times", applied.Load())
 	}
 }
 
@@ -124,7 +124,7 @@ func TestNoBanUnreadableCopy(t *testing.T) {
 	}
 	var applied atomic.Int32
 	m := startNoBan(t, dir, &applied)
-	m.Reload([]Feed{{Name: "N", Type: TypeNoBan, URL: ts.URL, Interval: time.Hour}})
+	m.Reload([]Feed{{Name: "N", Type: TypeIgnore, URL: ts.URL, Interval: time.Hour}})
 	waitFor(t, func() bool { return proxyipfilter.NoBan("192.0.2.10") != nil })
 }
 
@@ -140,7 +140,7 @@ func TestReloadRestartsAFeedThatTurnsNoBan(t *testing.T) {
 
 	at(TypeAllow)
 	waitFor(t, func() bool { return proxyipfilter.Allows("192.0.2.10") != nil })
-	at(TypeNoBan)
+	at(TypeIgnore)
 	waitFor(t, func() bool { return proxyipfilter.NoBan("192.0.2.10") != nil })
 	if proxyipfilter.Allows("192.0.2.10") != nil {
 		t.Error("still an allow source")
@@ -148,7 +148,7 @@ func TestReloadRestartsAFeedThatTurnsNoBan(t *testing.T) {
 	at(TypeChallenge)
 	waitFor(t, func() bool { return len(proxyipfilter.CheckChallenge("192.0.2.10").Lists) == 1 })
 	if proxyipfilter.NoBan("192.0.2.10") != nil {
-		t.Error("still a NOBAN source")
+		t.Error("still an IGNORE source")
 	}
 	at(TypeAllow)
 	waitFor(t, func() bool { return proxyipfilter.Allows("192.0.2.10") != nil })
@@ -168,7 +168,7 @@ func TestNoBanEmptyAnswerAndWideNetworks(t *testing.T) {
 	dir := t.TempDir()
 	var applied atomic.Int32
 	m := startNoBan(t, dir, &applied)
-	feed := Feed{Name: "MYNOBAN", Type: TypeNoBan, URL: ts.URL + "/ignore.txt", Interval: 20 * time.Millisecond}
+	feed := Feed{Name: "MYNOBAN", Type: TypeIgnore, URL: ts.URL + "/ignore.txt", Interval: 20 * time.Millisecond}
 	m.Reload([]Feed{feed})
 	waitFor(t, func() bool { return proxyipfilter.NoBan("192.0.2.10") != nil })
 	if proxyipfilter.NoBan("8.8.8.8") != nil || proxyipfilter.NoBan("10.1.1.1") != nil {
@@ -192,7 +192,7 @@ func TestPreloadNoBan(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(nil)
 	m.SetNoBanDir(dir)
-	kept, gone := Feed{Name: "A", Type: TypeNoBan, URL: "u"}, Feed{Name: "B", Type: TypeNoBan, URL: "u"}
+	kept, gone := Feed{Name: "A", Type: TypeIgnore, URL: "u"}, Feed{Name: "B", Type: TypeIgnore, URL: "u"}
 	m.saveNoBanLocked(kept, &FetchResult{V4: []string{"192.0.2.10"}})
 	m.saveNoBanLocked(gone, &FetchResult{V4: []string{"192.0.2.11"}})
 	PreloadNoBan(dir, []Feed{kept, {Name: "B", Type: TypeAllow, URL: "u"}})
@@ -223,7 +223,7 @@ func TestLateAllowApplyIsPruned(t *testing.T) {
 	f := Feed{Name: "MYALLOW", Type: TypeAllow, URL: ts.URL, Interval: time.Hour}
 	m.Reload([]Feed{f})
 	<-started
-	f.Type = TypeNoBan
+	f.Type = TypeIgnore
 	m.Reload([]Feed{f})
 	close(release)
 	select {

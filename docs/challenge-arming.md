@@ -70,7 +70,7 @@ PASSES AN ARMED VHOST: bypass-list crawlers and CDNs, FCrDNS-verified good bots,
   the machine-endpoint paths, plain /.well-known/, static assets (css js fonts images map),
   IGNORE_IPS / IGNORE_NETS, a cfm.dnat_bypass peer (never reaches the edge),
   a client holding a clearance cookie (60 min in the reference conf, sliding).
-DOES NOT PASS: the fleet whitelist, cfm.allow and every other nft allow; a NOBAN feed; a traffic-rule allow.
+DOES NOT PASS: the fleet whitelist, cfm.allow and every other nft allow; the ignore list; a traffic-rule allow.
 
 ONE CLIENT (per-IP): malpath hit, rate / error / no-UA thresholds, 220 paths or 10 hosts
   in the 2-minute window, a busy /24; WAF challenge tiers and operator fp / geo policies.
@@ -382,8 +382,8 @@ in brackets when it differs).
 - **Skip gate** (`challengeSkip`, every log-driven per-IP rule, before
   anything is recorded since 2026-12-08): `IGNORE_IPS` / `IGNORE_NETS`;
   **an nft allow source** (fleet whitelist, `cfm.allow`, allow nets,
-  dyndns) unless the client reached a vhost in lockdown in the window; a
-  `NOBAN` feed (`docs/noban-feeds.md`), with the same exception;
+  dyndns) unless the client reached a vhost in lockdown in the window; the
+  ignore list (`cfm.ignore`, `IGNORE` feeds: `docs/ignore-list.md`), with the same exception;
   **a Challenge exclude on the sample's host** (the host store,
   `MatchChallenge`); an exclude-file match (`action=skip` only;
   `skip_vhost_only` does not stop per-IP rules). None of these lifts a WAF
@@ -593,7 +593,7 @@ on `which=challenges_text` for days before 2026-12-09); count from
 | `IGNORE_IPS` / `IGNORE_NETS` | IP / CIDR | yes | yes (and no WAF autoblock) | — | still passes | detectors.conf save |
 | `challenge remove <vhost>` | the manual arm | the manual arm only | no | — | — | at once |
 | Fleet whitelist / `cfm.allow` / nft allows | IP | **no** | yes | no | per-IP skip withdrawn | — |
-| A `NOBAN` feed | IP / CIDR | **no** | yes | no | per-IP skip withdrawn | next fetch |
+| The ignore list (`cfm.ignore`, `IGNORE` feeds) | IP / CIDR | **no** | yes | no | per-IP skip withdrawn | at once / next fetch |
 | `cfm.dnat_bypass` | peer IP | yes: never reaches the edge | yes, and **no WAF** | — | still passes | `cfm dnat bypass add\|remove` applies at once while the DNAT is on; a hand edit of the file needs `cfm dnat on`. Own systems only |
 
 Prefer the narrowest: an exclude-file rule on the partner (or an

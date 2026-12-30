@@ -3204,8 +3204,8 @@ Pick who fronts web traffic; both stacks cannot do it for the same packet.
 
 **"Never block Cloudflare" done right** needs no NAT-level exemption; CDN
 traffic *should* pass through the edge:
-- L4 never-block: CDN ranges in `cfm.ignore` / `cfm.allow`, which render in the
-  **input** chain only and cannot hide traffic from the WAF.
+- L4 never-block: CDN ranges in `cfm.ignore` (no automatic ban, no port opened)
+  or `cfm.allow` (every port opened); neither hides traffic from the WAF.
 - Real client IP: `real_ip_header CF-Connecting-IP` + `trusted_proxies.conf`
   at the edge; scoring, challenge and WAF then apply to the client.
 - **Never put CDN ranges in `cfm.dnat_bypass`** (it is for cluster peers /

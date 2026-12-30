@@ -89,8 +89,8 @@ type ptrCacheEntry struct {
 
 var ptrCache sync.Map
 
-// spareNoBan records a finding on an address of a NOBAN feed
-// (docs/noban-feeds.md) and reports whether it was one: the caller then bans,
+// spareNoBan records a finding on an address of the ignore list
+// (docs/ignore-list.md) and reports whether it was one: the caller then bans,
 // challenges and reports nothing. The finding is kept in the detector log
 // (outcomeBlocked names the feed) and the alert store, muted: a customer's
 // office failing its logins for days is worth seeing, not worth a mail per
@@ -286,7 +286,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 	// --- CHALLENGE branch ---
 	// Triggered when detector emits Extra["action"]="challenge"
 	if out.Extra != nil && out.Extra["action"] == "challenge" {
-		// A NOBAN address is not challenged per IP either. The webdetector's
+		// An ignored address is not challenged per IP either. The webdetector's
 		// own triggers have asked already (challengeSkip), and there a vhost
 		// in lockdown withdraws the exemption: their answer stands.
 		if out.Extra["detector"] != "webdetector" && s.spareNoBan(a, out, ipStr) {
@@ -564,7 +564,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 		return
 	}
 
-	// --- NOBAN feeds (docs/noban-feeds.md): never banned by a detector ---
+	// --- the ignore list (docs/ignore-list.md): never banned by a detector ---
 	if s.spareNoBan(a, out, ipStr) {
 		return
 	}

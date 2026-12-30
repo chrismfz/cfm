@@ -1012,6 +1012,15 @@ func runDaemon(args []string) {
 	// its /64 only where a ban could take the /64: firewall.CountKey reads
 	// the same guards from this backend.
 	firewall.SetCountBackend(be)
+	// The IGNORE feeds' last copies (the feeds themselves load after the
+	// detectors), before anything can ban: the restore first.
+	if cfgDir != "" {
+		if b, err := os.ReadFile(filepath.Join(cfgDir, "cfm.blocklists")); err == nil {
+			if feeds, _, err := blocklists.ParseConfigReport(bytes.NewReader(b)); err == nil {
+				blocklists.PreloadNoBan(blocklists.NoBanDir, feeds)
+			}
+		}
+	}
 	ttlRestored := startTTLBans(be, cfgDir)
 
 	// Edge ban store (internal/edgeban): the web-related and manual bans the
@@ -1153,7 +1162,6 @@ func runDaemon(args []string) {
 	// Track seen allow/block entries to avoid pointless TTL refreshes
 	seenAllow := map[string]string{} // ip -> spec (perm|ttl=..|until=..)
 	seenBlock := map[string]string{}
-	seenIgnore := map[string]string{}
 
 	applyFile := func(filePath string, isAllow bool) {
 		now := time.Now()
@@ -1234,46 +1242,7 @@ func runDaemon(args []string) {
 		}
 	}
 
-	//ignore feature //
-	applyIgnoreFile := func(filePath string) {
-		now := time.Now()
-		entries, _, err := allowlist.ReadEntriesFromFile(context.Background(), filePath, allowlist.ReadOptions{ResolverTimeout: 2 * time.Second})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "read ignore error:", err)
-			return
-		}
-		for _, e := range entries {
-			spec := "perm"
-			if e.Until != nil {
-				spec = "until=" + e.Until.UTC().Format(time.RFC3339)
-			} else if e.TTL != nil {
-				spec = "ttl=" + e.TTL.String()
-			}
-			key := ""
-			if e.Kind == allowlist.KindCIDR {
-				key = "cidr|" + e.CIDR
-			} else {
-				key = "ip|" + e.IP.String()
-			}
-			if prev, ok := seenIgnore[key]; ok && prev == spec {
-				continue
-			}
-			dur := allowlist.DurationFromEntryNow(e, now)
-			if e.Kind == allowlist.KindCIDR {
-				if err := be.AddIgnoreNet(e.CIDR, dur); err != nil {
-					fmt.Fprintln(os.Stderr, "ignore apply error:", err)
-					continue
-				}
-			} else {
-				if err := be.AddIgnore(e.IP, dur); err != nil {
-					fmt.Fprintln(os.Stderr, "ignore apply error:", err)
-					continue
-				}
-			}
-			seenIgnore[key] = spec
-		}
-	}
-	// ignore end//
+	ignFile := newIgnoreFile(be, logging.Logf)
 
 	// loadAll applies cfm.allow / cfm.deny / cfm.ignore, but only the files
 	// selected by the do* flags (and only when their contents changed). The
@@ -1305,9 +1274,8 @@ func runDaemon(args []string) {
 			}
 		}
 		if doIgnore && ignW != nil {
-			if _, ch := ignW.Changed(); ch {
-				ignChanged = true
-			}
+			_, ch := ignW.Changed()
+			ignChanged = ignFile.due(ignW.Path(), ch)
 		}
 
 		if !allowChanged && !denyChanged && !ignChanged {
@@ -1343,7 +1311,7 @@ func runDaemon(args []string) {
 
 		if ignChanged && ignW != nil {
 			done := step("loadAll:applyIgnoreFile")
-			applyIgnoreFile(ignW.Path())
+			ignFile.apply(ignW.Path())
 			done()
 		} else if ignW != nil {
 			logging.Logf("[startup] loadAll: skip ignore (unchanged)")
@@ -1801,16 +1769,6 @@ func runDaemon(args []string) {
 		done()
 	}
 
-	// The NOBAN lists' last copies, before anything can ban (the feeds
-	// themselves load after the detectors, below).
-	if cfgDir != "" {
-		if b, err := os.ReadFile(filepath.Join(cfgDir, "cfm.blocklists")); err == nil {
-			if feeds, _, err := blocklists.ParseConfigReport(bytes.NewReader(b)); err == nil {
-				blocklists.PreloadNoBan(blocklists.NoBanDir, feeds)
-			}
-		}
-	}
-
 	done = step("initial:detectorsStart")
 	detpkg.SetFW(be)
 	detpkg.Start(ctx, detpkg.Options{
@@ -1834,7 +1792,7 @@ func runDaemon(args []string) {
 
 	// cfm.ignore is already applied (and its watcher primed) by the initial
 	// loadAll(allow+ignore) above, so there is no separate re-apply here — the
-	// old unconditional applyIgnoreFile at this point was a redundant second
+	// old unconditional apply at this point was a redundant second
 	// parse+apply of the same file on every boot.
 	if os.Getenv("CFM_DEBUG") == "1" {
 		fmt.Printf("Starting MAD COW FIREWALL v2 Moooooooh Maf|[]z05 rulez\n")

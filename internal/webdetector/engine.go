@@ -4667,7 +4667,7 @@ func (e *Engine) emitIPBlocks(now time.Time, out chan<- core.Alert) {
 		}
 
 		outcome := action
-		noBan := noBanSource(row.IP) // docs/noban-feeds.md
+		noBan := noBanSource(row.IP) // docs/ignore-list.md
 		if action == "challenge" && e.clientOnLockedVhost(row.IP, "") {
 			noBan = "" // a lockdown withdraws it, as in challengeSkip
 		}
