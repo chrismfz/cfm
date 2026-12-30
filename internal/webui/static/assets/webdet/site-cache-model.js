@@ -373,7 +373,8 @@ export function windowText(hours) {
 const WHY = Object.freeze({
   auth: "logged in, or a cart", strict: "a cookie (strict)", authorization: "a password", method: "not a GET",
   path: "an admin or API path", "uncacheable/setcookie": "the page sets a cookie", "uncacheable/status": "not a 200",
-  "uncacheable/cache-control": "the site says private",
+  "uncacheable/cache-control": "the site says private", fragment: "a part of a page, for a script", range: "a part of a file",
+  "self-ip": "from the server itself", "credential-header": "a script's key", waf: "the WAF had a hit",
 });
 export function whyText(w) {
   return WHY[w] || String(w);

@@ -270,6 +270,19 @@ location. That is normal for HTML while Tier B is in dry run or declines it.
 
 ## 5. Reading the stats
 
+**One site:** cfm-admin → Site cache → "See one site". Any part of the name finds it ("enautilia" finds `e-nautilia.gr`), and every
+name in the page's lists opens it too; the address (`?site=<host>`) can be sent to somebody. One card has:
+
+- **what it gives:** people served a copy, the site's time and the data saved, hits and misses of people, bots and static files, by the
+  hour or the day, over 24 hours to 30 days;
+- **why the other pages were no copy:** every reason with its share, the largest first, and what to do about it (a `Vary` header, a
+  cookie by name, the site's own `private`, copies that ended). These are whole pages that people opened, over 48 hours at most and only since the policy last
+  changed, so the share differs a little from the one above;
+- **for a site without the page cache:** the most it could give, or what its trial says (§7a). The data is "not all measured yet" for a day after
+  the upgrade, and for a trial that began before it.
+
+In a shell: `cfm webtop site-cache history <host>`. By MCP: `site_cache_history` and `site_cache_candidates` with `host`.
+
 ```bash
 cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v1/site-cache/stats
 ```

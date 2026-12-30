@@ -168,6 +168,18 @@ type SiteCacheAdvice struct {
 	Ignore string `json:"ignore,omitempty"` // the entry for the tracking list, for siteCacheStepIgnore
 	// Set: what siteCacheStepLonger would send to /api/v1/site-cache/set.
 	Set *SiteCachePatch `json:"set,omitempty"`
+	// Causes: where all the pages that were no copy went, the most first; when one site was asked for.
+	Causes []SiteCacheCause `json:"causes,omitempty"`
+}
+
+// SiteCacheCause is why some of a site's pages were no copy. Each page is in one: with the Copies they are all the Pages.
+type SiteCacheCause struct {
+	Why    string `json:"why"`              // "anew" (no copy, or it had ended), "cookie", "cookies" (several, not named), or the edge's word
+	Cookie string `json:"cookie,omitempty"` // for "cookie"
+	Pages  int    `json:"pages"`
+	Step   string `json:"step,omitempty"` // what can be done about it: ignore, viewed, session, cookie, header
+	Ignore string `json:"ignore,omitempty"`
+	Say    string `json:"say"`
 }
 
 // siteCacheOpenedRead is a site's numbers since its policy last changed.
@@ -237,33 +249,7 @@ func siteCacheAdvise(e SiteCacheEntry, r siteCacheOpenedRead, off bool, now time
 		return a
 	}
 
-	type cause struct {
-		step, cookie, ignore string
-		pages                int
-		what                 string // for one without a step
-	}
-	causes := []cause{{step: siteCacheStepLonger, pages: r.Anew}}
-	rows, other := siteCacheCookieRows(r.Cookies)
-	causes = append(causes, cause{pages: other, what: "several cookies"})
-	for _, c := range rows {
-		c.ignorable(e)
-		step := siteCacheCookieStep(c, e)
-		if i := slices.IndexFunc(causes, func(x cause) bool { return x.cookie == c.Cookie && x.step == step }); i >= 0 {
-			causes[i].pages += c.Pages // sent, and set
-		} else {
-			causes = append(causes, cause{step, c.Cookie, c.Ignore, c.Pages, "the cookie " + c.Cookie})
-		}
-	}
-	for why, n := range r.Why {
-		c := cause{cookie: why, pages: n, what: "\"" + why + "\""}
-		if w, ok := strings.CutPrefix(why, "uncacheable/"); w == "setcookie" {
-			c.what = "a cookie the pages set"
-		} else if ok || strings.HasPrefix(w, "vary-") {
-			c.step, c.cookie = siteCacheStepHeader, w
-		}
-		causes = append(causes, c)
-	}
-	slices.SortFunc(causes, func(x, y cause) int { return cmp.Or(y.pages-x.pages, strings.Compare(x.cookie, y.cookie)) })
+	causes := siteCacheCausesOf(e, r)
 	for _, c := range causes {
 		b := a
 		if b.Pct = 100 * c.pages / all; b.Pct < siteCacheAdviceShare {
@@ -286,6 +272,109 @@ func siteCacheAdvise(e SiteCacheEntry, r siteCacheOpenedRead, off bool, now time
 		}
 	}
 	return a
+}
+
+// siteCacheCauseOf is a cause before it is worded.
+type siteCacheCauseOf struct {
+	step, cookie, ignore string
+	pages                int
+	what                 string // for one without a step
+	why                  string
+	row                  SiteCacheCookieRow // for a cookie's
+}
+
+// siteCacheCausesOf: the most first.
+func siteCacheCausesOf(e SiteCacheEntry, r siteCacheOpenedRead) []siteCacheCauseOf {
+	causes := []siteCacheCauseOf{{step: siteCacheStepLonger, pages: r.Anew, why: "anew"}}
+	rows, other := siteCacheCookieRows(r.Cookies)
+	causes = append(causes, siteCacheCauseOf{pages: other, what: "several cookies", why: "cookies"})
+	for _, c := range rows {
+		c.ignorable(e)
+		step := siteCacheCookieStep(c, e)
+		if i := slices.IndexFunc(causes, func(x siteCacheCauseOf) bool { return x.cookie == c.Cookie && x.step == step }); i >= 0 {
+			causes[i].pages += c.Pages // sent, and set
+		} else {
+			causes = append(causes, siteCacheCauseOf{step, c.Cookie, c.Ignore, c.Pages, "the cookie " + c.Cookie, "cookie", c})
+		}
+	}
+	for why, n := range r.Why {
+		c := siteCacheCauseOf{cookie: why, pages: n, what: "\"" + why + "\"", why: why}
+		if w, ok := strings.CutPrefix(why, "uncacheable/"); w == "setcookie" {
+			c.what = "a cookie the pages set"
+		} else if ok || strings.HasPrefix(w, "vary-") {
+			c.step, c.cookie = siteCacheStepHeader, w
+		}
+		causes = append(causes, c)
+	}
+	slices.SortFunc(causes, func(x, y siteCacheCauseOf) int { return cmp.Or(y.pages-x.pages, strings.Compare(x.cookie, y.cookie)) })
+	return causes
+}
+
+// siteCacheWhyText: a reason of the edge's that is no cookie's and no header's.
+var siteCacheWhyText = map[string]string{
+	"auth":                  "The visitor had a cookie of a login, a session or a cart.",
+	"strict":                "The visitor had a cookie that strict cookies do not know.",
+	"cookies":               "Several cookies that there was no room to name.",
+	"uncacheable/setcookie": "The page set a cookie, so it is one visitor's.",
+	"waf":                   "The WAF had something to say about the request, so its answer is not kept. As it should be.",
+	"cookie-size":           "The visitor sent more cookies than the edge reads.",
+}
+
+// siteCacheCauses words every cause for the page of one site. The proposal of a longer life stays with the site's Step.
+func siteCacheCauses(e SiteCacheEntry, r siteCacheOpenedRead) []SiteCacheCause {
+	out, all := []SiteCacheCause{}, r.all()
+	for _, c := range siteCacheCausesOf(e, r) {
+		if c.pages == 0 {
+			continue
+		}
+		x := SiteCacheCause{Why: c.why, Pages: c.pages, Step: c.step, Ignore: c.ignore}
+		if c.why == "cookie" {
+			x.Cookie = c.cookie
+		}
+		switch {
+		case c.why == "anew":
+			x.Step = ""
+			x.Say = fmt.Sprintf("Nobody had asked for the page a short time before, or its copy had ended: copies live %s", siteCacheDur(siteCachePageLife(e.Micro)))
+			if e.Micro.Stale != "" {
+				x.Say += ", and the old one " + e.Micro.Stale + " more"
+			}
+			x.Say += ". Every copy begins with one of these."
+			if r.purges > 0 {
+				x.Say += fmt.Sprintf(" In these %d hours the owner's saves emptied the site's pages %d times.", r.hours, r.purges)
+			}
+		case c.step != "":
+			a := SiteCacheAdvice{Step: c.step, Pct: 100 * c.pages / all, Cookie: c.cookie}
+			a.say(e, r.purges, r.hours)
+			x.Say = a.Say
+		case c.why == "cookie":
+			x.Say = siteCacheKeptCookie(c.row, e)
+		default:
+			if x.Say = siteCacheWhyText[c.why]; x.Say == "" {
+				x.Say = "The edge's reason: " + c.why + "."
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// siteCacheKeptCookie: a cookie that keeps pages out, and nothing to press.
+func siteCacheKeptCookie(c SiteCacheCookieRow, e SiteCacheEntry) string {
+	name := siteCacheEdgeCookieName(c.Cookie)
+	switch {
+	case c.Listed || name == siteCacheViewedCookie && e.IgnoreViewed:
+		return "The site ignores this cookie now: these pages came before that, or could not be stored for a short time after."
+	case siteCacheAuthHas(e.AuthCookies, name):
+		return "It is on the site's list of auth cookies."
+	case c.How == siteCacheCookieStrict:
+		return "The visitor sent it, and strict cookies let by only the ones they know."
+	case c.How == siteCacheCookieAuth:
+		return "The visitor sent it. By its name it is a login's, a session's, a cart's, or changes the page for its visitor: as it should be."
+	case strings.HasPrefix(name, siteCacheConsentPrefix):
+		return "The page itself sets this visitor's answer to the consent banner, so it is never stored."
+	}
+	return "The page sets it, and by its name it is one visitor's (a session, a login, a cart), so CFM never ignores it. Normal for who has a cart or logs in; " +
+		"when most pages set it, a plugin or the theme gives it to everyone: find which."
 }
 
 // siteCacheSessions: cookies by which an app, or a plugin of one, knows every visitor, logged in or not; as
@@ -321,6 +410,9 @@ func siteCacheCookieStep(c SiteCacheCookieRow, e SiteCacheEntry) string {
 // say words the step; false: there is none after all.
 func (a *SiteCacheAdvice) say(e SiteCacheEntry, purges, hours int) bool {
 	of := fmt.Sprintf("%d %% of the pages people open", a.Pct)
+	if a.Pct == 0 { // (one of many causes: a step is about more)
+		of = "under 1 % of the pages people open"
+	}
 	switch a.Step {
 	case siteCacheStepSession:
 		by := "Find what does: the app itself, or a plugin."
@@ -338,6 +430,9 @@ func (a *SiteCacheAdvice) say(e SiteCacheEntry, purges, hours int) bool {
 		a.Say = fmt.Sprintf("The site's answers cannot be stored (%s): %s. Look at the headers it sends.", a.Cookie, of)
 		if by, ok := strings.CutPrefix(a.Cookie, "vary-"); ok {
 			a.Say = fmt.Sprintf("The site says that its pages differ by %s (header Vary), so a copy is good for few: %s.", by, of)
+			if by == "user-agent" {
+				a.Say += " Often a line of its .htaccess does (Header append Vary User-Agent), or a plugin for mobile pages."
+			}
 		}
 		a.Cookie = ""
 	case siteCacheStepLonger:
@@ -400,13 +495,19 @@ func siteCacheDur(d time.Duration) string {
 }
 
 // siteCacheAdviceRows: every site with the page cache on that want takes.
-func (e *Engine) siteCacheAdviceRows(want func(string) bool, now time.Time) []SiteCacheAdvice {
+// causes: with where all its pages went.
+func (e *Engine) siteCacheAdviceRows(want func(string) bool, causes bool, now time.Time) []SiteCacheAdvice {
 	sw := publishedSiteCacheSwitches.Load()
 	off := sw != nil && !(sw.SiteCache && sw.MicroCacheEnforce)
 	out := []SiteCacheAdvice{}
 	for _, p := range e.siteCache.List() {
 		if p.Micro.Enabled && want(p.Host) {
-			out = append(out, siteCacheAdvise(p, siteCacheHist.openedSince(p.Host, p.UpdatedAt, now), off, now))
+			r := siteCacheHist.openedSince(p.Host, p.UpdatedAt, now)
+			a := siteCacheAdvise(p, r, off, now)
+			if causes {
+				a.Causes = siteCacheCauses(p, r)
+			}
+			out = append(out, a)
 		}
 	}
 	return out

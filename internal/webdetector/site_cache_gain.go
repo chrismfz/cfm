@@ -56,6 +56,8 @@ type siteCacheGainHour struct {
 	LoggedIn    int   `json:"in,omitempty"` // of People: by a client that used the site's admin pages
 	MS          int64 `json:"ms,omitempty"` // the site's time for all of them
 	SavedMS     int64 `json:"s,omitempty"`  // and for those that could be copies
+	Bytes       int64 `json:"by,omitempty"` // what those held
+	Sized       int   `json:"n,omitempty"`  // and how many of them that counts (none of before 2026-12-31)
 }
 
 func (h *siteCacheGainHour) add(o siteCacheGainHour) {
@@ -66,6 +68,8 @@ func (h *siteCacheGainHour) add(o siteCacheGainHour) {
 	h.LoggedIn += o.LoggedIn
 	h.MS += o.MS
 	h.SavedMS += o.SavedMS
+	h.Bytes += o.Bytes
+	h.Sized += o.Sized
 }
 
 // siteCacheTrial is a trial's count, from its start.
@@ -82,6 +86,8 @@ type siteCacheTrial struct {
 	Freed   int   `json:"freed,omitempty"`
 	SavedMS int64 `json:"saved_ms,omitempty"` // by the copies, people's and bots'
 	FreedMS int64 `json:"freed_ms,omitempty"`
+	Bytes   int64 `json:"bytes,omitempty"` // what the copies held, people's and bots'
+	Sized   int   `json:"sized,omitempty"` // how many of them that counts
 	// Seen: the reasons and the cookies, people's and bots' (the bucket's Pages.Why and Cookies).
 	Seen siteCacheBucket `json:"seen"`
 }
@@ -287,6 +293,8 @@ func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 	h.MS += ms
 	if could {
 		h.SavedMS += ms
+		h.Bytes += rec.Bytes
+		h.Sized++
 	}
 	count := func(all, some *int) {
 		*all++
@@ -346,6 +354,8 @@ func (s *siteCacheGainStore) trialLocked(t *siteCacheTrial, rec *LogRec, url uin
 	}
 	if hit {
 		t.SavedMS += ms
+		t.Bytes += rec.Bytes
+		t.Sized++
 	}
 	return hit
 }
@@ -486,6 +496,7 @@ type SiteCacheTrialRow struct {
 	BotsCopies   int                  `json:"bots_copies"`
 	SavedSeconds float64              `json:"saved_seconds"`
 	FreedSeconds float64              `json:"freed_seconds"`
+	SavedBytes   *int64               `json:"saved_bytes"` // what the copies held; null: some of them were not measured
 	Why          map[string]int       `json:"why,omitempty"`
 	Cookies      []SiteCacheCookieRow `json:"cookies,omitempty"`
 	CookiesOther int                  `json:"cookies_other,omitempty"`
@@ -501,8 +512,17 @@ type SiteCacheCandidate struct {
 	LoggedIn     int                `json:"logged_in"`
 	AvgMS        int64              `json:"avg_ms"`
 	SavedSeconds float64            `json:"saved_seconds"`
+	SavedBytes   *int64             `json:"saved_bytes"`      // null: some of them were not measured
 	Static       bool               `json:"static,omitempty"` // its static files are cached
 	Trial        *SiteCacheTrialRow `json:"trial,omitempty"`
+}
+
+// siteCacheSized: bytes, if all the copies were measured.
+func siteCacheSized(bytes int64, sized, copies int) *int64 {
+	if sized < copies {
+		return nil
+	}
+	return &bytes
 }
 
 // row is the trial for a reader; e is the site's policy.
@@ -513,6 +533,7 @@ func (t *siteCacheTrial) row(e SiteCacheEntry) *SiteCacheTrialRow {
 	}
 	r.Copies, r.First, r.Cookie, r.Other, r.Freed, r.Bots, r.BotsCopies = t.Copies, t.First, t.Cookie, t.Other, t.Freed, t.Bots, t.BotsHit
 	r.SavedSeconds, r.FreedSeconds, r.Why = float64(t.SavedMS)/1000, float64(t.FreedMS)/1000, maps.Clone(t.Seen.Pages.Why)
+	r.SavedBytes = siteCacheSized(t.Bytes, t.Sized, t.Copies+t.BotsHit)
 	r.Cookies, r.CookiesOther = siteCacheCookieRows(t.Seen.Cookies)
 	e.Micro.Enabled = true // what the list could do about a cookie once the page cache is on
 	for i := range r.Cookies {
@@ -553,7 +574,7 @@ func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(strin
 	row := func(site, host string, static bool) SiteCacheCandidate {
 		sum := sums[site]
 		r := SiteCacheCandidate{Host: host, Static: static, People: sum.People, PeopleCould: sum.PeopleCould, Bots: sum.Bots, BotsCould: sum.BotsCould,
-			LoggedIn: sum.LoggedIn, SavedSeconds: float64(sum.SavedMS) / 1000}
+			LoggedIn: sum.LoggedIn, SavedSeconds: float64(sum.SavedMS) / 1000, SavedBytes: siteCacheSized(sum.Bytes, sum.Sized, sum.PeopleCould+sum.BotsCould)}
 		if n := sum.People + sum.Bots; n > 0 {
 			r.AvgMS = sum.MS / int64(n)
 		}

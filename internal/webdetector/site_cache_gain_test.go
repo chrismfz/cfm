@@ -144,7 +144,10 @@ func TestSiteCacheGain(t *testing.T) {
 		gainLine(t, e, a, h, "/x", gainPerson, "", 200, "9.0", 30)
 	}
 	r := gainAsk(t, e, "")
-	if len(r.Rows) != 1 || r.Rows[0] != (SiteCacheCandidate{Host: "off.test", People: 4, PeopleCould: 1, Bots: 1, BotsCould: 1, LoggedIn: 1, AvgMS: 1200, SavedSeconds: 2}) {
+	if len(r.Rows) != 1 || r.Rows[0].SavedBytes == nil || *r.Rows[0].SavedBytes != 1800 {
+		t.Fatalf("%+v", r.Rows)
+	}
+	if r.Rows[0].SavedBytes = nil; r.Rows[0] != (SiteCacheCandidate{Host: "off.test", People: 4, PeopleCould: 1, Bots: 1, BotsCould: 1, LoggedIn: 1, AvgMS: 1200, SavedSeconds: 2}) {
 		t.Errorf("%+v", r.Rows)
 	}
 	if got := gainAsk(t, e, "?host=has.test"); len(got.Rows) != 0 {
@@ -186,6 +189,9 @@ func TestSiteCacheTrialCounts(t *testing.T) {
 	if got := fmt.Sprint(tr.Copies, tr.First, tr.Cookie, tr.Other, tr.Freed, tr.Bots, tr.BotsCopies, tr.SavedSeconds, tr.FreedSeconds); got != "1 1 3 1 1 2 1 2 3" {
 		t.Errorf("%s", got)
 	}
+	if tr.SavedBytes == nil || *tr.SavedBytes != 1800 {
+		t.Errorf("bytes %v", tr.SavedBytes)
+	}
 	if fmt.Sprint(tr.Why) != "map[auth:2 uncacheable/cache-control:1 uncacheable/setcookie:2]" {
 		t.Errorf("%v", tr.Why)
 	}
@@ -210,6 +216,16 @@ func TestSiteCacheTrialCounts(t *testing.T) {
 	}
 	if got := gainAsk(t, e, "").Rows[0]; got.People != 7 || got.Trial.Copies != 1 || len(got.Trial.Cookies) != 3 {
 		t.Errorf("%+v", got)
+	}
+	// copies of before their bytes were counted: not known, never too few
+	siteCacheGains.mu.Lock()
+	siteCacheGains.trials["try.test"].Copies++
+	for _, h := range siteCacheGains.sites["try.test"].Hours {
+		h.PeopleCould++
+	}
+	siteCacheGains.mu.Unlock()
+	if got := gainAsk(t, e, "").Rows[0]; got.SavedBytes != nil || got.Trial.SavedBytes != nil {
+		t.Errorf("%v %v", got.SavedBytes, got.Trial.SavedBytes)
 	}
 	// another trial counts from nothing
 	siteCachePut(t, s, SiteCachePatch{Host: "try.test", Trial: boolp(false)})
