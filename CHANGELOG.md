@@ -29,14 +29,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **WAF rule 418 also logs PHP that cfm-edge found in an uploaded file and the other rules let through** (`FACTS_EARLY_…_FILE`; needs the new cfm-edge).
   It refuses nothing.
 
+- **The edge compares its verdict on each WAF hit with that of cfm-edge's own judge** (`[webdetector] WAF_JUDGE = compare`, the default; needs the new
+  cfm-edge, on an older one nothing is compared). The edge's Lua decides, bans and counts as before. `edge_health` has a new check,
+  `native-waf-judge`: how many verdicts were the same, and the last that was not. A difference is one line a minute in the edge's error log
+  (`kind=waf_judge_differs`), without the visitor's address, host or path. `WAF_JUDGE = lua` turns it off within 15 seconds.
+
 ### Changed
 - **cfm-edge sends the daemon the line of each request itself, and no line is lost while the daemon restarts.** The web detector lives on these
   lines; until now those of each restart, a few seconds of them, were gone. cfm-edge keeps them, up to 2 minutes, and gives them when
   the daemon is back, each counted in the time it is from. **Needs the next cfm-edge release**: the packages refuse an older one next to
   this CFM, so upgrade both together. `log-cfm.lua` is gone (`edge-native/0018-log-line`).
 - **`edge_health` `native-log`** says whether the lines reach the daemon: critical when they do not, a warning when some were lost in the last day.
-- **`cfm-waf.rules` says of each rule where it stands and how its reason reads** (`cfm`), for the day cfm-edge decides on a hit itself. Nothing
-  reads it on a node yet: what is refused, challenged or banned is as before.
+- **`cfm-waf.rules` says of each rule where it stands and how its reason reads** (`cfm`), for the day cfm-edge decides on a hit itself: its judge
+  goes by it. What is refused, challenged or banned is as before.
 
 ### Fixed
 - **The edge's error log no longer fills with `using uninitialized "cfm_micro_why" variable`**, thousands a day since 2026-12-29, most

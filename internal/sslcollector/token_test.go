@@ -195,6 +195,20 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 	if !strings.Contains(got, `panel_fp_policy_mode = "logonly",`) {
 		t.Fatalf("expected panel_fp_policy_mode = \"logonly\", got: %q", got)
 	}
+
+	// WAF_JUDGE: only `lua` ends the comparison, in any case; nothing said compares.
+	for mode, want := range map[string]string{"": "compare", "lua": "lua", " LUA ": "lua", "native": "compare", "compare": "compare"} {
+		if err := WriteWebdetectorBridgeConfig(luaPath, WebdetectorBridgeConfig{WAFJudge: mode}, 0); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(luaPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "waf_judge = \""+want+"\",") {
+			t.Fatalf("WAF_JUDGE %q: want %q, got: %q", mode, want, data)
+		}
+	}
 }
 
 func TestWriteClamavLuaConfigContent(t *testing.T) {

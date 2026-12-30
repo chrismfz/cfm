@@ -16,6 +16,7 @@
 --   engine.forget(), engine.counted()          its counts of logins start anew; how many it has
 --   engine.file(function(id, at) return "a.php", false end)   the name of a hit's file (nil: not found), and
 --                                              whether it is WordPress's own media upload; none is, unless said
+--   engine.judges(function(how, out, q) … return 0 end)   cfm_waf_judge_v1, by the structs; nil: an older engine
 --   engine.gone()                              this cfm-edge has no engine
 local ffi = require("ffi")
 local req = require("cfm_waf_native_request")
@@ -91,6 +92,12 @@ local function rate(rule, kind, kind_len, client, client_len, window)
 end
 -- cfm_waf_upload_v1
 local file, name = nil, nil
+local judge
+function M.judges(f)
+  judge = f
+  if M.on then M.on = false end
+  M.says(said)
+end
 function M.file(f)
   file = f
   if not M.on then M.says({}) end
@@ -108,7 +115,8 @@ function M.counted() local n = 0; for _, c in pairs(counts) do n = n + c.n end r
 function M.says(list)
   said = list
   if not M.on then
-    req._set(ask, loaded, function() return nil end, rate, upload)
+    req._set(ask, loaded, function() return nil end, rate, upload,
+      judge and function(_, q, how, out) return judge(how, out, q) end)
     M.on, told = true, nil
   end
 end
