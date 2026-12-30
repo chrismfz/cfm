@@ -730,6 +730,7 @@ do
   set_only({ 447 })
   env = { hits = { { 447, "UPLOADS", "" } } }
   check(not disk("webdisk.a.gr") and disk("a.gr"), "a PHP file saved on the owner's web disk")
+  check(ask({ uri = "/wp-content/uploads/x.php/remote.php/", host = "a.gr" }, env), "447: /remote.php/ behind a shell")
   package.loaded["cfm_panel_hosts"] = nil
   package.preload["cfm_panel_hosts"] = nil
 end

@@ -3430,6 +3430,9 @@ local PUSH_KEY_KEEPS_TAG = {
   -- (the wishlist link) carries the same three.
   WAF_CART_CRAWL = true,
   WAF_WISHLIST_CRAWL = true,
+  -- Rule 447's tag is the folder, nine of them, and its burn-in is read by folder: a sweep of one
+  -- client goes through them all. Logonly.
+  WAF_PHP_DIR = true,
 }
 
 -- Families whose push window is longer than push_cooldown_sec. Rule 530's

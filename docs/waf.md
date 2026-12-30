@@ -1827,7 +1827,7 @@ broken header, which no browser sends) a real PHP was asked: the engine missed n
 stored (cfm-edge `modules/cfm_waf/tests/odd_uploads.rs`).
 
 **The rules on a request** (`phase: request` in `configs/cfm-waf.rules`: its path, Host, other
-headers and query, the start of its body, who sends it, and `$cfm_body_facts`) would be 116 questions
+headers and query, the start of its body, who sends it, and `$cfm_body_facts`) would be 117 questions
 on every GET, so they are not asked as the rules above:
 
 - **One call for all of them**, where `waf.check` starts (`cfm_waf_native_request.lua`, cfm-edge
@@ -3821,7 +3821,7 @@ response's header in the path. No match in the same logs.
 
 Since 2026-12-29. A backdoor that came in through a plugin's hole is put where a site keeps its files and is run by its address. Its name
 says nothing (`about.php`, `x7f.php`); the folder does. `rule_php_in_data_dir` reads the path only, as nginx decoded it, in any case, and
-wants a `.php`, `.php<N>`, `.phtml`, `.pht` or `.phar` in it, also with a path behind (`x.php/a.css`):
+wants a `.php`, `.php<N>`, `.phtm[l]`, `.pht` or `.phar` in it, also with a path behind (`x.php/a.css`):
 
 | `WAF_PHP_DIR:` | Folder |
 |---|---|
@@ -3830,24 +3830,36 @@ wants a `.php`, `.php<N>`, `.phtml`, `.pht` or `.phar` in it, also with a path b
 | `MU_PLUGINS` | `wp-content/mu-plugins/` |
 | `CONTENT_DATA` | `wp-content/` `languages/`, `upgrade/`, `fonts/`, `gallery/`, `blogs.dir/`, `backup…/`, `wflogs/`, `litespeed/` and their like |
 | `CONTENT` | a file of `wp-content/` itself, but for WebP Converter's `webpc-passthru.php` |
-| `INCLUDES` | `wp-includes/` |
+| `INCLUDES` | `wp-includes/`, but for the editor's `js/tinymce/wp-tinymce.php` |
 | `ADMIN` | `wp-admin/` `css/`, `js/`, `images/`, `includes/`, `maint/`, but for WordPress's `maint/repair.php` |
 | `WELL_KNOWN` | `.well-known/` |
 | `SITE_DIR` | at the site's root: `images/`, `tmp/`, `files/`, `uploads/`, `logs/`, `backup/` and their like, Drupal's `sites/<x>/files/` |
 
 WordPress's folders count at any depth, a site in a folder being one too. Behind a script at the root (`/index.php/wp-content/…`) nothing
-counts: that script runs, and the rest is its text. cPanel's own pages (`/cpsess<N>/`) and its web disk are left out.
+counts: that script runs, and the rest is its text. cPanel's web disk is left out, by its host. The scripts let through are so only
+where no folder above them has a dot in its name.
+
+**The tag** is the first of the table whose folder stands anywhere in the path: `/images/x.php/wp-content/uploads/` is `UPLOADS`. A
+client can so choose a tag above its own, never one below. A step up by tag therefore goes in the table's order, or what is added
+behind a script would undo it.
 
 **Left out on purpose:** plugins and themes (scripts are called there all day), Joomla's `/media/` and `/cache/` (`…css.php`,
 `js-<hash>.php`), `/img/`, and the names of `SITE_DIR` further down.
 
 **Measured** before it was written, on 8 nodes: about 349 000 such requests in 3.5 to 7 days, 86 % of them refused already by other rules
 or a ban, at least 7 % challenged, and up to 25 000 at the origin. In a month of logs, of the files that do exist there, visitors ran
-three kinds: the two that are let through above, and on two sites images named `resizeme-<n>.php` in `uploads/`. Those will be hits;
-before a step up the site gets an exclude.
+three kinds: Autoptimize's, WebP Converter's, and on two sites images named `resizeme-<n>.php` in `uploads/`. The last will be hits;
+before a step up the site gets an exclude. The labelled corpora, against the CFM before it: no answer changed (its logonly hits: none).
+
+**Will be hits though nobody attacks**, not seen in those logs: every page of a site that lives in a folder of `SITE_DIR` (a copy in
+`/temp/`, a shop unpacked to `/upload/`), and at the root Moodle's `/backup/*.php` and `/files/index.php`. So `SITE_DIR` wants a read of
+its own before a step up. On cPanel's ports, a file of such a name opened in the File Manager.
+
+**Reading it.** One push per client, folder and minute. It stands behind every other hit of the request, those that only log too (612 for
+one, whose window is an hour): there it is a number in `also_rule_ids`, and the folder is read from the address.
 
 **Not covered:** a file dropped in the docroot, a plugin or a theme, or one that carries a name let through in its own folder; a shell
-that another script includes; `x.php.jpg`, which Apache runs where PHP is set by `AddHandler`. It stops a file from being run, not from being written.
+that another script includes; a `.inc`, which some servers run as PHP; `x.php.jpg`, which Apache runs where PHP is set by `AddHandler`. It stops a file from being run, not from being written.
 
 A family of its own: `WAF_WEBSHELL` is armed, and this says where a file is, not what it is. It is recorded last, so it takes no other
 rule's headline, and beside a block it stands in `also_rule_ids`. Tests: cfm-edge's `modules/cfm_waf/tests/places.rs`.
