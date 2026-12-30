@@ -1412,9 +1412,11 @@ administrator's upload on earth was refused at one of them (2026-12-29), and the
 rest of the photo along. The waiver holds there too: the same cookie, an `X-WP-Nonce` header, the file in the `file`
 field, and no `rest_route` parameter in what the rule reads, named as PHP reads names (WordPress takes the route from that
 before the path). WordPress's code asks for the `upload_files` right on both. The residual above is theirs too. Refused as before:
-a site with plain permalinks or another REST prefix, a client without the login cookie, a type not in the list.
+plain permalinks and `/index.php/wp-json/`, another REST prefix, a directory with other than letters, digits, `_` and `-`, a client without the
+login cookie or with the nonce elsewhere, a type not in the list.
 
-On all three of WordPress's addresses, since then: up to three directories in front (it was one), and no file in any other field.
+On all three of WordPress's addresses, since then: up to two directories in front (`async-upload.php` had one), and in what the rule reads
+no file in any other field and no `rest_route`. So a plugin that adds a file of its own to WordPress's upload has no waiver any more.
 
 **On all of them, the short tag must not look like a statement.** A `<?` in the file
 opens one when, before the first non-text byte, the printable text after it

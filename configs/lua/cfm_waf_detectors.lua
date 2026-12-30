@@ -1038,7 +1038,7 @@ local function bf415_webmail_upload(raw_uri, args, host)
   return (a:match("^_action=upload%f[&%z]") or a:match("&_action=upload%f[&%z]")) ~= nil
 end
 
--- WordPress's media upload, at the root or up to three directories down, on the RAW path
+-- WordPress's media upload, at the root or up to two directories down, on the RAW path
 -- exactly: no `%`, `//` or dot (so no dot segment and no `x.php` in front of it), in
 -- the shape WordPress's own pages send it, a `wordpress_logged_in_*` cookie included and no file in another field:
 --   - `/wp-admin/async-upload.php`: a `_wpnonce` field and the file in `async-upload`;
@@ -1054,13 +1054,13 @@ end
 -- 415 (`<?php` still blocks); the shape only keeps the waiver off requests
 -- not aimed at it.
 local function bf415_wp_media_page(path)
-  for dirs = 0, 3 do
+  for dirs = 0, 2 do
     local rest = path:match("^" .. ("/[%w_%-]+"):rep(dirs) .. "(/wp%-.*)$")
     if rest == "/wp-admin/async-upload.php" then return "form" end
     if rest and (rest == "/wp-json/wp/v2/media" or rest:match("^/wp%-json/wp/v2/media/%d+/sideload$")) then return "rest" end
   end
 end
--- WordPress takes the REST route from a `rest_route` parameter before the path, so none may be in what is read.
+-- WordPress takes a REST route from a `rest_route` parameter before the path, so none may be in what is read, on any of the pages.
 local BF415_WP_FIELD = { form = "async-upload", rest = "file" }
 local BF415_WP_ROUTE = { rest_route = true }
 local function bf415_wp_media_upload(raw_uri, body, ct, headers)
@@ -1072,10 +1072,9 @@ local function bf415_wp_media_upload(raw_uri, body, ct, headers)
   if not has(ck, "wordpress_logged_in_") then return false end
   local files, names = php_multipart_parse(body, ct)
   for _, f in ipairs(files) do if f[4] ~= BF415_WP_FIELD[page] then return false end end
-  if page == "form" then return #files > 0 and names["_wpnonce"] == true end
+  if #files == 0 or next(_M.php_request_fields("post", query, body, headers, BF415_WP_ROUTE)) then return false end
+  if page == "form" then return names["_wpnonce"] == true end
   return header_string(headers["x-wp-nonce"] or headers["X-WP-Nonce"]):match("^%x+$") ~= nil
-     and #files > 0
-     and next(_M.php_request_fields("post", query, body, headers, BF415_WP_ROUTE)) == nil
 end
 local BF415_WP_MEDIA_EXT = {
   jpg = true, jpeg = true, jpe = true, png = true, gif = true, webp = true, avif = true,
