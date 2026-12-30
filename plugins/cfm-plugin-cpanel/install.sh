@@ -38,6 +38,7 @@ install -d -m 0755 "$WHM_ICON_DIR"
 
 # CGI entry points
 install -m 0755 lib/cfm_whm.cgi    "$WHM_CGI_DIR/cfm_whm.cgi"
+install -m 0755 lib/cfm_whm_reseller.cgi "$WHM_CGI_DIR/cfm_whm_reseller.cgi"
 install -m 0755 lib/cfm_cpanel.cgi "$CPANEL_CGI_DIR/cfm_cpanel.cgi"
 
 # Shared PHP library
@@ -55,9 +56,11 @@ install -m 0644 lib/cfm.png "$WHM_ICON_DIR/cfm.png"
 
 # AppConfig registration
 install -m 0644 appconfig/cfm_whm.conf    "$APP_DIR/cfm_whm.conf"
+install -m 0644 appconfig/cfm_whm_reseller.conf "$APP_DIR/cfm_whm_reseller.conf"
 install -m 0644 appconfig/cfm_cpanel.conf "$APP_DIR/cfm_cpanel.conf"
 
 /usr/local/cpanel/bin/register_appconfig "$APP_DIR/cfm_whm.conf"
+/usr/local/cpanel/bin/register_appconfig "$APP_DIR/cfm_whm_reseller.conf"
 /usr/local/cpanel/bin/register_appconfig "$APP_DIR/cfm_cpanel.conf"
 
 # Ensure feature exists in all feature lists
