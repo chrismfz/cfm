@@ -14,10 +14,12 @@
 // allow batches were planned from per-address kernel gets and how many read
 // the whole set, with the last failed probe; a node whose bans keep falling
 // back is paying a full set read per ban again. Both engines also add
-// `frag6_guard` (frag6guard.DefaultSnapshot): the CVE-2026-139281 guard's
+// `frag6_guard` (frag6guard.Default): the CVE-2026-139281 guard's
 // wanted state (FRAG6_GUARD), its state at the last minute's check
 // (current / absent / not_current / stuck / unread), its drop count and the
 // last error; absent from the answer when no guard manager runs.
+// `icmp_err_guard` is the same for the CVE-2026-157840 guard
+// (icmperrguard, ICMP_ERR_GUARD).
 
 package apiserver
 
@@ -27,6 +29,7 @@ import (
 
 	"cfm/internal/firewall"
 	"cfm/internal/firewall/frag6guard"
+	"cfm/internal/firewall/icmperrguard"
 )
 
 // RegisterFirewallSelfTest adds GET /api/v1/firewall/selftest.
@@ -71,8 +74,11 @@ func makeFirewallSelfTestHandler(be firewall.Backend) http.HandlerFunc {
 				"host_probe": firewall.HostProbeSnapshot(),
 			}
 		}
-		if g, ok := frag6guard.DefaultSnapshot(); ok {
+		if g, ok := frag6guard.Default.Snapshot(); ok {
 			out["frag6_guard"] = g
+		}
+		if g, ok := icmperrguard.Default.Snapshot(); ok {
+			out["icmp_err_guard"] = g
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	}

@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"cfm/internal/firewall/frag6guard"
+	"cfm/internal/firewall/guardtable"
+	"cfm/internal/firewall/icmperrguard"
 )
 
 const fixture = `{"nftables":[
@@ -272,6 +276,20 @@ func TestEvaluateDoesNotHideConflictBeyondPublicationCap(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("conflict beyond row cap was not evaluated: %+v", findings)
+	}
+}
+
+// The kernel-bug guards have fixed places on their hooks: a chain that moved
+// is a drift finding, one in place is not.
+func TestEvaluateReportsAMovedGuard(t *testing.T) {
+	for _, g := range []*guardtable.Guard{frag6guard.Guard, icmperrguard.Guard} {
+		for _, prio := range []int{g.Priority, g.Priority + 150} {
+			fs, _ := evaluate([]Chain{{Family: g.Family, Table: g.Table, Name: g.Chain, Hook: g.Hook, Priority: prio, Owner: "cfm"}}, nil, Expected{})
+			drift := len(fs) == 1 && fs[0].Code == "cfm_priority_drift"
+			if want := prio != g.Priority; drift != want || !want && len(fs) != 0 {
+				t.Errorf("%s at %d: findings %+v, want drift=%t", g.Table, prio, fs, want)
+			}
+		}
 	}
 }
 

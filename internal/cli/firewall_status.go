@@ -14,6 +14,8 @@ import (
 	"cfm/internal/blocklists"
 	cfgpkg "cfm/internal/config"
 	"cfm/internal/firewall"
+	"cfm/internal/firewall/frag6guard"
+	"cfm/internal/firewall/icmperrguard"
 	"cfm/internal/firewall/netfilterdiag"
 	"cfm/internal/firewall/setinventory"
 )
@@ -147,7 +149,8 @@ type fwReport struct {
 	DNATChecks         map[string]fwDNATCheck        `json:"dnat_checks,omitempty"`
 	CanonicalChecks    fwCanonicalChecks             `json:"canonical_checks"`
 	Unsupported        map[string]bool               `json:"unsupported,omitempty"`
-	Frag6Guard         *fwFrag6Guard                 `json:"frag6_guard,omitempty"`
+	Frag6Guard         *fwGuard                      `json:"frag6_guard,omitempty"`
+	ICMPErrGuard       *fwGuard                      `json:"icmp_err_guard,omitempty"`
 	Findings           []fwFinding                   `json:"findings"`
 	Status             string                        `json:"status"`
 	Verbose            bool                          `json:"-"`
@@ -250,9 +253,10 @@ func collectFirewallStatus(be fwDiagBackend, cfgDir, engine, source string, verb
 	}
 	sort.Strings(r.Capabilities)
 	cfg, cfgOK := loadCfgOK(cfgDir)
-	g, gf := collectFrag6Guard(!cfgOK || cfg.Hardening.Frag6Guard, cfgOK)
-	r.Frag6Guard = &g
-	r.Findings = append(r.Findings, gf...)
+	g6, g6f := collectGuard(frag6guard.Guard, !cfgOK || cfg.Hardening.Frag6Guard, cfgOK)
+	ge, gef := collectGuard(icmperrguard.Guard, !cfgOK || cfg.Hardening.ICMPErrGuard, cfgOK)
+	r.Frag6Guard, r.ICMPErrGuard = &g6, &ge
+	r.Findings = append(append(r.Findings, g6f...), gef...)
 	r.Features["ports"] = cfg.Ports.TCPIn != nil || cfg.Ports.UDPIn != nil
 	r.Features["connlimit"] = len(cfg.Connlimit.Rules) > 0
 	r.Features["portflood"] = len(cfg.PortFlood.Rules) > 0
@@ -523,6 +527,10 @@ func printFirewallReport(r fwReport) {
 	}
 	if g := r.Frag6Guard; g != nil {
 		fmt.Println("IPv6 fragment guard (CVE-2026-139281):")
+		fmt.Printf("  wanted=%s state=%s drops=%d\n", g.Wanted, g.State, g.Drops)
+	}
+	if g := r.ICMPErrGuard; g != nil {
+		fmt.Println("ICMP error guard (CVE-2026-157840, ConfusedTCP):")
 		fmt.Printf("  wanted=%s state=%s drops=%d\n", g.Wanted, g.State, g.Drops)
 	}
 	if len(r.Findings) > 0 {

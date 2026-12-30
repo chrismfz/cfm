@@ -1,8 +1,10 @@
 # IPv6 fragment guard (CVE-2026-139281)
 
 The guard keeps CVE-2026-139281 out of reach on nodes whose kernel is not
-fixed yet. IPv6 stays on. Code: `internal/firewall/frag6guard`. Switch:
-`FRAG6_GUARD` in `cfm.conf` (default on).
+fixed yet. IPv6 stays on. Code: `internal/firewall/frag6guard` (what it drops)
+on `internal/firewall/guardtable` (how a guard is installed, checked and
+removed; shared with `docs/icmp-err-guard.md`). Switch: `FRAG6_GUARD` in
+`cfm.conf` (default on).
 
 ## The bug
 
