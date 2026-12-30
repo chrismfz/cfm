@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.30
+
 ### Changed
 - **A request of a rule that throttles is counted by cfm-edge alone**, as it has been since 2026-12-30; the Lua's own counters behind it are gone
   (`edge-native/0020-throttle-counters`). What cfm-edge does not count passes, and `edge_health` `native-tables` warns of it.
@@ -27,8 +31,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Removed
 - `/var/lib/cfm/lua/cfm_ua_emergency_config.lua` (`fail_closed`), a setting for the counter that is gone, is read no more. No node of the fleet has it.
-
-## 2026.12.30
 
 ### Added
 - **cfm-edge can decide on the WAF's hits itself** (`[webdetector] WAF_JUDGE = native`; needs the next cfm-edge, engine 21): what is refused, challenged, logged and banned
