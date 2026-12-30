@@ -31,6 +31,7 @@ type crowdRig struct {
 func newCrowdRig(t *testing.T, visitors int) crowdRig {
 	t.Helper()
 	resetFPPolicies(t)
+	withFlow(t)
 	oldDV, oldFiles, oldLog, oldRep := distributedVhost, crowdFiles, crowdArmLog, asnRep
 	distributedVhost, crowdFiles, crowdArmLog, asnRep = dvWarmed(), newCrowdFiles(), newPreLogLimiter("crowd_challenge"), newAsnRepStore()
 	challengeCrowdNotes.resetForTest()
@@ -153,6 +154,9 @@ func TestCrowdChallenge_Spared(t *testing.T) {
 		if _, ok := challengeCrowdNotes.get(challengeV2MarkKey(ip, crowdHst), time.Now()); ok {
 			t.Errorf("%s: a spared client got a note", why)
 		}
+		if !challengeFlow.booked(srcCrowd, flowSpared, crowdHst, ip, time.Now()) {
+			t.Errorf("%s: not in the challenge flow", why)
+		}
 	}
 	r := newCrowdRig(t, crowdMinVisitors)
 	// a visitor wearing the crowd's browser
@@ -189,8 +193,9 @@ func TestCrowdChallenge_Spared(t *testing.T) {
 	r.b.HostChallengeExcluded = nil
 	// a vhost challenged as a whole challenges a spared client too: no line
 	r.b.ChallengeVhostWithReason(crowdHst, time.Minute, "manual")
+	crowdLoad("198.51.100.9", crowdHst, dvUA, crowdMinFiles, r.now) // no line of its own yet
 	n := len(*r.lines)
-	if _, vhA := r.decide("198.51.100.1"); vhA != "challenge" || len(*r.lines) != n {
+	if _, vhA := r.decide("198.51.100.9"); vhA != "challenge" || len(*r.lines) != n || challengeFlow.booked(srcCrowd, flowSpared, crowdHst, "198.51.100.9", time.Now()) {
 		t.Errorf("under a manual arm: %s, line %q", vhA, r.last())
 	}
 	r.b.mu.Lock()
