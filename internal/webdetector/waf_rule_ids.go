@@ -324,6 +324,10 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// (`{{7*7}}`) in the query is 335's.
 	{ID: 445, Name: "rule_template_injection", ReasonFamily: "WAF_SSTI"},
 	{ID: 446, Name: "rule_template_injection_body", ReasonFamily: "WAF_SSTI_BODY"},
+	// 447: a PHP file asked for in a folder of data, or of code that only others include
+	// (2026-12-29): a dropped shell runs from there, whatever it is called. A family of its own:
+	// WAF_WEBSHELL is armed, and this one says where a file is, not what it is.
+	{ID: 447, Name: "rule_php_in_data_dir", ReasonFamily: "WAF_PHP_DIR"},
 
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},
