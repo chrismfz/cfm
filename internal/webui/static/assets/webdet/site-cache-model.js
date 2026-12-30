@@ -222,6 +222,14 @@ const COOKIE_HOW = Object.freeze({
 
 // ignoreText: the button next to a cookie, and what it asks before the save.
 export function ignoreText(c) {
+  if (c.unknown) {
+    return {
+      button: "It is of statistics: ignore it",
+      ask: `CFM does not know the cookie ${c.ignore}. Ignore it on ${c.host} ONLY if you are sure that it is of ads or statistics.\n\n` +
+        "The pages that set it are then stored and given to everyone, without the cookie. If the site shows a page by it (a login, a cart, a wishlist, a language, a currency), one visitor's page would be shown to another. " +
+        "Not sure: press Cancel, and find first what sets it." + (c.ignore.endsWith("*") ? `\n\nThe * takes every cookie that begins with ${c.ignore.slice(0, -1)}.` : ""),
+    };
+  }
   if (c.ignore.startsWith(CONSENT_PREFIX)) {
     return {
       button: "Ignore it, if the pages are the same whatever the visitor answered",
@@ -272,7 +280,7 @@ export function candidateView(row) {
 }
 
 // trialView: where 100 pages of people went, and what to do about what kept them out.
-export function trialView(row, nowMs = Date.now()) {
+export function trialView(row, nowMs = Date.now(), names = 5) {
   const t = (row && row.trial) || {};
   const n = (k) => Number(t[k] || 0);
   const all = n("copies") + n("first") + n("cookie") + n("other");
@@ -289,7 +297,7 @@ export function trialView(row, nowMs = Date.now()) {
     saved: hoursText(t.saved_seconds), freed: hoursText(Number(t.saved_seconds || 0) + Number(t.freed_seconds || 0)),
     botPct: pctOf(n("bots_copies"), n("bots")),
     why: Object.entries(t.why || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4).map(([w, c]) => `${whyText(w)}: ${c}`),
-    cookies: (t.cookies || []).slice(0, 5).map((c) => ({
+    cookies: (t.cookies || []).slice(0, names).map((c) => ({
       cookie: String(c.cookie), pages: Number(c.pages || 0), what: COOKIE_HOW[c.how] || String(c.how), advice: cookieAdvice(c),
     })),
   };
@@ -373,7 +381,8 @@ export function windowText(hours) {
 const WHY = Object.freeze({
   auth: "logged in, or a cart", strict: "a cookie (strict)", authorization: "a password", method: "not a GET",
   path: "an admin or API path", "uncacheable/setcookie": "the page sets a cookie", "uncacheable/status": "not a 200",
-  "uncacheable/cache-control": "the site says private",
+  "uncacheable/cache-control": "the site says private", fragment: "a part of a page, for a script", range: "a part of a file",
+  "self-ip": "from the server itself", "credential-header": "a script's key", waf: "the WAF had a hit",
 });
 export function whyText(w) {
   return WHY[w] || String(w);

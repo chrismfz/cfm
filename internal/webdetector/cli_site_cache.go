@@ -411,6 +411,22 @@ func runSiteCacheHistory(baseURL string, args []string) error {
 	if q.Get("host") == "" {
 		return nil
 	}
+	for _, a := range payload.Sites {
+		if a.Pages == 0 {
+			continue
+		}
+		fmt.Printf("\nThe %d pages people opened on %s in the last %d hours: %d were copies. The others:\n", a.Pages, a.Host, a.Hours, a.Copies)
+		for _, c := range a.Causes {
+			why := c.Why
+			if c.Cookie != "" {
+				why = "cookie " + c.Cookie
+			}
+			fmt.Fprintf(w, "%d\t%.1f%%\t%s\t%s\n", c.Pages, 100*float64(c.Pages)/float64(a.Pages), why, c.Say)
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	}
 	for _, r := range payload.Rows {
 		if len(r.Cookies) == 0 && r.CookiesOther == 0 {
 			fmt.Println("\nNo cookie kept a page out of the cache.")

@@ -419,6 +419,7 @@ export const siteCacheMixin = {
       const seq = ++this.scRefreshSeq;
       this.refreshSCHistory();
       this.refreshSCGain();
+      this.refreshSCSite?.(); // (feature-site-cache-site.js)
       const statsP = this.fetchJSON("v1/site-cache/stats").then((p) => this.extractRows(p, "rows"), (err) => {
         console.error("[cfm-admin] site-cache stats fetch failed", err);
         return null; // keep the last counts

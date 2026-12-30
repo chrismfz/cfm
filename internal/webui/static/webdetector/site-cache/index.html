@@ -21,6 +21,133 @@
     <div data-wd-section="topbar"></div>
 
     <main class="layout">
+      <!-- ── One site ───────────────────────────────────────────────────── -->
+      <section class="card wide sc-one" v-if="shouldShow('site_cache')">
+        <div class="toolbar wrap">
+          <label for="sc-site"><strong>See one site</strong></label>
+          <div class="vpk">
+            <input id="sc-site" class="input input-wide" type="text" v-model.trim="scSiteTyped" placeholder="any part of its name, e.g. enautilia" autocomplete="off"
+              role="combobox" aria-autocomplete="list" aria-controls="sc-site-list" :aria-expanded="scSiteOpen ? 'true' : 'false'"
+              :aria-activedescendant="scSiteOpen && scSitePicks.length ? 'sc-site-' + scSiteIndex : null"
+              @focus="scSiteFocus" @input="scSiteInput" @blur="scSiteBlur"
+              @keydown.down.prevent="scSiteMove(1)" @keydown.up.prevent="scSiteMove(-1)" @keydown.enter.prevent="scSiteEnter" @keydown.esc="scSiteOpen = false" />
+            <ul id="sc-site-list" class="vpk-list" role="listbox" aria-label="Sites" v-show="scSiteOpen" @mousedown.prevent>
+              <li v-for="(s, i) in scSitePicks" :key="s.host" :id="'sc-site-' + i" role="option" class="vpk-opt" :class="{ on: i === scSiteIndex, current: s.host === scSite }"
+                :aria-selected="i === scSiteIndex ? 'true' : 'false'" @mousedown.prevent="openSCSite(s.host)" @mouseenter="scSiteIndex = i">
+                <span class="vpk-host">{{ s.host }}</span><span class="pill" :class="s.tone" v-if="s.tag">{{ s.tag }}</span>
+              </li>
+              <li class="vpk-empty muted" v-if="!scSitePicks.length">{{ !scLoaded && !scLoadError ? 'Loading the sites…' : 'No site known here has this in its name. A whole name can be looked up anyway: press Enter.' }}</li>
+            </ul>
+          </div>
+          <button class="btn-quiet" v-if="scSite" @click="closeSCSite">Close</button>
+        </div>
+        <p class="sc-short" v-if="!scSite && scSiteShort.length">
+          <button v-for="s in scSiteShort" :key="s.host" class="btn-quiet btn-sm" @click="openSCSite(s.host)">{{ s.host }}<span class="muted" v-if="s.kind === 'trial'"> · on trial</span></button>
+        </p>
+        <ul class="msg-list errors" v-if="scSiteError"><li>{{ scSiteError }}</li></ul>
+        <p class="muted" v-if="scSite && (!scReport || !scLoaded) && !scSiteError">Loading {{ scSite }}…</p>
+
+        <template v-if="scReport && scLoaded">
+          <div class="sc-one-head">
+            <div>
+              <h2>{{ scReport.host }} <span class="pill" :class="scReport.tone">{{ scReport.pill }}</span></h2>
+              <p class="muted">{{ scReport.policyText }}<span v-if="scReport.covered"> By the policy of <code>{{ scReport.covered }}</code>. {{ scReport.coveredText }}</span></p>
+            </div>
+            <div class="toolbar wrap">
+              <button class="btn-sm" v-if="scReportCan.turnOn" :disabled="scBusy" @click="turnOnSCTrial(scReport.policy)">Turn the page cache on</button>
+              <button class="btn-quiet btn-sm" v-if="scReportCan.endTrial" :disabled="scBusy" @click="endSCTrial(scReport.policy)">End the trial</button>
+              <button class="btn-sm" v-if="scReportCan.trial" :disabled="scBusy" @click="startSCTrial(scReport.policy || scReport.host)">Start a trial</button>
+              <button class="btn-quiet btn-sm" v-if="scReportCan.edit" @click="editSCSite">Edit policy</button>
+              <button class="btn-quiet btn-sm" v-if="scReportCan.create" @click="newSCSite">New policy</button>
+              <button class="btn-quiet btn-sm" v-if="scReportCan.purge" :disabled="scBusy" @click="purgeSC(scReport.policy)">Purge</button>
+              <button class="btn-quiet btn-sm" @click="checkSCSite">Check one URL</button>
+            </div>
+          </div>
+          <p class="statusline" v-if="actionMsg">{{ actionMsg }}</p>
+          <div class="callout warn compact" v-if="scReport.warn">{{ scReport.warn }}</div>
+          <div class="callout compact" v-if="scReport.say"><strong v-if="scReport.stepped">Next step.</strong> {{ scReport.say }}
+            <template v-if="scReport.step">
+              <button class="btn-quiet btn-sm" v-if="scReport.step.step === 'longer' && scReport.step.set" :disabled="scBusy" @click="longerSCSite">Set</button>
+              <button class="btn-quiet btn-sm" v-else-if="scReport.step.step === 'ignore' || scReport.step.step === 'viewed'" :disabled="scBusy" @click="ignoreSCCause(scReport.step)">Ignore it</button>
+              <button class="btn-quiet btn-sm btn-danger" v-else-if="scReport.step.step === 'delete'" :disabled="scBusy" @click="removeSC(scReport.policy)">Delete</button>
+            </template>
+          </div>
+
+          <div class="toolbar" v-if="scReport.windowed">
+            <label for="sc-site-hours">Over</label>
+            <select id="sc-site-hours" class="input" v-model.number="scSiteHours" @change="refreshSCSite">
+              <option :value="24">24 hours</option>
+              <option :value="48">48 hours</option>
+              <option :value="168">7 days</option>
+              <option :value="720">30 days</option>
+            </select>
+          </div>
+          <div class="kpi-grid sc-tiles" v-if="scReport.tiles.length">
+            <div class="mini-card" v-for="t in scReport.tiles" :key="t.key" :title="t.title"><span class="muted">{{ t.label }}</span><strong>{{ t.value }}</strong><span class="muted">{{ t.sub }}</span></div>
+          </div>
+
+          <template v-if="scSiteBars">
+            <div class="toolbar wrap">
+              <h3>{{ scSiteWindow > 48 ? 'By the day' : 'By the hour' }}</h3>
+              <button v-for="[k, text] in scSiteChartOf" :key="k" class="btn-quiet btn-sm" :class="{ 'btn-nav-active': scSiteChart === k }" @click="scSiteChart = k">{{ text }}</button>
+            </div>
+            <p class="muted" v-if="scSiteBars.empty">None in this time.</p>
+            <template v-else>
+              <p class="sc-legend"><span v-for="s in scSiteBars.series" :key="s.key"><i :class="'sc-' + s.key"></i>{{ s.text }}</span></p>
+              <p class="sc-read" aria-live="polite">
+                <template v-if="scSiteBar"><strong>{{ scSiteBar.when }}</strong>
+                  <span v-for="(s, i) in scSiteBars.series" :key="s.key"> · {{ s.text }} {{ scSiteBar.values[i] }}</span>
+                  <span v-if="scSiteBar.pct"> · {{ scSiteBar.pct }} a copy</span>
+                  <span v-if="scSiteBar.purges"> · emptied by saves {{ scSiteBar.purges }}×</span></template>
+                <span class="muted" v-else>Point at a bar for its numbers.</span>
+              </p>
+              <div class="sc-chart" @mouseleave="scSiteAt = 0">
+                <div class="sc-axis"><span>{{ scSiteBars.topText }}</span><span>{{ scSiteBars.midText }}</span><span>0</span></div>
+                <div class="sc-plot">
+                  <button v-for="b in scSiteBars.bars" :key="b.at" type="button" class="sc-col" :class="{ on: b.at === scSiteAt }" :aria-label="b.when + ': ' + b.all"
+                    @mouseenter="scSiteAt = b.at" @focus="scSiteAt = b.at" @click="scSiteAt = b.at">
+                    <span class="sc-stack"><i v-for="p in b.parts" :key="p.key" :class="'sc-' + p.key" :style="{ height: p.height + '%' }"></i></span>
+                    <span class="sc-tick">{{ b.tick }}</span>
+                  </button>
+                </div>
+              </div>
+            </template>
+          </template>
+
+          <template v-if="scReport.who.length">
+            <h3>Hits and misses, {{ scSiteWindowText }}</h3>
+            <p class="muted">Whole pages: what a script fetches, API and admin paths are left out.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th></th><th>A copy <span class="top-hint">HIT</span></th><th title="Given at once, while a new one was fetched">An old copy <span class="top-hint">STALE</span></th><th>From the site <span class="top-hint">MISS</span></th><th title="The cache was not asked: a login, a cart, a script's request…">Not asked <span class="top-hint">BYPASS</span></th><th>All</th><th>From a copy</th></tr></thead>
+                <tbody><tr v-for="r in scReport.who" :key="r.name"><td>{{ r.name }}</td><td>{{ scCount(r.copy) }}</td><td>{{ scCount(r.old) }}</td><td>{{ scCount(r.fetched) }}</td><td>{{ scCount(r.passed) }}</td><td>{{ scCount(r.all) }}</td><td><strong>{{ r.pct }}</strong></td></tr></tbody>
+              </table>
+            </div>
+          </template>
+
+          <template v-if="scReport.causesOf">
+            <h3>Why the other pages were no copy</h3>
+            <p class="muted" v-if="scReport.causesOf.pages">Of {{ scCount(scReport.causesOf.pages) }} pages, {{ scReport.causesOf.text }}: {{ scPctText(scReport.causesOf.copies, scReport.causesOf.pages) }} {{ scReport.trial ? 'would have been' : 'were' }} a copy. Where the rest went, the most first.</p>
+            <div class="table-wrap" v-if="scReport.causes.length">
+              <table class="sc-causes">
+                <thead><tr><th>What stood in the way</th><th>Pages</th><th></th><th>What it is, and what to do</th></tr></thead>
+                <tbody>
+                  <tr v-for="c in scReport.causes" :key="c.key">
+                    <td>{{ c.name }}</td>
+                    <td>{{ scCount(c.pages) }}</td>
+                    <td class="sc-cause-bar"><span>{{ c.pct }}</span><div class="gr-bartrack"><div :class="c.blame ? 'gr-bar sc-blame' : 'gr-bar'" :style="{ width: c.width + '%' }"></div></div></td>
+                    <td>{{ c.say }}
+                      <button class="btn-quiet btn-sm" v-if="c.step === 'ignore' || c.step === 'viewed'" :disabled="scBusy" @click="ignoreSCCause(c)">Ignore it</button>
+                      <button class="btn-quiet btn-sm" v-else-if="c.list" :disabled="scBusy" @click="ignoreSCCause(c)">{{ scIgnoreText({ unknown: true, host: scReport.policy, ignore: c.list }).button }}</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="muted" v-else>Nothing counted yet.</p>
+          </template>
+        </template>
+      </section>
+
       <section class="card wide">
         <h2>Site Cache</h2>
         <p class="muted">
@@ -73,7 +200,7 @@
       <section class="card wide" v-if="shouldShow('site_cache')">
         <datalist id="cfm-vhost-list"><option v-for="h in knownVhosts" :key="h" :value="h"></option></datalist>
 
-        <div class="toolbar wrap">
+        <div class="toolbar wrap" id="sc-editor">
           <button :class="scMode === 'editor' ? '' : 'btn-quiet'" @click="setSCMode('editor')">{{ scEditHost ? 'Edit policy' : 'New policy' }}</button>
           <button :class="scMode === 'recipes' ? '' : 'btn-quiet'" @click="setSCMode('recipes')">Recipes</button>
         </div>
@@ -290,7 +417,7 @@
             <tbody>
               <tr v-for="row in scFiltered" :key="row.host" :class="{ 'row-off': row.optOut, 'row-editing': scEditHost === row.host }">
                 <td class="sc-host">
-                  <code>{{ row.host }}</code>
+                  <a class="sc-link" :href="'?site=' + encodeURIComponent(row.host)" @click.prevent="openSCSite(row.host)" title="See this site alone"><code>{{ row.host }}</code></a>
                   <span class="pill info" v-if="row.wildcard" title="Covers every sub-host without a policy of its own">wildcard</span>
                   <span class="pill" v-if="row.optOut" title="Both tiers off: never cached, even under an armed wildcard">opt-out</span>
                 </td>
@@ -332,7 +459,7 @@
           <strong>No trial counts now:</strong> the page cache is off on this node (<code>SITE_CACHE</code> / <code>MICRO_CACHE_ENFORCE</code>).</div>
 
         <div class="mini-card sc-trial" v-for="t in scTrials" :key="t.host">
-          <h3>{{ t.host }} <span class="pill info">on trial, day {{ t.day }}</span></h3>
+          <h3><a class="sc-link" :href="'?site=' + encodeURIComponent(t.host)" @click.prevent="openSCSite(t.host)" title="See this site alone">{{ t.host }}</a> <span class="pill info">on trial, day {{ t.day }}</span></h3>
           <p class="muted" v-if="!t.judged">No page judged yet: the site had no visitor since the trial began, or the page cache is switched off on this node.</p>
           <p class="muted" v-else-if="!t.people">No page of people yet. Bots: {{ t.botPct }} % would have been a copy.</p>
           <template v-else>
@@ -361,7 +488,7 @@
             <thead><tr><th>Vhost</th><th>Pages, people</th><th>Could be copies</th><th title="People's and bots' together">Time saved</th><th>A page takes</th><th></th><th></th></tr></thead>
             <tbody>
               <tr v-for="c in scCandidates" :key="c.host">
-                <td><code>{{ c.host }}</code></td>
+                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(c.host)" @click.prevent="openSCSite(c.host)" title="See this site alone"><code>{{ c.host }}</code></a></td>
                 <td>{{ c.people }}<span class="muted"> · {{ c.bots }} bots</span></td>
                 <td>{{ c.couldPct == null ? '-' : 'up to ' + c.couldPct + ' %' }}</td>
                 <td>up to {{ c.saved }}</td>
@@ -383,7 +510,7 @@
             <thead><tr><th>Vhost</th><th>State</th><th title="Of the whole pages people opened: what a script fetches, API and admin paths are left out">People, a copy</th><th title="The copies of pages times what a fetch of the same site took">Time saved, {{ scWindow }}</th><th>Copies live</th><th>Next step</th></tr></thead>
             <tbody>
               <tr v-for="s in scSites" :key="s.host">
-                <td><code>{{ s.host }}</code></td>
+                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(s.host)" @click.prevent="openSCSite(s.host)" title="See this site alone"><code>{{ s.host }}</code></a></td>
                 <td><span class="pill" :class="s.pill">{{ s.state }}</span></td>
                 <td>{{ s.copyPct == null ? '-' : s.copyPct + ' %' }}<span class="muted" v-if="s.people"> of {{ s.people }} in {{ s.hours }} h</span></td>
                 <td>{{ s.saved || '-' }}</td>
@@ -419,7 +546,7 @@
             <thead><tr><th>Vhost</th><th title="Pages people got from a copy, of all they asked for">Pages, people</th><th>Pages, bots</th><th>Static</th><th title="Bytes the copies held">Not fetched</th><th title="The copies times what a fetch of the same site took">Site time saved</th><th>Auto-purges</th><th>Why a page was not asked of the cache</th></tr></thead>
             <tbody>
               <tr v-for="r in scHistoryRows" :key="r.host">
-                <td><code>{{ r.host }}</code></td>
+                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(r.host)" @click.prevent="openSCSite(r.host)" title="See this site alone"><code>{{ r.host }}</code></a></td>
                 <td>{{ r.peopleCopies }} / {{ r.peopleAll }}<span v-if="r.peoplePct != null"> ({{ r.peoplePct }}%)</span><span class="muted" v-if="r.peopleOld"> · {{ r.peopleOld }} old</span></td>
                 <td>{{ r.botCopies }} / {{ r.botAll }}</td>
                 <td>{{ r.staticCopies }}</td>
@@ -440,7 +567,7 @@
             <thead><tr><th>Vhost</th><th>Cookie</th><th>What happened</th><th title="Of people and bots">Pages</th><th></th></tr></thead>
             <tbody>
               <tr v-for="c in scCookieRows.slice(0, 50)" :key="c.host + ' ' + c.how + ' ' + c.cookie">
-                <td><code>{{ c.host }}</code></td>
+                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(c.host)" @click.prevent="openSCSite(c.host)" title="See this site alone"><code>{{ c.host }}</code></a></td>
                 <td><code v-if="c.cookie">{{ c.cookie }}</code><span v-else class="muted">other</span></td>
                 <td>{{ c.what }}</td>
                 <td>{{ c.pages }}</td>
@@ -472,7 +599,7 @@
             </thead>
             <tbody>
               <tr v-for="s in scStatsRows" :key="s.host">
-                <td><code>{{ s.host }}</code></td>
+                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(s.host)" @click.prevent="openSCSite(s.host)" title="See this site alone"><code>{{ s.host }}</code></a></td>
                 <td>{{ s.hit }}</td>
                 <td>{{ s.miss }}</td>
                 <td>{{ s.expired }}</td>

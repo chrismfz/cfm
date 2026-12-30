@@ -376,13 +376,21 @@ type SiteCacheHistoryTier struct {
 	SavedSeconds *float64 `json:"saved_seconds"`
 }
 
-// SiteCacheHistoryPoint is one hour's or day's, for a chart.
+// SiteCacheHistoryPoint is one hour's or day's, for a chart: the pages of people and bots, the bots' of them, and what
+// all copies held, those of static files too.
 type SiteCacheHistoryPoint struct {
-	At      int64 `json:"at"`
-	Copies  int   `json:"copies"`
-	Fetched int   `json:"fetched"`
-	Passed  int   `json:"passed"`
-	Purges  int   `json:"purges,omitempty"`
+	At          int64 `json:"at"`
+	Copies      int   `json:"copies"`
+	Fetched     int   `json:"fetched"`
+	Passed      int   `json:"passed"`
+	BotsCopies  int   `json:"bots_copies,omitempty"`
+	BotsFetched int   `json:"bots_fetched,omitempty"`
+	BotsPassed  int   `json:"bots_passed,omitempty"`
+	Parts       int   `json:"parts,omitempty"`      // of Passed: no whole page
+	BotsParts   int   `json:"bots_parts,omitempty"` // of BotsPassed
+	Bytes       int64 `json:"bytes,omitempty"`
+	StaticBytes int64 `json:"static_bytes,omitempty"`
+	Purges      int   `json:"purges,omitempty"`
 }
 
 type SiteCacheHistoryRow struct {
@@ -439,6 +447,9 @@ func (s *siteCacheHistStore) rows(hours int, points bool, want func(string) bool
 					p.Copies, p.Purges = b.Pages.copies(), b.Purges
 					p.Fetched = b.Pages.People.Fetched + b.Pages.Bots.Fetched
 					p.Passed = b.Pages.People.Passed + b.Pages.Bots.Passed
+					p.BotsCopies, p.BotsFetched, p.BotsPassed = b.Pages.Bots.Copy+b.Pages.Bots.Old, b.Pages.Bots.Fetched, b.Pages.Bots.Passed
+					p.Parts, p.BotsParts = b.Pages.People.Parts+b.Pages.Bots.Parts, b.Pages.Bots.Parts
+					p.Bytes, p.StaticBytes = b.Pages.Bytes+b.Static.Bytes, b.Static.Bytes
 				}
 				row.Points = append(row.Points, p)
 			}
@@ -457,7 +468,8 @@ func (s *siteCacheHistStore) rows(hours int, points bool, want func(string) bool
 // GET /api/v1/site-cache/history[?host=<host>][&hours=<1..720>]
 //
 // Scope as handleSiteCacheStats: a scoped token sees its own hosts' rows only, and a
-// host under a wildcard's row only when its scope holds that wildcard.
+// host under a wildcard's row only when its scope holds that wildcard. With a host: also `policy`, the one that decides
+// it ("": none, or not the caller's to see), the row's points, and the causes in `sites`.
 func (e *Engine) handleSiteCacheHistory(w http.ResponseWriter, r *http.Request) {
 	if e == nil || e.siteCache == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "engine unavailable"})
@@ -477,7 +489,7 @@ func (e *Engine) handleSiteCacheHistory(w http.ResponseWriter, r *http.Request) 
 	}
 	scope := vhostScopeFromContext(r.Context())
 	want := func(site string) bool { return vhostAllowed(site, scope) }
-	host := strings.TrimSpace(r.URL.Query().Get("host"))
+	host, policy := strings.TrimSpace(r.URL.Query().Get("host")), ""
 	if host != "" {
 		if !scopeAllowsVhosts(r, []string{host}) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "host not in scope"})
@@ -485,7 +497,9 @@ func (e *Engine) handleSiteCacheHistory(w http.ResponseWriter, r *http.Request) 
 		}
 		site := siteCacheCanonHost(host)
 		if _, p, ok := e.siteCache.PolicyFor(host); ok {
-			site = p.Host
+			if site = p.Host; want(site) {
+				policy = site
+			}
 		}
 		in := want
 		want = func(s string) bool { return s == site && in(s) }
@@ -498,5 +512,9 @@ func (e *Engine) handleSiteCacheHistory(w http.ResponseWriter, r *http.Request) 
 			rows[i].Cookies[j].ignorable(entry)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hours": hours, "rows": rows, "sites": e.siteCacheAdviceRows(want, now)})
+	out := map[string]any{"hours": hours, "rows": rows, "sites": e.siteCacheAdviceRows(want, host != "", now)}
+	if host != "" {
+		out["policy"] = policy
+	}
+	writeJSON(w, http.StatusOK, out)
 }
