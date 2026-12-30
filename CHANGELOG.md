@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **WAF rule 418 also logs PHP that cfm-edge found in an uploaded file and the other rules let through** (`FACTS_EARLY_…_FILE`; needs the new cfm-edge).
+  It refuses nothing.
+
+### Removed
+- **The edge's Lua reads no form any more: cfm-edge does, for every rule and for the log** (`edge-native/0017-php-field-reader`). Two readers that had to
+  agree with PHP and with each other are one. The reasons of upload rules, WordPress's and WP All Import's exceptions and the form column of the log are
+  as before. **Needs the cfm-edge released with it: upgrade cfm-edge first.** On an older one a photo in WordPress's library may be refused by chance,
+  WP All Import's upload is refused, and the form-abuse counts are wrong (WooCommerce's account page and AJAX forms are missing, a password reset
+  counts twice).
 
 ## 2026.12.30
 

@@ -341,7 +341,7 @@ Tests: what each matches in cfm-edge's `modules/cfm_waf/tests` (`requests.rs`, `
   and is armed since 2026-11-17 (87 hits / 7 days / 8 nodes, all datacenter).
   `string_ids` of only whitespace and brackets does not count; the cookie
   gate is an FP filter (a junk cookie bypasses it). Fields are read as PHP
-  reads them (`php_request_fields`). Residuals: a theme/plugin AJAX reset with
+  reads them (cfm-edge's `fields.rs`). Residuals: a theme/plugin AJAX reset with
   the parameter in the Referer / `_wp_http_referer`; a field in a body the WAF
   does not see (a "body not seen" tag was tried and dropped: it would ban a
   translator's large form). An admin whose locale is a secondary language has
@@ -391,8 +391,8 @@ Tests: what each matches in cfm-edge's `modules/cfm_waf/tests` (`requests.rs`, `
   dabizasfoods.gr (orion; base64 inside JSON, which 401/402 do not decode).
   Names compared with `_` removed and lowercased, in JSON keys, XML
   element/attribute names and bracketed form/query keys. The edge reads a
-  SOAP call's body (`waf_should_read_body_or_soap`); `cfm.lua` and the
-  engine take the same requests for one (`magento_soap_call`). GraphQL is not
+  SOAP call's body (`waf_should_read_body_or_soap`); `cfm.lua` reads
+  the body of at least what the engine takes for one (`magento_soap_call`). GraphQL is not
   vulnerable per Sansec. A shop whose own integration uploads a file option
   through the web API needs a per-vhost exclude of 10027 and 10028. Known
   limits: a legitimate bulk/quote-save call past 32 KB and an add-to-cart the
@@ -568,7 +568,7 @@ Tests: what each matches in cfm-edge's `modules/cfm_waf/tests` (`requests.rs`, `
   earth (2026-12): 32 × `GET /api/index.php/v1/config/application?public=true`,
   which Imunify blocked and no CFM WAF rule recorded. The key is read as
   `parse_str` registers it (Joomla's `Uri::getQuery(true)`), through
-  `php_request_fields`, after the literal `&amp;` → `&` replace that
+  cfm-edge's `fields.rs`, after the literal `&amp;` → `&` replace that
   joomla/uri 2.0.4 (4.2.7's lock) runs before `parse_str` (`?x=1&amp;public=1`
   reaches Joomla as `public`). `INDEX` takes `/api/index.php/` anywhere in the path
   (a subdirectory install reaches it the same way). `SEF` is the root-only

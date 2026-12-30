@@ -14,6 +14,8 @@
 --   engine.says({ { 402, "UPLOAD_PHP_TAG", o = 118, k = "f", past = true } })   a rule on a body's bytes:
 --                                              it stands in $cfm_waf_hits, all but the tag as it is there
 --   engine.forget(), engine.counted()          its counts of logins start anew; how many it has
+--   engine.file(function(id, at) return "a.php", false end)   the name of a hit's file (nil: not found), and
+--                                              whether it is WordPress's own media upload; none is, unless said
 --   engine.gone()                              this cfm-edge has no engine
 local ffi = require("ffi")
 local req = require("cfm_waf_native_request")
@@ -87,13 +89,26 @@ local function rate(rule, kind, kind_len, client, client_len, window)
   c.n = c.n + 1
   return c.n
 end
+-- cfm_waf_upload_v1
+local file, name = nil, nil
+function M.file(f)
+  file = f
+  if not M.on then M.says({}) end
+end
+local function upload(_, _, id, at, out)
+  local leave
+  if file then name, leave = file(id, tonumber(at)) else name, leave = nil, false end
+  out.leave = leave and 1 or 0
+  out.name.data, out.name.len = name, name and #name or 0
+  return 0
+end
 function M.forget() counts = {} end
 function M.counted() local n = 0; for _, c in pairs(counts) do n = n + c.n end return n end
 
 function M.says(list)
   said = list
   if not M.on then
-    req._set(ask, loaded, function() return nil end, rate)
+    req._set(ask, loaded, function() return nil end, rate, upload)
     M.on, told = true, nil
   end
 end

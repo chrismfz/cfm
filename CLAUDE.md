@@ -858,11 +858,10 @@ decisions).
 - Key the rule on the exact endpoint/marker, reuse the engine's hardened checks
   (its upload rules' `php.rs` / `names.rs`, not a raw `<?php` scan), and decide autoblock
   intent in the same change. **A rule keyed on a request FIELD reads it as PHP registers it**:
-  `fields.rs` in cfm-edge (`Field`, `Req::each`), `php_request_fields` (`cfm_waf_detectors.lua`) for what still
-  reads one in Lua, never a hand-rolled split: a field the edge reads differently from PHP is a
-  bypass. The two are held to one fixture of a real PHP. Change either only with cfm-edge's `make
-  test-rust` and `scripts/tests/php_request_fields_oracle.py check` passing against a real PHP
-  (`php -S` runs the same rfc1867.c as php-fpm), then `record` the CI fixture.
+  `fields.rs` in cfm-edge (`Field`, `Req::each`), never a hand-rolled split: a field the edge reads
+  differently from PHP is a bypass. The Lua has no reader since 2026-12-30
+  (`edge-native/0017-php-field-reader`): it asks the engine (`cfm_waf_native_request.lua`: `fields`,
+  `upload_words`). Change the reader only with cfm-edge's `make test-rust` passing, which compares it with a real PHP.
 
 ### Concurrency / process lifecycle
 - When spawning subprocesses or background refreshers, ensure reaping, bounded

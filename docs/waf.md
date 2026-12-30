@@ -947,7 +947,7 @@ fetch. Ask what else writes it: a stack trace, an editor, a phone link.
 plugin settings as PHP writes them (`O:8:"stdClass":…`), the text 329 and 333
 look for.
 
-**Fix:** `det.is_wp_all_import_upload`, asked only when 333 hits. It lets go of an
+**Fix:** the rule lets it go by itself (cfm-edge's `objects.rs`, `all_import`; CFM's Lua until 2026-12-30): an
 object that stands inside an uploaded FILE of that one request:
 - `/wp-admin/admin.php` at the root or one directory below, so that the path cannot
   be another application's route with that ending;
@@ -1152,9 +1152,9 @@ no file in any other field and no `rest_route`. So a plugin that adds a file of 
 opens one when, before the first non-text byte, the printable text after it
 holds a `;` (or ends with `?>`) and a `(`, a backtick, `include` or
 `require`. That test, and the file's first bytes, are the engine's (tag
-`UPLOAD_PHP_TAG_CHANCE`: such a short tag, and no code in any other file); which of the
-pages it is, and that every file on WordPress's has a media extension, is `cfm_waf_detectors.lua`'s
-(`upload_chance_let_go`). Everywhere else it counts as code. Chance bytes do not: 4 GB of random bytes
+`UPLOAD_PHP_TAG_CHANCE`: such a short tag, and no code in any other file). Which page it is, `cfm_waf_detectors.lua` says of
+Roundcube's (`roundcube_upload`) and cfm-edge of WordPress's, with a media extension on every file (`files.rs`, `wordpress_media`, since
+2026-12-30). Everywhere else it counts as code. Chance bytes do not: 4 GB of random bytes
 behind a WebP header tripped the short-tag read in 40 parts (about one per
 100 MB of uploads), and none had such a statement; the longest printable run
 after the opener was 10 bytes. Every short-tag shell of the reviews below
@@ -1272,7 +1272,7 @@ and `…?task=run`.
 **Matches** a `.php` file (or PATH_INFO after one) under
 `/wp-content/plugins/` or `/wp-content/mu-plugins/`, any depth and install
 directory, whose `task` is `download` with a `url` field holding a URL, or
-`run`. Fields read as PHP registers them (`php_request_fields`: query, and a
+`run`. Fields read as PHP registers them (query, and a
 form body on a POST), every value, case and blanks ignored.
 
 **FP evidence:** the October and November domlogs of seven nodes: no request
@@ -1539,8 +1539,8 @@ the detector stood. 418 to 420, on `cfm_body`'s facts, are the engine's too, in 
   and the order. The engine reads every upload's zip, so a `414:ZIP_PHP` in
   `$cfm_waf_hits` alone means nothing.
 - **The words of a reason.** The engine's tag has no byte of the request. For 401 and 414 the
-  Lua adds the file's name, for 415 its extension, read again on a hit only
-  (`det.upload_hit_words`); a name it does not find is left out, an extension is then `-`. 403 and
+  Lua adds the file's name, for 415 its extension, asked of the engine on a hit only
+  (`upload_words` in `cfm_waf_native_request.lua`); a name it does not find is left out, an extension is then `-`. 403 and
   405 have a bit for each signal, spelled out as before (`OBFUSCATED:<signals>:score=<n>`).
 - **No answer.** `nr=<ids>` in the line names the rules it could not run on this body. Where the
   request brought that about, 614 and 420 speak (excluding 420 silences both: "Rule 420"); where it is ours, nobody does: the request passes
@@ -1596,8 +1596,8 @@ on every GET, so they are not asked as the rules above:
   files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
   addresses are Jetpack's (510 to 512). Such
   hits of the engine are dropped before they are recorded. 330's hit by someone logged in, on
-  a CMS's admin pages or from the site's own pages (`xss_body_own_client`), 333's on WP All
-  Import's upload (`is_wp_all_import_upload`) and 701's `ftp://` under `/wp-admin/` are dropped too. For 307 the
+  a CMS's admin pages or from the site's own pages (`xss_body_own_client`) and 701's `ftp://` under
+  `/wp-admin/` are dropped too. For 307 the
   engine says apart whether the entity is from elsewhere, without which its block is
   a challenge.
 
@@ -1870,7 +1870,9 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   A bare `eval(` in an article is neither. With no listed part to name and
   `hidden>0` on the line (cfm-edge #68: a part with evidence that did not
   fit in the 4 KB line, normally not one of the files PHP reads), the tag is
-  `FACTS_HIDDEN` (2026-12-18; `docs/edge-body-facts.md`). Weak and noisy by
+  `FACTS_HIDDEN` (2026-12-18; `docs/edge-body-facts.md`).
+  `FACTS_EARLY_<MARKER>_FILE` (cfm-edge's engine 19) is PHP context in a file with no marker past the window: what
+  `cfm_body` found there and 402 and 415, which run first, let through. It only logs. Weak and noisy by
   design (any marker past 32 KB, any evidence hidden): a measurement, and it
   stays logonly even if 418 is promoted. `php_short` and `sg_*` come with
   cfm-edge's parser of 2026-12-16 (cfm-edge #61). On an older cfm-edge the
@@ -2126,7 +2128,7 @@ IP across vhosts: `auth_burst_threshold` (8) in `auth_window_sec` (20 s), then
 the rule's mode.
 
 **Counts** a POST to a login endpoint whose body carries a password field,
-read as PHP reads it (`php_request_fields`): WordPress `wp-login.php` `pwd`;
+read as PHP reads it: WordPress `wp-login.php` `pwd`;
 Drupal `/user/login` `pass`; Joomla `/administrator/index.php` `passwd`;
 OpenCart `/admin/index.php` and custom `…/login` forms `password` / `pass` /
 `pwd` / `passwd`; Magento `login[username]` + `login[password]` (on those, or

@@ -116,7 +116,7 @@ end
 -- which call that is (cfm.lua asks before it reads)
 do
   local soap = require("cfm_waf_detectors").magento_soap_call
-  for _, t in ipairs({ { "/soap/default", "services=a" }, { "/soap", "x=1&services[]=a" }, { "/shop/soap/", "wsdl&services=a" }, { "//soap//all", "%73ervices=a" } }) do
+  for _, t in ipairs({ { "/soap/default", "services=a" }, { "/soap", "x=1&services[]=a" }, { "/shop/soap/", "wsdl&services=a" }, { "//soap//all", "%73ervices=a" }, { "/soap", "Services=a" } }) do
     check(soap(t[1], t[2]) == true, "a SOAP call: " .. t[1] .. "?" .. t[2])
   end
   for _, t in ipairs({ { "/soap/default", "" }, { "/soap/default" }, { "/soap/default", "wsdl=1" }, { "/soapy", "services=a" }, { "/a", "services=a" }, { nil, "services=a" } }) do

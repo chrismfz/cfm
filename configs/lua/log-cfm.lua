@@ -539,7 +539,7 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 --       0 = unknown (a body spooled to disk, a streaming location, a header
 --       read cut at 1000 lines): f is then empty and means nothing.
 --   f   which of FORM_FIELDS the BODY carries ($_POST, read as PHP reads it:
---       php_request_fields), lowercased, sorted, comma-joined. Names only,
+--       cfm-edge's engine, cfm_waf_native_request.fields), lowercased, sorted, comma-joined. Names only,
 --       NEVER a value.
 --   ac  1 = the answer set a real wordpress_logged_in_* cookie: WooCommerce
 --       logs a new customer in right after registering, so on a register
@@ -553,9 +553,7 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 --       app's call, which can never solve a challenge. Client-controlled
 --       like every bit here: a reading, never alone a guard.
 --   f   last, so FORM_MAX cuts names, never a flag.
--- Cost: only on a gated POST. The field read is php_request_fields with a
--- want-list; on a urlencoded body over 4 KB its prefilter rarely prunes (the
--- short names "ne", "nn", "log"), so the body is split pair by pair here;
+-- Cost: only on a gated POST, one read of the body in cfm-edge (an older one has no such call: b=0);
 -- a body over FORM_BODY_MAX (or one nginx spilled to a file) is not read and
 -- reads b=0 (unknown). Learned endpoints (form-abuse.md §3) carry no facts:
 -- the gate does not take them.
@@ -571,15 +569,14 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 --       fixed list is ever written, never a client's string: the line is
 --       TAB / ";" / "=" delimited, and the list bounds the endpoint keys a
 --       client can mint. An older daemon ignores the key (parseFormField).
---       Not exact: the name is read lowercased (php_request_fields with a
---       want-list), so a crafted `ACTION=` field reads as the action
+--       Not exact: the name is read lowercased, so a crafted `ACTION=` field reads as the action
 --       although PHP's key is case-sensitive, and `action[]=` reads as its
 --       value although admin-ajax refuses an array (400). On a URL without a
 --       query action that can only mis-key the crafter's own POST.
 -- An admin-ajax POST the word gate does not take (heartbeat, a plugin's own
 -- AJAX) gets the column only when its body's action is on the list, so its
--- line stays as it was; its body is read to find out (the cost of a want-list
--- parse on every admin-ajax POST whose body nginx buffered).
+-- line stays as it was; its body is read to find out (on
+-- every admin-ajax POST whose body nginx buffered).
 -- Like column 14, the line is unchanged for every other request. On a form
 -- line that is not a login POST, column 14 is "-": an older daemon (which
 -- reads 15 columns) then sees "-\t<facts>" as its login column, which it
@@ -639,10 +636,12 @@ local AJAX_FORM_ACTIONS = {
 }
 _M._AJAX_FORM_ACTIONS = AJAX_FORM_ACTIONS -- exposed for scripts/tests/cfm_log_form_test.lua
 local ADMIN_AJAX = "/wp-admin/admin-ajax.php"
--- FORM_FIELDS plus `action`, for an admin-ajax body (the names column never
--- lists `action`).
-local FORM_FIELDS_AJAX = { action = true }
-for k in pairs(FORM_FIELDS) do FORM_FIELDS_AJAX[k] = true end
+-- What the engine is asked for: `action` first, for its value (the names column never
+-- lists it), and FORM_FIELDS in the column's order.
+local FORM_NAMES = {}
+for k in pairs(FORM_FIELDS) do FORM_NAMES[#FORM_NAMES + 1] = k end
+table.sort(FORM_NAMES)
+local FORM_ASK = "action," .. table.concat(FORM_NAMES, ",")
 local FORM_QUERY_MAX = 512
 local FORM_MAX = 240
 local FORM_BODY_MAX = 65536
@@ -681,27 +680,13 @@ end
 
 _M._form_gate = form_gate -- exposed for scripts/tests/cfm_log_form_test.lua
 
--- The body's admin-ajax action (the aa key): the action when every value it
--- was sent with is that one listed action, nil otherwise (none, unlisted,
--- several that disagree). vals is php_request_fields' value list for `action`.
-local function ajax_action(vals)
-  if type(vals) ~= "table" or vals[1] == nil then return nil end
-  local a = vals[1]
-  for i = 2, #vals do
-    if vals[i] ~= a then return nil end
+local form_names_fn -- nil = not resolved yet, false = unavailable
+local function form_names()
+  if form_names_fn == nil then
+    local ok, m = pcall(require, "cfm_waf_native_request")
+    form_names_fn = (ok and type(m) == "table" and type(m.fields) == "function") and m.fields or false
   end
-  if AJAX_FORM_ACTIONS[a] then return a end
-  return nil
-end
-
-local det_fields_fn -- nil = not resolved yet, false = unavailable
-local function php_fields()
-  if det_fields_fn == nil then
-    local ok, d = pcall(require, "cfm_waf_detectors")
-    det_fields_fn = (ok and type(d) == "table" and type(d.php_request_fields) == "function")
-      and d.php_request_fields or false
-  end
-  return det_fields_fn or nil
+  return form_names_fn or nil
 end
 
 local function hdr1(h, name)
@@ -733,18 +718,18 @@ local function form_field(var)
 
   local b, names, aa = "0", {}, nil
   local okb, body = pcall(ngx.req.get_body_data)
-  local fn = php_fields()
+  local fn = form_names()
   if hdr_ok and okb and type(body) == "string" and body ~= ""
     and #body <= FORM_BODY_MAX and fn then
-    -- No args string: every name read is a body field (the query's are not).
-    local okf, f = pcall(fn, "post", "", body, headers, ajax_ep and FORM_FIELDS_AJAX or FORM_FIELDS)
-    if okf and type(f) == "table" then
+    -- the body's fields only (the query's are not); the action when every value it was sent
+    -- with is one, and that is on the list
+    local okf, f, action = pcall(fn, body, FORM_ASK)
+    if okf and f then
       b = "1"
-      for name in pairs(f) do
-        if FORM_FIELDS[name] then names[#names + 1] = name end
+      for i = 1, #FORM_NAMES do
+        if f[i + 1] then names[#names + 1] = FORM_NAMES[i] end
       end
-      table.sort(names)
-      if ajax_ep then aa = ajax_action(f.action) end
+      if ajax_ep and action and AJAX_FORM_ACTIONS[action] then aa = action end
     end
   end
   -- An admin-ajax POST only the body's action could take: a listed one, or

@@ -20,6 +20,10 @@
 -- A body longer than body_scan_budget lets the rules read is asked about once more where nothing
 -- blocked, with as much of it as cfm.lua holds: look_wider(), a question of its own, which costs
 -- the first one's answer nothing whatever becomes of it.
+-- And what stands beside a hit on an uploaded file, or in the log's line of a form, which only a
+-- reader of forms can say (engine 19; CFM has none of its own any more, edge-native/0017-php-field-reader):
+-- upload_words(), upload_ext(), wordpress_media() and fields(). An older cfm-edge answers none of
+-- them: the reason then names no file, a form's line says "unknown".
 -- A worker says once which rules it does not have:
 --   [cfm_waf] kind=waf_request_native rules=<how many it runs> not_run=<ids, or ->
 
@@ -139,11 +143,7 @@ local RULES = {
   [702] = same,
   -- the request as a whole
   [329] = same,
-  -- a shop's product export, sent by WP All Import's own screen
-  [333] = function(tag, _, ctx)
-    if det.is_wp_all_import_upload(ctx.uri, ctx.method, ctx.args, ctx.body, ctx.headers or {}) then return nil end
-    return tag
-  end,
+  [333] = same,
   [440] = same,
   -- 1: a browser inside an app, never above logonly
   [530] = function(tag, _, _, n) return n == 1 and tag .. "+IN_APP" or tag end,
@@ -246,15 +246,20 @@ typedef struct {
 int cfm_waf_request_v1(void *r, const cfm_waf_request_t *in, cfm_waf_answer_t *out);
 int cfm_waf_rate_v1(uint32_t rule, const unsigned char *kind, size_t kind_len,
                     const unsigned char *client, size_t client_len, uint32_t window_ms);
+typedef struct { uint32_t size, leave; cfm_waf_str_t name; } cfm_waf_upload_t;
+int cfm_waf_upload_v1(void *r, const cfm_waf_request_t *in, uint32_t id, size_t at, cfm_waf_upload_t *out);
+typedef struct { uint32_t size, reserved; uint64_t names; cfm_waf_str_t first; } cfm_waf_fields_t;
+int cfm_waf_fields_v1(void *r, const unsigned char *body, size_t len,
+                      const unsigned char *names, size_t names_len, cfm_waf_fields_t *out);
 ]]
 
 local NONE = {}
 _M.NONE = NONE          -- no hit
 local started, on = false, false
 local unable = false    -- the engine has rules, and this worker cannot ask it
-local errors, wide_errors = 0, 0
+local errors, wide_errors, upload_errors = 0, 0, 0
 local ready             -- the ctx that `inp` tells of
-local ffi, C_ask, C_loaded, C_rate, get_request, inp, out
+local ffi, C_ask, C_loaded, C_rate, C_upload, get_request, inp, out, file
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
 local is_trusted_proxy
 
@@ -292,6 +297,8 @@ local function reach()
   C_ask, C_loaded = a, l
   local ok_r, r = pcall(function() return ffi.C.cfm_waf_rate_v1 end)
   C_rate = ok_r and r or nil -- engine 14
+  local ok_u, u = pcall(function() return ffi.C.cfm_waf_upload_v1 end)
+  C_upload = ok_u and u or nil -- engine 19
   return true
 end
 
@@ -328,10 +335,8 @@ local function give(to, s)
   end
 end
 
--- This request's hits, { hits = { [id] = { tag, <in the log's words, or nil>, number, value } },
--- nr = { [id] = true } }, and `said` for check()'s sites. nil: none, or no answer.
-local function ask(ctx)
-  ready = nil
+-- What we have of this request, into the engine's struct.
+local function tell(ctx)
   inp.max_headers = util.header_lines()
   give(i_method, ctx.method or "GET")
   give(i_uri, ctx.uri or "")
@@ -353,6 +358,13 @@ local function ask(ctx)
   give(i_peer, ctx.peer)
   give(i_facts, ctx.body_facts_line)
   inp.client_flags = is_trusted_proxy and is_trusted_proxy(ctx.ip) == true and 1 or 0
+end
+
+-- This request's hits, { hits = { [id] = { tag, <in the log's words, or nil>, number, value } },
+-- nr = { [id] = true } }, and `said` for check()'s sites. nil: none, or no answer.
+local function ask(ctx)
+  ready = nil
+  tell(ctx)
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
     -- -3: more header lines than an older engine reads, which the sender chose
@@ -455,17 +467,97 @@ function _M.look_wider(ctx, a)
   return found
 end
 
+-- What the engine says of the uploaded files of ctx, on which rule `id` has hit at the body's byte
+-- `at`: a name as it was sent (401: the one it refuses, 414: the one in the zip, else that of the
+-- file the byte is in) and whether it is WordPress's own media upload. nil, false: not found, or
+-- not reported.
+local function upload(ctx, id, at)
+  if not on or not C_upload then return nil, false end
+  file = file or ffi.new("cfm_waf_upload_t")
+  file.size = ffi.sizeof(file)
+  tell(ctx)
+  if C_upload(get_request(), inp, id, at, file) ~= 0 then return nil, false end
+  return file.name.data ~= nil and ffi.string(file.name.data, file.name.len) or nil, file.leave % 2 == 1
+end
+local function uploaded(ctx, id, at)
+  local ok, name, leave = pcall(upload, ctx, id, at or 0)
+  if ok then return name, leave end
+  -- the engine's other answers go on without it
+  upload_errors = upload_errors + 1
+  if upload_errors >= MAX_ERRORS then C_upload = nil end
+  log("kind=waf_upload_error", C_upload and "" or " off=1", " err=", clean(name, 300))
+  return nil, false
+end
+
+-- The extension of the file that the byte at `at` is in; "none"; nil: in no file.
+function _M.upload_ext(ctx, id, at)
+  local name = uploaded(ctx, id, at)
+  return name and (name:lower():match("%.([%w]+)$") or "none"):sub(1, 8) or nil
+end
+
+-- What the reason of a hit of 401, 414 or 415 says behind the engine's tag, which holds no byte of
+-- the request: the file's name (401, 414) or its extension (415). `h`: { tag =, o = }.
+local DOTTED = { HTACCESS = true, HTPASSWD = true, ENV = true }
+function _M.upload_words(ctx, id, h)
+  if id == 415 then return (h.tag:gsub("_CHANCE$", "_DEEP")) .. ":" .. (_M.upload_ext(ctx, id, h.o) or "-") end
+  local name = uploaded(ctx, id)
+  name = name and ":" .. name:gsub("%c", "."):sub(1, 64) or ""
+  local kind = h.tag:match("^UPLOAD_FNAME_([%u_]+)$")
+  if not kind then return h.tag .. name:lower() end
+  return "UPLOAD_FNAME:" .. (DOTTED[kind] and "." or "") .. kind:lower():gsub("_", ".") .. name
+end
+
+-- Whether the request is WordPress's own media upload, a login's cookie and a nonce with it, and every
+-- file in it a photo, a film or a document (cfm-edge modules/cfm_waf/src/files.rs says which addresses,
+-- and what an attacker who forges all that has of it).
+function _M.wordpress_media(ctx)
+  local _, leave = uploaded(ctx, 415)
+  return leave
+end
+
+-- Which of `names` (lowercase, a `,` between two, 50 at most) the request's body carries as
+-- fields, as PHP reads them: { [<n>] = true } by their place in the list, and the first one's value
+-- if every one it was sent with is the same. nil: not reported. For log-cfm.lua, in any phase and
+-- in a worker that has not asked about a request yet.
+local forms = { tried = false }
+function _M.fields(body, names)
+  if not forms.tried then
+    forms.tried = true
+    local ok_f, f = pcall(require, "ffi")
+    local ok_b, base = pcall(require, "resty.core.base")
+    if ok_f and ok_b and type(base) == "table" and base.get_request then
+      _M.cdef(f)
+      local ok, fn = pcall(function() return f.C.cfm_waf_fields_v1 end)
+      if ok and fn then
+        forms.fn, forms.ffi, forms.request = fn, f, base.get_request
+      end
+    end
+  end
+  if not forms.fn then return nil end
+  local o = forms.out or forms.ffi.new("cfm_waf_fields_t")
+  forms.out, o.size = o, forms.ffi.sizeof(o)
+  if forms.fn(forms.request(), body, #body, names, #names, o) ~= 0 then return nil end
+  local has, bits, n = {}, tonumber(o.names), 1
+  while bits > 0 do
+    if bits % 2 == 1 then has[n] = true end
+    bits, n = math.floor(bits / 2), n + 1
+  end
+  return has, o.first.data ~= nil and forms.ffi.string(o.first.data, o.first.len) or nil
+end
+_M._forms = forms -- for tests
+
 -- clean: cfm_waf's native_clean (client bytes for a log line); silent: its native_silent.
 function _M.init(cfg, detectors, utils, native_clean, native_silent)
   CFG, det, util, clean, silent = cfg, detectors, utils, native_clean, native_silent
 end
 
 -- tests only: stand in for the FFI. ask_fn(r, in, out) and loaded_fn(set, len, id) as the
--- C functions, request_fn() the request, rate_fn as cfm_waf_rate_v1. Starts the worker anew.
-function _M._set(ask_fn, loaded_fn, request_fn, rate_fn)
+-- C functions, request_fn() the request, rate_fn as cfm_waf_rate_v1, upload_fn as
+-- cfm_waf_upload_v1. Starts the worker anew.
+function _M._set(ask_fn, loaded_fn, request_fn, rate_fn, upload_fn)
   ffi = require("ffi")
-  C_ask, C_loaded, get_request, C_rate = nil, nil, nil, rate_fn
-  started, on, unable, errors, wide_errors = false, false, false, 0, 0
+  C_ask, C_loaded, get_request, C_rate, C_upload = nil, nil, nil, rate_fn, upload_fn
+  started, on, unable, errors, wide_errors, upload_errors = false, false, false, 0, 0, 0
   if ask_fn then
     C_ask, C_loaded, get_request = ask_fn, loaded_fn, request_fn or function() return nil end
     pcall(ffi.cdef, CDEF)
