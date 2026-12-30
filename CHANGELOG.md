@@ -36,8 +36,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 - **An automatic challenge on a whole site now spares visitors from networks the node knows as people's (`CHALLENGE_VHOST_SEGMENT`, on by default).** A
-  network counts when 5+ of its visitors solved a challenge there with real input in the last 7 days and fewer were farm: mostly the Greek ISPs. Everyone
-  else is challenged as before; manual challenges, the WAF, per-address challenges and blocks are untouched. `CHALLENGE_VHOST_SEGMENT = 0` turns it off.
+  network counts with 5+ challenges solved there with strong input in the last 7 days (each visitor once a day) and fewer farm clients: mostly the Greek
+  ISPs. Everyone else is challenged as before; manual challenges, a lockdown, a site under attack, the WAF, per-address challenges and blocks are untouched. `CHALLENGE_VHOST_SEGMENT = 0` turns it off.
   A `detectors.d` file that sets it to 1 is no longer needed. `docs/challenge-arming.md` §6.6.
 - **cfm-edge sends the daemon the line of each request itself, and no line is lost while the daemon restarts.** The web detector lives on these
   lines; until now those of each restart, a few seconds of them, were gone. cfm-edge keeps them, up to 2 minutes, and gives them when
