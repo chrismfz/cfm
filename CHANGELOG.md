@@ -21,6 +21,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **A crowd can be challenged instead of the site it is on (`CHALLENGE_CROWD_ARM`, off by default).** While 30+ addresses use one exact browser on one
+  site, a page or two each and almost none loading a file of it, page requests with that browser there are challenged; the site's other visitors are not.
+  Left out: who browsed the site in the last hour, networks whose people solved other challenges on the node, sites where those networks' visitors load no
+  files either (a CDN), form POSTs and XHR. Challenge only, never a block. Of 2.77 million such visits on 8 nodes, 3,202 showed a person's signs, 41 of them
+  on a Greek or Cypriot home network. It has a row of its own in the challenge flow; `src=crowd`, `crowd_challenge=` / `crowd_spared=` in the challenges log. `docs/challenge-arming.md` §4.5.
 - **WAF rule 418 also logs PHP that cfm-edge found in an uploaded file and the other rules let through** (`FACTS_EARLY_…_FILE`; needs the new cfm-edge).
   It refuses nothing.
 
@@ -41,6 +46,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Fixed
 - **The edge's error log no longer fills with `using uninitialized "cfm_micro_why" variable`**, thousands a day since 2026-12-29, most
   from the panel ports. It had no other effect.
+
+### Security
+- **CVE-2026-157840 ("ConfusedTCP") is closed off without a reboot.** A forged ICMP error that quotes 127.0.0.6 can panic an unpatched
+  kernel remotely (code execution was shown in a lab). CFM's input chain already dropped such packets, except from an address on an allow list,
+  and an ICMP source is easily spoofed. A new guard, in its own table (`ip cfm_icmp_err_guard`), drops them from anyone. It arms itself on
+  upgrade, on both firewall engines, with no change to `cfm.conf`; `ICMP_ERR_GUARD = 0` removes it. Path MTU discovery and ping are
+  untouched. `cfm firewall status` and the `firewall_selftest` MCP tool show it and count what it dropped. It does not cover L2TP over
+  UDP/IPv6, nor containers and VMs with their own address: those need the fixed kernel (`docs/icmp-err-guard.md`).
 
 ### Removed
 - **The edge's Lua reads no form any more: cfm-edge does, for every rule and for the log** (`edge-native/0017-php-field-reader`). Two readers that had to

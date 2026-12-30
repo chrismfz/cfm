@@ -13,6 +13,8 @@ import (
 	"cfm/internal/enrich"
 	"cfm/internal/firewall"
 	"cfm/internal/firewall/frag6guard"
+	"cfm/internal/firewall/guardtable"
+	"cfm/internal/firewall/icmperrguard"
 	"cfm/internal/firewall/nft"
 	"cfm/internal/firewall/nftlib"
 	"cfm/internal/logging"
@@ -1456,12 +1458,6 @@ func runDaemon(args []string) {
 	// Outbound Abuse Sentinel lifecycle (phase 1: observe + warn)
 	outboundLc := outbound.NewLifecycle()
 
-	// CVE-2026-139281 guard (internal/firewall/frag6guard): IPv6 fragments
-	// behind extension headers are dropped before conntrack reassembly, in
-	// its own table (ip6 cfm_frag6_guard), the same for both engines. Each
-	// config load sets FRAG6_GUARD; Run installs, repairs or removes it then
-	// and re-reads it every minute over netlink. With no config load at all
-	// it acts on the default (on) after frag6guard.ConfigWait.
 	// self_v4/self_v6 (and the edge's self-IP file) follow the local
 	// addresses: EnsureBase writes them at start, this re-reads the
 	// interfaces every minute and rewrites them only on a change. Without
@@ -1472,9 +1468,20 @@ func runDaemon(args []string) {
 		go runSelfSetSync(ctx, syncer, firewall.SelfSetSyncInterval)
 	}
 
-	frag6 := frag6guard.NewManager(frag6guard.LiveOps(), logging.Logf)
-	frag6guard.SetDefault(frag6) // /api/v1/firewall/selftest frag6_guard
-	go frag6.Run(ctx, frag6guard.CheckInterval)
+	// Kernel-bug guards (internal/firewall/guardtable), each in its own table,
+	// the same for both engines: frag6guard (CVE-2026-139281) drops IPv6
+	// fragments behind extension headers before conntrack reassembly,
+	// icmperrguard (CVE-2026-157840) ICMP errors that quote 127.0.0.6. Each
+	// config load sets FRAG6_GUARD / ICMP_ERR_GUARD; Run installs, repairs or
+	// removes the table then and re-reads it every minute over netlink. With
+	// no config load at all it acts on the default (on) after
+	// guardtable.ConfigWait. Default.Set: /api/v1/firewall/selftest.
+	frag6 := frag6guard.Guard.NewManager(frag6guard.Guard.LiveOps(), logging.Logf)
+	frag6guard.Default.Set(frag6)
+	go frag6.Run(ctx, guardtable.CheckInterval)
+	icmpErr := icmperrguard.Guard.NewManager(icmperrguard.Guard.LiveOps(), logging.Logf)
+	icmperrguard.Default.Set(icmpErr)
+	go icmpErr.Run(ctx, guardtable.CheckInterval)
 
 	// cfm-lsm daemon-side adoption lifecycle. Reads /etc/cfm/lsm.conf
 	// and the operator's pre-pinned BPF state at /sys/fs/bpf/cfm/
@@ -1714,6 +1721,7 @@ func runDaemon(args []string) {
 		}
 		outboundLc.ApplyConfig(ctx, &cfg.Outbound)
 		frag6.SetEnabled(cfg.Hardening.Frag6Guard)
+		icmpErr.SetEnabled(cfg.Hardening.ICMPErrGuard)
 
 		// cfm-lsm: adopt pinned BPF state if /sys/fs/bpf/cfm/ exists
 		// AND /etc/cfm/lsm.conf has enabled=true. Start-once; no

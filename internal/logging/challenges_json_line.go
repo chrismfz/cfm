@@ -173,6 +173,7 @@ var challengeJSONIDKeys = map[string]bool{
 	// dev_nets / cv_nets read "64+" at the cap
 	"res": true, "res_pg": true, "dev_nets": true, "cv_nets": true,
 	"would_group": true, // a group id (hex)
+	"crowd_challenge": true, "crowd_spared": true, // a UA's hash (hex)
 }
 
 // challengeJSONLists maps a list-valued key to its separator.

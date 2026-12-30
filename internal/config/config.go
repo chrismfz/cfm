@@ -220,6 +220,10 @@ type HardeningConfig struct {
 	// extension headers before conntrack reassembly (CVE-2026-139281),
 	// internal/firewall/frag6guard.
 	Frag6Guard bool
+	// ICMPErrGuard (ICMP_ERR_GUARD, default on): drop ICMP errors that quote
+	// 127.0.0.6 (CVE-2026-157840, "ConfusedTCP"),
+	// internal/firewall/icmperrguard.
+	ICMPErrGuard bool
 }
 
 type SystemTweaksConfig struct {
@@ -724,6 +728,9 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 	// with extension headers in front of the Fragment header, which
 	// legitimate traffic does not send. Only an explicit 0 turns it off.
 	cfg.Hardening.Frag6Guard = true
+	// ICMP_ERR_GUARD defaults ON the same way: the CVE-2026-157840 mitigation;
+	// no legitimate ICMP error from the network quotes 127.0.0.6.
+	cfg.Hardening.ICMPErrGuard = true
 	outboundDNSDeprecatedSeen := false
 	lineNo := 0
 	for s.Scan() {
@@ -1181,13 +1188,9 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 		case "BLOCK_BAD_TCP_FLAGS":
 			cfg.Hardening.BlockBadTCPFlags = parseBool(val)
 		case "FRAG6_GUARD":
-			// Only an explicit off disables it: a typo keeps the guard.
-			switch strings.ToLower(strings.TrimSpace(val)) {
-			case "0", "false", "no", "off":
-				cfg.Hardening.Frag6Guard = false
-			default:
-				cfg.Hardening.Frag6Guard = true
-			}
+			cfg.Hardening.Frag6Guard = !explicitOff(val)
+		case "ICMP_ERR_GUARD":
+			cfg.Hardening.ICMPErrGuard = !explicitOff(val)
 		case "NEW_RATE":
 			cfg.Hardening.NewRate = parseInt(val)
 		case "NEW_BURST":
@@ -1306,7 +1309,7 @@ func IsKnownKey(key string) bool {
 		"DEBUG_CAPTURE_ENABLED", "DEBUG_CAPTURE_DIR", "DEBUG_CAPTURE_COOLDOWN", "DEBUG_CAPTURE_MAX_DURATION", "DEBUG_CAPTURE_RETENTION_COUNT", "DEBUG_CAPTURE_RETENTION_AGE",
 		"MAXMIND_ENABLED", "MAXMIND_SOURCE", "MAXMIND_ACCOUNT_ID", "MAXMIND_LICENSE_KEY", "MAXMIND_EDITIONS", "MAXMIND_DIR", "MAXMIND_CHECK_EVERY", "MAXMIND_MIN_AGE", "MAXMIND_HTTP_TIMEOUT", "MAXMIND_PERMALINKS_JSON",
 		"SSLCOLLECTOR_SOCK_ENABLE", "SSLCOLLECTOR_SOCK_PATH", "SSLCOLLECTOR_SOCK_TOKEN", "SSLCOLLECTOR_SOCK_PEM_TTL", "SSLCOLLECTOR_SOCK_PEM_MAX", "SSLCOLLECTOR_OFFLINE_CACHE",
-		"BLOCK_BAD_TCP_FLAGS", "FRAG6_GUARD", "NEW_RATE", "NEW_BURST", "ICMP_RATE_LIMIT", "ICMP_RATE_BURST",
+		"BLOCK_BAD_TCP_FLAGS", "FRAG6_GUARD", "ICMP_ERR_GUARD", "NEW_RATE", "NEW_BURST", "ICMP_RATE_LIMIT", "ICMP_RATE_BURST",
 		"CLAM_LOG_STDOUT", "CLAM_LOG_FILE", "SOCKET_LOG_STDOUT", "SOCKET_LOG_FILE",
 		"LSM_LOG_STDOUT", "LSM_LOG_FILE",
 		"CLAMD_ENABLED", "CLAMD_NGINX_HOOK_ENABLED", "CLAMD_NETWORK", "CLAMD_SOCKET", "CLAMD_ADDRESS", "CLAMD_TIMEOUT", "CLAMD_MAX_WORKERS", "CLAMD_QUEUE_SIZE",
@@ -1349,6 +1352,16 @@ func trimQuotes(s string) string {
 		}
 	}
 	return s
+}
+
+// explicitOff reads a kernel-bug guard's switch: only an explicit off turns
+// the guard off, a typo keeps it.
+func explicitOff(val string) bool {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "0", "false", "no", "off":
+		return true
+	}
+	return false
 }
 
 func parseBool(s string) bool {

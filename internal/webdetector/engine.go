@@ -2083,6 +2083,9 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		// Would a challenge keyed on this exact UA on this vhost meet the
 		// request (distributed_vhost.go, shadow)? Own lock.
 		rec.distVhost = distributedVhost.observe(rec, nh, NormalizeUA(rec.UA) == "mozilla", at)
+		// Which clients load the site's files, for the crowd challenge
+		// (challenge_crowd_gate.go). Own lock.
+		e.observeCrowdFiles(rec, nh, at)
 		// Is it part of a crowd walking one part of the site, a URL each
 		// (url_crawl.go, shadow)? Own lock.
 		rec.urlCrawl = urlCrawl.observe(rec, nh, NormalizeUA(rec.UA) == "mozilla", at)

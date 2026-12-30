@@ -30,7 +30,7 @@ import (
 // A row is mechanism × dimension × value (challenge_flow row):
 //
 //   - m, the mechanism: "all" (every challenge, once: the only one whose rows
-//     add up), a source family of challenge_src.go (vhost, group, rule, form,
+//     add up), a source family of challenge_src.go (vhost, group, crowd, rule, form,
 //     waf, ip, fp, geo, list), "unsolicited" (a solve no challenge covered),
 //     a tell with a switch of its own (os_lie), "ask" (the Continue button),
 //     "segment" (the segment arm). "family:id" (group:0a0504d1d1,
@@ -611,6 +611,7 @@ func flowMechanisms() []FlowMechanism {
 		{flowAll, "All challenges", "Every challenge, each client once.", "on", "", false, false},
 		{srcVhost, "Vhost challenge", "The whole vhost is challenged: automatic, manual or configured.", "on", "", false, false},
 		{srcGroup, "Group challenge (G3)", "A client that matches a live farm group and shows both connection signs.", flowState(groups && groupArmOn.Load(), groups), "CHALLENGE_GROUP_ARM", false, false},
+		{srcCrowd, "Crowd challenge", "Many addresses with one exact browser on one site, loading none of its files; only they are challenged.", flowState(crowdArmOn.Load(), distributedVhostOn.Load()), "CHALLENGE_CROWD_ARM", false, false},
 		{tellNameOSLie, "False system (os_lie)", "The browser names a system that its fonts, voices, connection and clock contradict.", flowState(v2 && osLieOn.Load(), v2), "CHALLENGE_V2_OS_LIE", true, false},
 		{flowSegment, "Segment arm", "Under an automatic vhost challenge, networks with real customers are spared.", flowState(armSegmentOn.Load(), false), "CHALLENGE_VHOST_SEGMENT", true, false},
 		{flowAsk, "Continue button", "A solve that looks unsure is asked for one click.", flowState(ask, false), "CHALLENGE_V2_CONFIRM_ASK, CHALLENGE_V2_FALLBACK, CHALLENGE_V2_CONFIRM", true, false},

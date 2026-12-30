@@ -9,6 +9,8 @@ import (
 
 	"cfm/internal/firewall"
 	"cfm/internal/firewall/frag6guard"
+	"cfm/internal/firewall/guardtable"
+	"cfm/internal/firewall/icmperrguard"
 )
 
 // selfTestBackend is a stub that DOES implement firewall.SelfTester (like nftlib).
@@ -108,9 +110,9 @@ func TestFirewallSelfTest_RejectsNonGET(t *testing.T) {
 	}
 }
 
-// The CVE-2026-139281 guard's state rides the selftest on both engines, and
-// only when a guard manager runs in the process.
-func TestFirewallSelfTest_Frag6Guard(t *testing.T) {
+// The kernel-bug guards' states ride the selftest on both engines, each under
+// its own key, and only when its manager runs in the process.
+func TestFirewallSelfTest_KernelGuards(t *testing.T) {
 	get := func(be firewall.Backend) map[string]any {
 		rr := httptest.NewRecorder()
 		makeFirewallSelfTestHandler(be).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/firewall/selftest", nil))
@@ -120,23 +122,36 @@ func TestFirewallSelfTest_Frag6Guard(t *testing.T) {
 		}
 		return body
 	}
-	frag6guard.SetDefault(nil)
-	if _, has := get(&stubFirewallBackend{})["frag6_guard"]; has {
-		t.Fatal("frag6_guard reported with no manager running")
+	guards := map[string]struct {
+		g *guardtable.Guard
+		d *guardtable.Default
+	}{
+		"frag6_guard":    {frag6guard.Guard, &frag6guard.Default},
+		"icmp_err_guard": {icmperrguard.Guard, &icmperrguard.Default},
 	}
-	k := frag6guard.Ops{
-		Read: func(context.Context) (frag6guard.State, error) { return frag6guard.State{}, nil },
-		Run:  func(context.Context, string) error { return nil },
-	}
-	m := frag6guard.NewManager(k, func(string, ...any) {})
-	m.SetEnabled(true)
-	m.Check(context.Background())
-	frag6guard.SetDefault(m)
-	t.Cleanup(func() { frag6guard.SetDefault(nil) })
-	for _, be := range []firewall.Backend{&stubFirewallBackend{}, &selfTestBackend{stubFirewallBackend: &stubFirewallBackend{}}} {
-		g, ok := get(be)["frag6_guard"].(map[string]any)
-		if !ok || g["wanted"] != "on" || g["state"] != "current" {
-			t.Fatalf("frag6_guard on %T: %v", be, g)
-		}
+	for key, tc := range guards {
+		t.Run(key, func(t *testing.T) {
+			k := guardtable.Ops{
+				Read: func(context.Context) (guardtable.State, error) { return guardtable.State{}, nil },
+				Run:  func(context.Context, string) error { return nil },
+			}
+			m := tc.g.NewManager(k, func(string, ...any) {})
+			m.SetEnabled(true)
+			m.Check(context.Background())
+			tc.d.Set(m)
+			t.Cleanup(func() { tc.d.Set(nil) })
+			for _, be := range []firewall.Backend{&stubFirewallBackend{}, &selfTestBackend{stubFirewallBackend: &stubFirewallBackend{}}} {
+				body := get(be)
+				g, ok := body[key].(map[string]any)
+				if !ok || g["wanted"] != "on" || g["state"] != "current" {
+					t.Fatalf("%s on %T: %v", key, be, g)
+				}
+				for other := range guards {
+					if _, has := body[other]; has && other != key {
+						t.Fatalf("%s reported with no manager running", other)
+					}
+				}
+			}
+		})
 	}
 }

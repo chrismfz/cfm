@@ -34,6 +34,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"cfm/internal/firewall/guardtable"
 )
 
 const (
@@ -53,7 +55,7 @@ func liveRun(t *testing.T, name string, args ...string) string {
 
 func nftScript(t *testing.T, script string) {
 	t.Helper()
-	if err := RunNFT(context.Background(), script); err != nil {
+	if err := guardtable.RunNFT(context.Background(), script); err != nil {
 		t.Fatalf("nft: %v", err)
 	}
 }
@@ -85,21 +87,23 @@ func TestLiveNFTFrag6Guard(t *testing.T) {
 }
 
 func liveCycle(t *testing.T, ctx context.Context) {
-	ops := LiveOps()
-	t.Cleanup(func() { _ = RunNFT(ctx, "add table "+Family+" "+Table+"\n"+RemoveScript()) })
+	ops := Guard.LiveOps()
+	t.Cleanup(func() {
+		_ = guardtable.RunNFT(ctx, "add table "+Guard.Family+" "+Guard.Table+"\n"+Guard.RemoveScript())
+	})
 
-	st, err := ReadState(ctx)
+	st, err := Guard.ReadState(ctx)
 	if err != nil || st.TablePresent {
 		t.Fatalf("empty namespace: st=%+v err=%v", st, err)
 	}
-	if act, _, err := Ensure(ctx, ops); err != nil || act != ActionInstalled {
+	if act, _, err := Guard.Ensure(ctx, ops); err != nil || act != guardtable.ActionInstalled {
 		t.Fatalf("first ensure: act=%s err=%v", act, err)
 	}
-	st, err = ReadState(ctx)
+	st, err = Guard.ReadState(ctx)
 	if err != nil || !st.Current() {
 		t.Fatalf("after install: st=%+v err=%v\n%s", st, err, liveRun(t, "nft", "list", "ruleset"))
 	}
-	if act, _, err := Ensure(ctx, ops); err != nil || act != ActionNone {
+	if act, _, err := Guard.Ensure(ctx, ops); err != nil || act != guardtable.ActionNone {
 		t.Fatalf("a current guard must be left alone: act=%s err=%v", act, err)
 	}
 
@@ -107,52 +111,52 @@ func liveCycle(t *testing.T, ctx context.Context) {
 	// wrong priority, a deleted table.
 	for _, tc := range []struct {
 		name, breakIt string
-		want          Action
+		want          guardtable.Action
 	}{
-		{"flushed chain", "flush chain " + Family + " " + Table + " " + Chain + "\n", ActionReplaced},
-		{"untagged rule", "flush chain " + Family + " " + Table + " " + Chain + "\nadd rule " + Family + " " + Table + " " + Chain + ` ip6 nexthdr 60 exthdr frag exists counter name "` + Counter + `" drop` + "\n", ActionReplaced},
-		{"wrong priority", "delete table " + Family + " " + Table + "\ntable " + Family + " " + Table + " {\n\tcounter " + Counter + " {\n\t}\n\tchain " + Chain + " {\n\t\ttype filter hook prerouting priority -300; policy accept;\n\t\t" + ruleText + "\n\t}\n}\n", ActionReplaced},
-		{"deleted table", "delete table " + Family + " " + Table + "\n", ActionInstalled},
+		{"flushed chain", "flush chain " + Guard.Family + " " + Guard.Table + " " + Guard.Chain + "\n", guardtable.ActionReplaced},
+		{"untagged rule", "flush chain " + Guard.Family + " " + Guard.Table + " " + Guard.Chain + "\nadd rule " + Guard.Family + " " + Guard.Table + " " + Guard.Chain + ` ip6 nexthdr 60 exthdr frag exists counter name "` + Guard.Counter + `" drop` + "\n", guardtable.ActionReplaced},
+		{"wrong priority", "delete table " + Guard.Family + " " + Guard.Table + "\ntable " + Guard.Family + " " + Guard.Table + " {\n\tcounter " + Guard.Counter + " {\n\t}\n\tchain " + Guard.Chain + " {\n\t\ttype filter hook prerouting priority -300; policy accept;\n\t\t" + Guard.Rule() + "\n\t}\n}\n", guardtable.ActionReplaced},
+		{"deleted table", "delete table " + Guard.Family + " " + Guard.Table + "\n", guardtable.ActionInstalled},
 	} {
 		nftScript(t, tc.breakIt)
-		if st, _ := ReadState(ctx); st.Current() {
+		if st, _ := Guard.ReadState(ctx); st.Current() {
 			t.Fatalf("%s: still reads current after breaking it: %+v", tc.name, st)
 		}
-		if act, _, err := Ensure(ctx, ops); err != nil || act != tc.want {
+		if act, _, err := Guard.Ensure(ctx, ops); err != nil || act != tc.want {
 			t.Fatalf("%s: act=%s err=%v, want %s", tc.name, act, err, tc.want)
 		}
-		if st, err := ReadState(ctx); err != nil || !st.Current() {
+		if st, err := Guard.ReadState(ctx); err != nil || !st.Current() {
 			t.Fatalf("%s: after repair st=%+v err=%v", tc.name, st, err)
 		}
 	}
 
 	// A same-named table in another family is not the guard.
-	nftScript(t, RemoveScript()+"table inet "+Table+" {\n\tcounter "+Counter+" {\n\t}\n\tchain "+Chain+" {\n\t\ttype filter hook prerouting priority -450; policy accept;\n\t}\n}\n")
-	if st, err := ReadState(ctx); err != nil || st.TablePresent {
-		t.Fatalf("an inet table named %s read as the guard: st=%+v err=%v", Table, st, err)
+	nftScript(t, Guard.RemoveScript()+"table inet "+Guard.Table+" {\n\tcounter "+Guard.Counter+" {\n\t}\n\tchain "+Guard.Chain+" {\n\t\ttype filter hook prerouting priority -450; policy accept;\n\t}\n}\n")
+	if st, err := Guard.ReadState(ctx); err != nil || st.TablePresent {
+		t.Fatalf("an inet table named %s read as the guard: st=%+v err=%v", Guard.Table, st, err)
 	}
-	nftScript(t, "delete table inet "+Table+"\n")
-	if act, _, err := Ensure(ctx, ops); err != nil || act != ActionInstalled {
+	nftScript(t, "delete table inet "+Guard.Table+"\n")
+	if act, _, err := Guard.Ensure(ctx, ops); err != nil || act != guardtable.ActionInstalled {
 		t.Fatalf("reinstall after the family check: act=%s err=%v", act, err)
 	}
 
 	// The guard must not depend on, nor touch, inet cfm.
 	nftScript(t, "table inet cfm {\n\tchain input {\n\t\ttype filter hook input priority -50; policy accept;\n\t}\n}\n")
-	if act, _, err := Ensure(ctx, ops); err != nil || act != ActionNone {
+	if act, _, err := Guard.Ensure(ctx, ops); err != nil || act != guardtable.ActionNone {
 		t.Fatalf("with inet cfm present: act=%s err=%v", act, err)
 	}
 	nftScript(t, "delete table inet cfm\n")
-	if st, _ := ReadState(ctx); !st.Current() {
+	if st, _ := Guard.ReadState(ctx); !st.Current() {
 		t.Fatalf("deleting inet cfm took the guard with it: %+v", st)
 	}
 
-	if act, err := Remove(ctx, ops); err != nil || act != ActionRemoved {
+	if act, err := Guard.Remove(ctx, ops); err != nil || act != guardtable.ActionRemoved {
 		t.Fatalf("remove: act=%s err=%v", act, err)
 	}
-	if st, err := ReadState(ctx); err != nil || st.TablePresent {
+	if st, err := Guard.ReadState(ctx); err != nil || st.TablePresent {
 		t.Fatalf("after remove: st=%+v err=%v", st, err)
 	}
-	if act, err := Remove(ctx, ops); err != nil || act != ActionNone {
+	if act, err := Guard.Remove(ctx, ops); err != nil || act != guardtable.ActionNone {
 		t.Fatalf("second remove: act=%s err=%v", act, err)
 	}
 }
@@ -168,7 +172,9 @@ func livePackets(t *testing.T, ctx context.Context) {
 	liveRun(t, "ip", "link", "set", "fgA", "up")
 	liveRun(t, "ip", "link", "set", "fgB", "up")
 	liveRun(t, "ip", "link", "set", "lo", "up")
-	t.Cleanup(func() { _ = RunNFT(ctx, "add table "+Family+" "+Table+"\n"+RemoveScript()) })
+	t.Cleanup(func() {
+		_ = guardtable.RunNFT(ctx, "add table "+Guard.Family+" "+Guard.Table+"\n"+Guard.RemoveScript())
+	})
 
 	a, err := net.InterfaceByName("fgA")
 	if err != nil {
@@ -221,7 +227,7 @@ func livePackets(t *testing.T, ctx context.Context) {
 	}
 	drops := func(t *testing.T) uint64 {
 		t.Helper()
-		st, err := ReadState(ctx)
+		st, err := Guard.ReadState(ctx)
 		if err != nil {
 			t.Fatalf("read state: %v", err)
 		}
@@ -254,14 +260,14 @@ func livePackets(t *testing.T, ctx context.Context) {
 	// 4.18.0-553 and EL9 5.14.0-687). The drop assertions below therefore
 	// rest on the guard's counter, not on delivery.
 	nftScript(t, "table inet fgtest {\n\tchain input {\n\t\ttype filter hook input priority -50; policy accept;\n\t\tct state invalid counter\n\t}\n}\n")
-	t.Cleanup(func() { _ = RunNFT(ctx, "delete table inet fgtest\n") })
+	t.Cleanup(func() { _ = guardtable.RunNFT(ctx, "delete table inet fgtest\n") })
 	send(t, nil, true, "ct-plain")
 	if !received("ct-plain") {
 		t.Fatalf("conntrack on, guard off: an ordinary fragmented datagram was not delivered (test setup broken)")
 	}
 
-	ops := LiveOps()
-	if act, _, err := Ensure(ctx, ops); err != nil || act != ActionInstalled {
+	ops := Guard.LiveOps()
+	if act, _, err := Guard.Ensure(ctx, ops); err != nil || act != guardtable.ActionInstalled {
 		t.Fatalf("install: act=%s err=%v", act, err)
 	}
 

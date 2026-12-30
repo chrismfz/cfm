@@ -309,16 +309,16 @@ func TestClientLedger_DVCountsPages(t *testing.T) {
 
 // Through ingest: the ledger marks the client, the switches hold.
 func TestIngest_DistributedVhostReachesTheLedger(t *testing.T) {
-	oldD, oldL, oldLine := distributedVhost, clientLedger, clientLedgerLine
+	oldD, oldL, oldLine, oldFiles := distributedVhost, clientLedger, clientLedgerLine, crowdFiles
 	t.Cleanup(func() {
-		distributedVhost, clientLedger, clientLedgerLine = oldD, oldL, oldLine
+		distributedVhost, clientLedger, clientLedgerLine, crowdFiles = oldD, oldL, oldLine, oldFiles
 		ConfigureDistributedVhostShadow(true)
 	})
 	var out []string
 	clientLedgerLine = func(l string) { out = append(out, l) }
 	run := func(shadow, on bool) map[string]int32 {
 		t.Helper()
-		distributedVhost, clientLedger, out = dvWarmed(), newClientLedger(), nil
+		distributedVhost, clientLedger, crowdFiles, out = dvWarmed(), newClientLedger(), newCrowdFiles(), nil
 		ConfigureDistributedVhostShadow(on)
 		e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: shadow})
 		t0 := time.Now().Add(-time.Minute)
@@ -349,6 +349,9 @@ func TestIngest_DistributedVhostReachesTheLedger(t *testing.T) {
 		return dv
 	}
 	dv := run(true, true)
+	if h := crowdFiles.hosts["shop.gr"]; h == nil || len(h.clients) != 1 {
+		t.Error("the file loaded did not reach the crowd challenge's store")
+	}
 	if dv["192.0.2.7"] != 2 || dv[dvIP(0)] != 0 || dv[dvIP(49)] != 1 {
 		t.Errorf("dv: returning %d (want 2), first of the crowd %d (0), last %d (1)", dv["192.0.2.7"], dv[dvIP(0)], dv[dvIP(49)])
 	}

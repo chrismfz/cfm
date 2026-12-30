@@ -414,15 +414,15 @@ func TestGroupArmLines(t *testing.T) {
 	r := newGateRig(t, gateRelay, gateWinSYN)
 	now := time.Now().Truncate(time.Minute)
 	for i := 0; i < groupPreLogPerMin+7; i++ {
-		logGroupArm("group_challenge", []string{"a"}, fmt.Sprintf("10.0.%d.%d", i/250, i%250), gateHost, "/", "", "", 1, "", now)
+		logTargetedArm(groupArmLog, "group_challenge", []string{"a"}, fmt.Sprintf("10.0.%d.%d", i/250, i%250), gateHost, "/", "", "", 1, "", now)
 	}
 	if got := len(r.with("group_challenge")); got != groupPreLogPerMin {
 		t.Errorf("%d lines in a minute, want %d", got, groupPreLogPerMin)
 	}
 	now = now.Add(time.Minute)
-	logGroupArm("group_challenge", []string{"a"}, "10.9.0.1", "a.gr", "/", "", "", 1, "", now)
-	logGroupArm("group_challenge", []string{"a"}, "10.9.0.1", "b.gr", "/", "", "", 1, "", now)
-	logGroupArm("group_challenge", []string{"a"}, "10.9.0.1", "a.gr", "/", "", "", 1, "", now)
+	logTargetedArm(groupArmLog, "group_challenge", []string{"a"}, "10.9.0.1", "a.gr", "/", "", "", 1, "", now)
+	logTargetedArm(groupArmLog, "group_challenge", []string{"a"}, "10.9.0.1", "b.gr", "/", "", "", 1, "", now)
+	logTargetedArm(groupArmLog, "group_challenge", []string{"a"}, "10.9.0.1", "a.gr", "/", "", "", 1, "", now)
 	if got := len(r.with("group_challenge")) - groupPreLogPerMin; got != 2 {
 		t.Errorf("%d lines for one client on two vhosts, want 2", got)
 	}
@@ -432,7 +432,7 @@ func TestGroupArmLines(t *testing.T) {
 	if challengeGroupNotes.maxKeys < 50000 {
 		t.Errorf("note cap %d: a flood would turn its rejects into unsolicited withholds", challengeGroupNotes.maxKeys)
 	}
-	if (ChallengeSolve{Scope: "panel:2083", Src: []string{"group:a"}}).onlyGroupSrc() {
+	if (ChallengeSolve{Scope: "panel:2083", Src: []string{"group:a"}}).onlyTargetedSrc() {
 		t.Error("a panel solve read as the group challenge's")
 	}
 	if got := sortedIDs([]string{"b", "a"}); got[0] != "a" {
