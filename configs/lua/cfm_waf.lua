@@ -24,6 +24,13 @@ local util = require("cfm_waf_util")
 local det  = require("cfm_waf_detectors")
 local native_req = require("cfm_waf_native_request")
 local shd = require("cfm_shdict")
+-- compares each verdict with cfm-edge's judge; false: not on this node
+local judge = select(2, pcall(require, "cfm_waf_judge"))
+if type(judge) ~= "table" then judge = false end
+local function judge_off() -- it knows what ships
+  if judge then judge.off = "own_settings" end
+  judge = false
+end
 -- What each rule does with a hit: its mode, the modes of some of its tags, and whether its
 -- ban is held. Written from configs/cfm-waf.rules (`make waf-modes`), the one place to
 -- change them; the daemon's registry comes from the same file.
@@ -591,6 +598,7 @@ do
         end
       else
         CFG[k] = v
+        judge_off()
       end
     end
   else
@@ -853,7 +861,9 @@ local function evidence_text(v)
   v = tostring(v or ""):sub(1, EVIDENCE_MAX)
   return (v:gsub('[^\32-\126]', "?"):gsub('["\\]', "?"))
 end
+local evidence_of = {} -- this request's, logged or not: cfm_waf_judge.lua
 local function log_evidence(rule_id, host, ip, value)
+  evidence_of[#evidence_of + 1] = { rule_id, value }
   if type(value) ~= "string" or not (ngx and ngx.log and ngx.WARN) then return end
   local now = ngx.now and ngx.now() or 0
   local key = tostring(rule_id) .. "|" .. tostring(ip)
@@ -1263,7 +1273,8 @@ local function owner_hit(st, rid, kind)
   return false
 end
 -- NATIVE: cfm-edge has a twin of what stands from here to check() (modules/cfm_waf/src/judge.rs; its
--- NATIVE-WAF-DECIDE.md). Stage 1: compared in its tests, on every hit; this decides. A change here is
+-- NATIVE-WAF-DECIDE.md). Stage 2: compared in its tests and, on a node, after every check() with a hit
+-- (cfm_waf_judge.lua); this decides. A change here is
 -- one there too: in the rule's `cfm` in configs/cfm-waf.rules (its place and its reason), or in that file.
 local function check_impl(ctx, st)
   if not CFG.enabled then
@@ -1323,6 +1334,7 @@ local function check_impl(ctx, st)
   if body ~= "" then
     line, no_line = native_now()
     if line then in_body, behind = native_hits(line) end
+    st.line, st.text = line, line and parsed.line or nil
   end
 
   -- One-shot gating bools so body/upload rules don't each lower(method) again.
@@ -3357,8 +3369,13 @@ end
 -- vhost; 201's is stored regardless, so its exclusion is checked here.
 function _M.check(ctx)
   local st = {}
+  evidence_of = {}
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
+    if judge and type(ctx) == "table" then
+      st.notes = evidence_of
+      judge.after(ctx, st, hits or native_req.NONE, { rule_id, action, ttl, reason })
+    end
     return hit, reason, ttl, action, hits, rule_id
   end
   local c = type(ctx) == "table" and ctx or {}
@@ -3685,6 +3702,7 @@ function _M.set_rule(name, mode)
     return false, "invalid mode"
   end
   CFG[name] = mode
+  judge_off()
   return true
 end
 

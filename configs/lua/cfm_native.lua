@@ -275,6 +275,8 @@ function _M.stats()
   if tok and type(tab) == "table" and tab.stats then out.tables_seen = tab.stats() end
   local aok, sip = pcall(require, "cfm_selfip")
   if aok and type(sip) == "table" and sip.native_stats then out.addr_seen = sip.native_stats() end
+  local jok, jd = pcall(require, "cfm_waf_judge")
+  if jok and type(jd) == "table" and jd.native_stats then out.judge_seen = jd.native_stats() end
   local sok, sc = pcall(require, "cfm_cache")
   if sok and type(sc) == "table" and sc.stats then out.cache_seen = sc.stats() end
   return out
