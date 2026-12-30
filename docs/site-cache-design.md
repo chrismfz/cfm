@@ -1013,6 +1013,9 @@ session opened for everyone, the site's headers, or copies that end too soon. **
 (operator, 2026-12-29), not within a day of a change, and not where the owner's saves empty the pages more often than they end. "No traffic here" is no
 request at all, of any status, in a week in which the node counted. Nothing acts on any of it.
 
+**One site** (`?host=`): `causes` in its `sites` row has every reason, worded by the daemon like the step (`siteCacheCauses`), so that with the copies they
+are all its pages; `points` has the hours for the chart, bots and script-fetched parts apart. The page's card is `site-cache-site-model.js`, which words numbers and decides nothing.
+
 ### 11.3 Surfaces
 
 - **API:** `GET /api/v1/site-cache/stats[?host=]` — scope-filtered

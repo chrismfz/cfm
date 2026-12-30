@@ -253,7 +253,15 @@ func TestSiteCacheHistory(t *testing.T) {
 			t.Errorf("%q: %s", q, got)
 		}
 	}
-	if got := ask("host=other.test"); !strings.Contains(got, `"rows":[]`) {
+	if got := ask("host=other.test"); !strings.Contains(got, `"rows":[]`) || !strings.Contains(got, `"policy":""`) {
+		t.Errorf("%s", got)
+	}
+	// one site: whose policy it is, and its hours, the bots' apart
+	if got := ask("host=www.h.test"); !strings.Contains(got, `"policy":"h.test"`) ||
+		!strings.Contains(got, `"copies":3,"fetched":2,"passed":2,"bots_copies":1,"bots_fetched":1,"bytes":2500}`) {
+		t.Errorf("%s", got)
+	}
+	if got := ask(""); strings.Contains(got, `"policy"`) || strings.Contains(got, `"causes"`) || strings.Contains(got, `"points"`) {
 		t.Errorf("%s", got)
 	}
 	if got := ask("hours=721"); !strings.Contains(got, "1 to 720") {

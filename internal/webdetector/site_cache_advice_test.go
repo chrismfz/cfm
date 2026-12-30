@@ -121,6 +121,86 @@ func TestSiteCacheAdvice(t *testing.T) {
 	}
 }
 
+// Where the pages went: every page in one cause, the most first, each with a word on it.
+func TestSiteCacheCauses(t *testing.T) {
+	e := SiteCacheEntry{Host: "a.test", TrackingCookies: []string{"_x"}, AuthCookies: []string{"member_id"}}
+	if err := applySiteCachePreset(&e, "normal"); err != nil {
+		t.Fatal(err)
+	}
+	r := siteCacheOpenedRead{hours: 48, purges: 3, siteCacheOpened: siteCacheOpened{Copies: 10, Anew: 60,
+		Cookies: map[string]int{"set:woocommerce_cart_hash": 50, "auth:PHPSESSID": 20, "set:PHPSESSID": 25, "auth:wordpress_logged_in_*": 30, "set:_clck": 15,
+			"set:_x": 9, "auth:member_id": 8, "set:cmplz_*": 7, siteCacheCookieOther: 6},
+		Why: map[string]int{"vary-user-agent": 900, "waf": 5, "uncacheable/setcookie": 4, "uncacheable/cache-control": 3, "new-word": 2}}}
+	want := []struct {
+		id, step, say string
+		pages         int
+	}{
+		{"vary-user-agent", "header", ".htaccess", 900},
+		{"anew", "", "copies live 5m, and the old one 1h more. Every copy begins with one of these. In these 48 hours the owner's saves emptied the site's pages 3 times.", 60},
+		{"woocommerce_cart_hash", "", "a plugin or the theme gives it to everyone", 50},
+		{"PHPSESSID", "session", "PixelYourSite", 45},
+		{"wordpress_logged_in_*", "", "as it should be", 30},
+		{"_clck", "ignore", "can ignore it", 15},
+		{"_x", "", "ignores this cookie now", 9},
+		{"member_id", "", "list of auth cookies", 8},
+		{"cmplz_*", "", "consent banner", 7},
+		{"cookies", "", "no room to name", 6},
+		{"waf", "", "The WAF", 5},
+		{"uncacheable/setcookie", "", "one visitor's", 4},
+		{"uncacheable/cache-control", "header", "(cache-control)", 3},
+		{"new-word", "", "The edge's reason: new-word.", 2},
+	}
+	got, sum := siteCacheCauses(e, r), r.Copies
+	if len(got) != len(want) {
+		t.Fatalf("%d: %+v", len(got), got)
+	}
+	for i, c := range got {
+		w, id := want[i], c.Why
+		if c.Why == "cookie" {
+			id = c.Cookie
+		}
+		if id != w.id || c.Step != w.step || c.Pages != w.pages || !strings.Contains(c.Say, w.say) || (c.Ignore != "") != (c.Step == siteCacheStepIgnore) {
+			t.Errorf("%+v, not %+v", c, w)
+		}
+		sum += c.Pages
+	}
+	if sum != r.all() {
+		t.Errorf("%d pages of %d", sum, r.all())
+	}
+	// one cookie, sent and set, with a step for one of them alone: two causes, told apart
+	e.StrictCookies = true
+	got = siteCacheCauses(e, siteCacheOpenedRead{siteCacheOpened: siteCacheOpened{Cookies: map[string]int{"strict:foo_pref": 4, "set:foo_pref": 3, "auth:PHPSESSID": 1, "set:PHPSESSID": 1}}})
+	if len(got) != 3 || got[0].How != siteCacheCookieStrict || got[1].How != siteCacheCookieSet || got[1].Cookie != got[0].Cookie || got[2].How != "" {
+		t.Errorf("%+v", got)
+	}
+	// a cookie that CFM does not know: the entry a person may list, which a save takes; never a login's, a session's or a cart's
+	if got[0].List != "" || got[1].List != "foo_pref" || got[2].List != "" {
+		t.Errorf("%+v", got)
+	}
+	s := newTestSiteCacheStore(t)
+	s.entries["a.test"] = e
+	list := append([]string{got[1].List}, e.TrackingCookies...)
+	if _, err := s.Apply(SiteCachePatch{Host: "a.test", TrackingCookies: &list}, false); err != nil {
+		t.Error(err)
+	}
+	for _, name := range []string{"woocommerce_cart_hash", "PHPSESSID", "wordpress_logged_in_*", "my_session", "member_id", "cmplz_*", "_clck", "__Host-x", "shop_cart", "a b"} {
+		for _, c := range siteCacheCauses(e, siteCacheOpenedRead{siteCacheOpened: siteCacheOpened{Cookies: map[string]int{"set:" + name: 9}}}) {
+			if c.List != "" {
+				t.Errorf("%s may be listed: %+v", name, c)
+			}
+		}
+	}
+	wild := SiteCacheEntry{Host: "*.a.test", Micro: e.Micro}
+	for _, c := range siteCacheCauses(wild, siteCacheOpenedRead{siteCacheOpened: siteCacheOpened{Cookies: map[string]int{"set:woocommerce_recently_viewed": 1, "set:__Secure-pref": 1}, Why: map[string]int{"other": 1}}}) {
+		if strings.Contains(c.Say, "by its name") || strings.Contains(c.Say, "The edge's reason") {
+			t.Errorf("%+v", c)
+		}
+	}
+	if got := siteCacheCauses(e, siteCacheOpenedRead{}); len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+}
+
 func adviceHist(t *testing.T) *siteCacheHistStore {
 	s := &siteCacheHist
 	reset := func() {

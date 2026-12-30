@@ -20,6 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Site cache: see one site.** Type any part of its name at the top of cfm-admin's Site cache page ("enautilia" finds `e-nautilia.gr`) and one card says what the
+  cache does for it: people served a copy, the site's time and the data saved, hits and misses of people, bots and static files, a chart by the hour or the
+  day. For a site without the page cache: what it could give, or what its trial says, now with the data too. The lists stay below, and a name in any of them opens the card.
+- **Why a site's pages are not served from the cache, all of it.** Every reason with its share, the largest first, and what to do about it: a `Vary` header, a
+  cookie by name, the site's `private`, copies that ended. So far only the first one was named. A cookie of ads or statistics is ignored from there; one that CFM does
+  not know too, once you say that it is one (never a login's, a session's or a cart's). Also in `cfm webtop site-cache history <host>` and MCP
+  `site_cache_history` with `host`; `site_cache_candidates` takes a `host` too.
+
 ### Changed
 - **The WAF's verdict is cfm-edge's alone** (it has decided on the nodes since 2026-12-30): which hits count, their order, the headline, held bans, the logins'
   counts, and what a visitor who has solved a challenge gets. What is refused, challenged, logged and banned is as before. The Lua that did it (3,900 lines) is gone; the
