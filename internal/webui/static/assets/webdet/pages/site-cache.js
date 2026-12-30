@@ -9,9 +9,10 @@ import "../../shared/controller-bootstrap.js";
 import "../../shared/ui-scope.js";
 import { createWebdetApp } from "../core.js";
 import { siteCacheMixin } from "../feature-site-cache.js";
+import { siteCacheSiteMixin } from "../feature-site-cache-site.js";
 
 createWebdetApp({
   pageMode: "site-cache",
   sections: ["site_cache"],
-  mixins: [siteCacheMixin],
+  mixins: [siteCacheMixin, siteCacheSiteMixin],
 });
