@@ -164,9 +164,10 @@ There is no CLI to change a rule's mode. It stands in one place, the rule's own 
   the cart routes, 10036's `_HOOK` tags, 10042 for a logged-in visitor, 10045's `TOKEN`.
 - `hold`: a block is a 403 without a ban (`RULE_<id> = 1` in `[waf_security]` arms it on a
   node). Its hit is recorded behind every armed block.
-- `cfm`: how cfm-edge's twin of `check()` judges a hit (its `NATIVE-WAF-DECIDE.md`; since 2026-12-30). Nothing decides by it yet: it is compared
+- `cfm`: how cfm-edge's twin of `check()` judges a hit (its `NATIVE-WAF-DECIDE.md`; since 2026-12-30). By default the Lua decides, and it is compared
   with the Lua in its tests, and on the nodes after each request with a hit (`cfm_waf_judge.lua`, `[webdetector] WAF_JUDGE`;
-  `docs/edge-health.md` check U). `pos` is the rule's place: **a rule that bans goes below 5000**; from
+  `docs/edge-health.md` check U). With `WAF_JUDGE = native` it decides, in one call with the rules, and `check()` in Lua
+  runs only where it gives no verdict. `pos` is the rule's place: **a rule that bans goes below 5000**; from
   5000 stand those whose block does not (10018 and 10019 are there too: they never meet the ones that they would be behind); from 9000 those
   that are asked behind a block as well. A place is one rule's. `say` is the reason,
   where it is not the family and the tag. `not_on: installer` is for a rule on a body that stands down on the
@@ -2336,6 +2337,9 @@ not a defence.
 (18, `phase: unanswered` in cfm-edge's `NATIVE-WAF.md`, "Engine 18") says when a rule that
 acts could not be asked about a request, and why:
 
+- `JUDGE` (only with `WAF_JUDGE = native`): the judge fell over on the request. This hit stands in for the verdict, with the strongest
+  action of the rules that hit, a `block` too, whatever 614's own mode or exclude is. By default nobody is banned for it; a node that
+  arms the family or the rule (`UNREAD`, `RULE_614` in `[waf_security]`) bans for it too. `kind=waf_judge_failed` in the edge's error log;
 - `BUDGET`: the request costs more work than the engine spends on one;
 - `BODY`: its body can be read in more than one way, or not as far as the rule asks. A second
   body inside an uploaded file is 420's block already;

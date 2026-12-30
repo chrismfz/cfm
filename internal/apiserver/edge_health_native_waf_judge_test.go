@@ -33,6 +33,10 @@ func TestNativeWAFJudgeFinding(t *testing.T) {
 		{name: "switched off since", stats: `{"judge_seen":{"off":"WAF_JUDGE","since":9,"agree":64}}`, sev: "ok", text: "nothing is compared: WAF_JUDGE = lua"},
 		{name: "own settings", stats: `{"judge_seen":{"off":"own_settings"}}`, sev: "ok", text: "settings of its own"},
 		{name: "an old count", stats: fmt.Sprintf(`{"judge_seen":{"since":9,"agree":64,"at":%d}}`, now.Unix()-3*86400), sev: "ok", text: "3 days old"},
+		{name: "native", stats: fmt.Sprintf(`{"judge_seen":{"by":"native","since":9,"decided":512,"differ":3,"differ_at":%d}}`, now.Unix()-60), sev: "ok", text: "cfm-edge decides what the WAF does with a hit: 512 requests"},
+		{name: "native, some without", stats: fmt.Sprintf(`{"judge_seen":{"by":"native","since":9,"decided":512,"undecided":2,"undecided_at":%d}}`, now.Unix()-60), sev: "warn", text: "for 2 it had no verdict"},
+		{name: "native, what a comparison lacked", stats: fmt.Sprintf(`{"judge_seen":{"by":"native","since":9,"decided":512,"failed":2,"failed_at":%d}}`, now.Unix()-60), sev: "ok", text: "cfm-edge decides"},
+		{name: "native on an older one", stats: `{"judge_seen":{"by":"lua","older":true,"since":9,"agree":64}}`, sev: "warn", text: "this cfm-edge cannot decide"},
 		{name: "days ago", stats: seen(3, 90000), sev: "ok", text: "3 not"},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (st edgenative.Stats, err error) {

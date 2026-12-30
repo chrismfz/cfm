@@ -240,9 +240,9 @@ type WebdetectorBridgeConfig struct {
 	// enforce" rendering as the other panel modes; the global FPPolicy=false
 	// still kills the consult regardless of this mode.
 	PanelFPPolicyMode string
-	// WAFJudge ("compare"|"lua") mirrors [webdetector] WAF_JUDGE: whether cfm_waf_judge.lua
-	// compares the WAF's verdicts with those of cfm-edge's judge. Anything but "lua" is
-	// rendered as "compare": the comparison changes no verdict.
+	// WAFJudge ("compare"|"native"|"lua") mirrors [webdetector] WAF_JUDGE: who says what the
+	// WAF does with a hit, the edge's Lua or cfm-edge, and whether the two are compared
+	// (cfm_waf_judge.lua). Anything else is rendered as "compare", which changes no verdict.
 	WAFJudge string
 	// PostClearanceCadence enables the edge post-clearance nav-cadence shadow
 	// (cfm_pcw, Track-2 B2 — cfm.lua Step 2b). Log-only measurement, default on;
@@ -315,8 +315,9 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 		}
 	}
 	wafJudge := func(s string) string {
-		if strings.EqualFold(strings.TrimSpace(s), "lua") {
-			return "lua"
+		switch m := strings.ToLower(strings.TrimSpace(s)); m {
+		case "lua", "native":
+			return m
 		}
 		return "compare"
 	}

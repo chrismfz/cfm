@@ -92,7 +92,8 @@ local OPTS = {
     if type(val.panel_fp_policy_mode) == "string" then
       out.panel_fp_policy_mode = val.panel_fp_policy_mode
     end
-    -- [webdetector] WAF_JUDGE: "lua" compares nothing with cfm-edge's judge (cfm_waf_judge.lua)
+    -- [webdetector] WAF_JUDGE: who says what the WAF does with a hit, "compare" (the Lua, next to
+    -- cfm-edge's judge), "native" (cfm-edge) or "lua" (the Lua alone): cfm_waf_judge.lua
     if type(val.waf_judge) == "string" then
       out.waf_judge = val.waf_judge
     end

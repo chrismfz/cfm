@@ -1273,8 +1273,9 @@ local function owner_hit(st, rid, kind)
   return false
 end
 -- NATIVE: cfm-edge has a twin of what stands from here to check() (modules/cfm_waf/src/judge.rs; its
--- NATIVE-WAF-DECIDE.md). Stage 2: compared in its tests and, on a node, after every check() with a hit
--- (cfm_waf_judge.lua); this decides. A change here is
+-- NATIVE-WAF-DECIDE.md). Compared in its tests and, on a node, after every check() with a hit
+-- (cfm_waf_judge.lua). This decides, unless [webdetector] WAF_JUDGE = native (stage 3, decided() below): then the
+-- engine does, and this only where that gives no verdict. A change here is
 -- one there too: in the rule's `cfm` in configs/cfm-waf.rules (its place and its reason), or in that file.
 local function check_impl(ctx, st)
   if not CFG.enabled then
@@ -3366,7 +3367,45 @@ end
 -- rules' blocks, 201, the first one pending; the request blocks either way); with no deferred block
 -- the error goes up as before. A deferred 511 is stored only when 511 is not excluded for the
 -- vhost; 201's is stored regardless, so its exclusion is checked here.
+-- NATIVE: with [webdetector] WAF_JUDGE = native cfm-edge says the verdict (cfm_waf_decide_v1), and nothing of
+-- check_impl runs. nil: it did not, and the Lua decides.
+local cleared_of = {} -- the last verdict's hits and what they are for a client who has solved a challenge
+local function decided(ctx)
+  if not (judge and type(ctx) == "table") or ctx.self_origin or not CFG.enabled then return nil end
+  local body = ctx.body or ""
+  local line, no_line
+  if body ~= "" then line, no_line = native_now() end
+  local v = judge.decide(ctx, line and parsed.line or nil)
+  if not v then return nil end
+  if body ~= "" and not line and lower(ctx.method or "") == "post" and native_ffi() and native.loaded(nil, 0, 416) ~= 0 then
+    native_silent("body", no_line, ctx.host, ctx.uri or "")
+  end
+  evidence_of = {}
+  for _, e in ipairs(v.notes) do log_evidence(e[1], ctx.host, ctx.ip or "", e[2]) end
+  cleared_of.hits, cleared_of.v = v.hits, v.cleared
+  return v
+end
+
+-- What becomes of a verdict where the client has solved a challenge: the action, the reason, its time and rule, and whether it
+-- was a challenge. By the engine where that decided.
+function _M.after_clearance(hits, action, reason, ttl, rule_id, after_challenge, after_high_risk)
+  local c = cleared_of.v
+  if c and hits and cleared_of.hits == hits then
+    return c[2], c[1].reason, c[1].ttl, c[1].waf_rule_id, c[3]
+  end
+  local h = action == "block" and _M.cleared_headline(hits, rule_id, after_high_risk)
+  if h then reason, ttl, rule_id = h.reason, h.ttl or ttl, h.waf_rule_id end
+  local to, turned = _M.post_clearance_action(action, reason, after_challenge, after_high_risk)
+  return to, reason, ttl, rule_id, turned
+end
+
 function _M.check(ctx)
+  local v = decided(ctx)
+  if v then
+    local h = v.head
+    if not h then return false, nil, nil, nil end
+    return true, h.reason, h.ttl, h.action, v.hits, h.waf_rule_id
+  end
   local st = {}
   evidence_of = {}
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)

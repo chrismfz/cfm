@@ -74,7 +74,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
-| What is done with the WAF's hits: `check()`, its order, modes, held bans, the headline | `cfm_waf.lua`, `cfm_waf_detectors.lua` | cfm-edge `modules/cfm_waf/src/judge.rs` (its `NATIVE-WAF-DECIDE.md`) | 2, compared (`cfm_waf_judge.lua`, `WAF_JUDGE`): a change is one in both | 2026-12-30 |
+| What is done with the WAF's hits: `check()`, its order, modes, held bans, the headline | `cfm_waf.lua`, `cfm_waf_detectors.lua` | cfm-edge `modules/cfm_waf/src/judge.rs` (its `NATIVE-WAF-DECIDE.md`) | 2, compared (`cfm_waf_judge.lua`); 3 on a node with `WAF_JUDGE = native`: a change is one in both | 2026-12-30 |
 | Handing an upload to ClamAV on a site whose visitors wait (inline mode) | `cfm_clamav.lua` | with `cfm.lua` | not begun; every other upload: `0019` | 2026-12-30 |
 | The counters of rules that throttle | `cfm_rules.lua`, `cfm_ua_emergency.lua` | cfm-edge `cfm_throttle` (`NATIVE-TABLES.md`, "The throttles") | 3, the Lua is the fallback | 2026-12-29 |
 

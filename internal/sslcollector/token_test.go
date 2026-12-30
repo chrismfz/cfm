@@ -196,8 +196,8 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 		t.Fatalf("expected panel_fp_policy_mode = \"logonly\", got: %q", got)
 	}
 
-	// WAF_JUDGE: only `lua` ends the comparison, in any case; nothing said compares.
-	for mode, want := range map[string]string{"": "compare", "lua": "lua", " LUA ": "lua", "native": "compare", "compare": "compare"} {
+	// WAF_JUDGE in any case; what is not one of the three compares.
+	for mode, want := range map[string]string{"": "compare", "lua": "lua", " LUA ": "lua", "Native": "native", "on": "compare", "compare": "compare"} {
 		if err := WriteWebdetectorBridgeConfig(luaPath, WebdetectorBridgeConfig{WAFJudge: mode}, 0); err != nil {
 			t.Fatal(err)
 		}

@@ -623,7 +623,7 @@ alone, its cases by hand in cfm-edge's `modules/cfm_waf/tests`, and the Lua test
 `waf_engine_stub.lua` for the engine. `cfm_waf.lua` holds what is done with a hit: each rule's site
 (`said[<id>]` for phase `request`, `in_body[<id>]` for phase `body`), the order, modes, excludes,
 held bans and the gates only the host can answer. **It has a twin in cfm-edge since 2026-12-30** (`modules/cfm_waf/src/judge.rs`,
-which decides nothing yet; its `NATIVE-WAF-DECIDE.md`): a change to `check()` is one in the rule's `cfm` in `configs/cfm-waf.rules`
+which decides with `[webdetector] WAF_JUDGE = native`; its `NATIVE-WAF-DECIDE.md`): a change to `check()` is one in the rule's `cfm` in `configs/cfm-waf.rules`
 (its place and reason) or there, and cfm-edge's `make test-rust` compares the two, as every node does after a request with a hit
 (`cfm_waf_judge.lua`; `edge_health` `native-waf-judge`). Without the engine no rule runs; for an uploaded
 file without `cfm_body on`, few do.

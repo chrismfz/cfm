@@ -263,6 +263,22 @@ typedef struct {
   const cfm_waf_note_t *note;
 } cfm_waf_verdict_t;
 int cfm_waf_judge_v1(void *r, const cfm_waf_request_t *in, const cfm_waf_judge_t *how, cfm_waf_verdict_t *out);
+typedef struct {
+  uint32_t size, flags;
+  cfm_waf_str_t line;
+  const uint32_t *skip;
+  size_t skips;
+  cfm_waf_str_t count_as;
+  size_t wide;
+  uint32_t after_challenge, after_high_risk;
+} cfm_waf_decide_t;
+typedef struct {
+  uint32_t size, hits, notes, silents, head, cleared, cleared_head, turned, uncounted, failed;
+  const cfm_waf_ruling_t *hit;
+  const cfm_waf_note_t *note;
+  const uint32_t *silent;
+} cfm_waf_decision_t;
+int cfm_waf_decide_v1(void *r, const cfm_waf_request_t *in, const cfm_waf_decide_t *how, cfm_waf_decision_t *out);
 ]]
 
 local NONE = {}
@@ -274,7 +290,7 @@ local ready             -- the ctx that `inp` tells of
 -- what the last ask() led to, for judge(): whose it was, whether more of the body was asked
 -- about, and what the counts said
 local last = { ctx = nil, twice = false, wide = false, over = {} }
-local ffi, C_ask, C_loaded, C_rate, C_upload, C_judge, get_request, inp, out, file
+local ffi, C_ask, C_loaded, C_rate, C_upload, C_judge, C_decide, get_request, inp, out, file
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
 local addr -- cfm_tables.addr: left alone, a trusted proxy's
 
@@ -316,6 +332,8 @@ local function reach()
   C_upload = ok_u and u or nil -- engine 19
   local ok_j, j = pcall(function() return ffi.C.cfm_waf_judge_v1 end)
   C_judge = ok_j and j or nil -- engine 20
+  local ok_d, d = pcall(function() return ffi.C.cfm_waf_decide_v1 end)
+  C_decide = ok_d and d or nil -- engine 21
   return true
 end
 
@@ -546,6 +564,12 @@ end
 local ACTION = { "logonly", "challenge", "challenge_v2", "challenge_click", "block" }
 local OVER = { [501] = 1, [502] = 2, [512] = 4 }
 local how, verdict, skips
+local function skip_ids(skip) -- held by `skips` while the engine reads them
+  local ids = {}
+  for id in pairs(skip or NONE) do ids[#ids + 1] = id end
+  skips = #ids > 0 and ffi.new("uint32_t[?]", #ids, ids) or nil
+  return skips, #ids
+end
 function _M.judge(ctx, line, skip, flags)
   if not C_judge then return nil, "older" end
   if last.ctx ~= ctx then return nil, "not_asked" end
@@ -553,10 +577,7 @@ function _M.judge(ctx, line, skip, flags)
   if judge_errors >= MAX_ERRORS then return nil, "gave_up" end
   how, verdict = how or ffi.new("cfm_waf_judge_t"), verdict or ffi.new("cfm_waf_verdict_t")
   how.size, verdict.size = ffi.sizeof(how), ffi.sizeof(verdict)
-  local ids = {}
-  for id in pairs(skip or NONE) do ids[#ids + 1] = id end
-  skips = #ids > 0 and ffi.new("uint32_t[?]", #ids, ids) or nil
-  how.skip, how.skips = skips, #ids
+  how.skip, how.skips = skip_ids(skip)
   how.flags = flags + (last.twice and 8 or 0)
   give(how.line, line)
   how.over = 0
@@ -582,6 +603,62 @@ function _M.judge(ctx, line, skip, flags)
   return v
 end
 
+-- The verdict on this request, by cfm-edge alone (cfm_waf_decide_v1, engine 21): its rules, the counts, the second look
+-- and what is done with the hits, in one call. line, skip and flags as judge() has them; after_challenge and
+-- after_high_risk: "logonly" | "block", what becomes of a challenge of a client who has solved one.
+-- { hits = { { reason, ttl, action, waf_rule_id } }, head = <that one of them, or nil>, cleared = { <the headline's>, <its action>, <it was
+-- a challenge> }, notes = { { id, text } }, failed }. nil, why: no verdict. What had no answer is
+-- told to native_silent, as ask() does.
+local decide_how, decision
+local count_as -- held here, for the engine reads it: a /64 is a string that nothing else holds
+function _M.decide(ctx, line, skip, flags, after_challenge, after_high_risk)
+  if not started then
+    local ok, err = pcall(start)
+    if not ok then on, unable = false, true; failed("start", err) end
+  end
+  if not C_decide then return nil, "older" end
+  if not on then return nil, "off" end
+  if judge_errors >= MAX_ERRORS then return nil, "gave_up" end
+  ready, last.ctx = nil, nil
+  decide_how, decision = decide_how or ffi.new("cfm_waf_decide_t"), decision or ffi.new("cfm_waf_decision_t")
+  local h, o = decide_how, decision
+  h.size, o.size, h.flags = ffi.sizeof(h), ffi.sizeof(o), flags
+  h.skip, h.skips = skip_ids(skip)
+  give(h.line, line)
+  -- whom a login is counted to
+  count_as = type(ctx.ip) == "string" and ctx.ip ~= "" and det.client_key(ctx.ip) or nil
+  give(h.count_as, count_as)
+  h.wide = math.min(tonumber(CFG.body_scan_wide) or 0, det.BODY_CUT)
+  h.after_challenge = after_challenge == "block" and 5 or 1
+  h.after_high_risk = after_high_risk == "logonly" and 1 or 5
+  tell(ctx)
+  local rc = C_decide(get_request(), inp, h, o)
+  if rc ~= 0 then
+    if rc == -4 then judge_errors = judge_errors + 1 end
+    return nil, "rc=" .. tonumber(rc)
+  end
+  local v = { hits = {}, notes = {}, failed = o.failed ~= 0 }
+  for i = 0, o.hits - 1 do
+    local x = o.hit[i]
+    v.hits[i + 1] = { reason = ffi.string(x.reason.data, x.reason.len), ttl = x.ttl, action = ACTION[x.action] or "block", waf_rule_id = x.id }
+  end
+  v.head = v.hits[o.head]
+  if v.head then v.cleared = { v.hits[o.cleared_head], ACTION[o.cleared], o.turned ~= 0 } end
+  for i = 0, o.notes - 1 do
+    local x = o.note[i]
+    v.notes[i + 1] = { x.id, ffi.string(x.text.data, x.text.len) }
+  end
+  if o.silents > 0 then
+    local ids = {}
+    for i = 0, o.silents - 1 do ids[i + 1] = tonumber(o.silent[i]) end
+    silent("rules", "nr=" .. table.concat(ids, ","), ctx.host, ctx.uri)
+  end
+  for id, bit in pairs(OVER) do
+    if math.floor(o.uncounted / bit) % 2 == 1 then silent("request", "count=" .. id, ctx.host, ctx.uri) end
+  end
+  return v
+end
+
 -- clean: cfm_waf's native_clean (client bytes for a log line); silent: its native_silent.
 function _M.init(cfg, detectors, utils, native_clean, native_silent)
   CFG, det, util, clean, silent = cfg, detectors, utils, native_clean, native_silent
@@ -590,9 +667,9 @@ end
 -- tests only: stand in for the FFI. ask_fn(r, in, out) and loaded_fn(set, len, id) as the
 -- C functions, request_fn() the request, rate_fn as cfm_waf_rate_v1, upload_fn as
 -- cfm_waf_upload_v1. Starts the worker anew.
-function _M._set(ask_fn, loaded_fn, request_fn, rate_fn, upload_fn, judge_fn)
+function _M._set(ask_fn, loaded_fn, request_fn, rate_fn, upload_fn, judge_fn, decide_fn)
   ffi = require("ffi")
-  C_ask, C_loaded, get_request, C_rate, C_upload, C_judge = nil, nil, nil, rate_fn, upload_fn, judge_fn
+  C_ask, C_loaded, get_request, C_rate, C_upload, C_judge, C_decide = nil, nil, nil, rate_fn, upload_fn, judge_fn, decide_fn
   started, on, unable, errors, wide_errors, upload_errors, judge_errors = false, false, false, 0, 0, 0, 0
   if ask_fn then
     C_ask, C_loaded, get_request = ask_fn, loaded_fn, request_fn or function() return nil end

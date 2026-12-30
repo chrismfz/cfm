@@ -1757,6 +1757,8 @@ if waf_runs then
       body_facts_line = body_facts_line, -- as the variable has it, for the native engine
       skip_rule_ids = skip_rule_ids,
       critical_only = waf_critical_only or nil,
+      after_challenge = CFG.waf_after_clearance_challenge, -- cfm-edge says that verdict too
+      after_high_risk = CFG.waf_after_clearance_high_risk,
       -- Rule 10022 (CVE-2026-109618): the request declared no body length
       -- (chunked, or HTTP/2-3 without the header) and nginx will stream it to
       -- the origin without one. A body read in full first goes upstream with
@@ -1819,13 +1821,10 @@ if waf_runs then
       -- the conversion to cfm_waf so the high-risk reason classifier stays
       -- next to the WAF code that emits the reason strings.
       local converted_from_challenge = false
-      if clearance_allow and waf_action == "block" and waf and waf.cleared_headline then
-        local h = waf.cleared_headline(waf_hits, waf_rule_id, CFG.waf_after_clearance_high_risk)
-        if h then reason, ttl, waf_rule_id = h.reason, h.ttl or ttl, h.waf_rule_id end
-      end
-      if clearance_allow and waf and waf.post_clearance_action then
-        local converted, did_convert = waf.post_clearance_action(
-          waf_action, reason,
+      if clearance_allow and waf and waf.after_clearance then
+        local converted, did_convert
+        converted, reason, ttl, waf_rule_id, did_convert = waf.after_clearance(
+          waf_hits, waf_action, reason, ttl, waf_rule_id,
           CFG.waf_after_clearance_challenge,
           CFG.waf_after_clearance_high_risk)
         if did_convert then

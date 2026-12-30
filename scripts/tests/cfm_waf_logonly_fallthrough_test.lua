@@ -96,12 +96,16 @@ local function fake_waf(check_fn)
     check = check_fn,
     should_push = function() return true end,
     also_rule_ids = function() return {} end,
-    post_clearance_action = function(a) if a == "challenge" then return "logonly", true end return a, false end,
+    after_clearance = function(_, a, why, ttl, id) return a == "challenge" and "logonly" or a, why, ttl, id, a == "challenge" end,
   }
 end
 do
   local challenge = fake_waf(function() return true, "WAF_X:T", 600, "challenge", {}, 999 end)
+  local real, ctx = challenge.check, nil
+  challenge.check = function(c) ctx = c; return real(c) end
   local r = H.run{ waf_fake = challenge, clearance = true, vars = { cookie_cfm_clearance = "good" } }
+  check(ctx and (ctx.after_challenge or "") .. "/" .. (ctx.after_high_risk or "") == "logonly/block",
+        "the WAF is told what becomes of a challenge after clearance")
   check(r.ok and r.action == "logonly_pc" and r.upstream == "cfm_apache",
         "cleared challenge-tier hit converted to logonly: reported logonly_pc (" .. desc(r) .. ")")
 
