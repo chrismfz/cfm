@@ -56,7 +56,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The edge's Lua reads no form any more: cfm-edge does, for every rule and for the log** (`edge-native/0017-php-field-reader`). Two readers that had to
   agree with PHP and with each other are one. The reasons of upload rules, WordPress's and WP All Import's exceptions and the form column of the log are
   as before. **Needs the cfm-edge released with it: upgrade cfm-edge first.** On an older one a photo in WordPress's library may be refused by chance,
-  WP All Import's upload is refused, and form abuse is not counted.
+  WP All Import's upload is refused, and the form-abuse counts are wrong (WooCommerce's account page and AJAX forms are missing, a password reset
+  counts twice).
 - **The edge's Lua no longer scans a long body a second time.** What a body over 32 KB holds is said by cfm-edge, for every body and whole, in
   `body_facts.log`; the Lua's own scan cost as much as the WAF's check of such a body and in a week on the 8 nodes named nothing more than `<?=` by chance and words inside zip files (ClamAV reads those, where it is on). The
   `kind=markers`, `kind=parts` and `kind=prof` lines are gone from the edge's error log (`kind=bodies` and `kind=timing` stay); `body_prof` and

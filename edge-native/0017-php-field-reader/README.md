@@ -6,7 +6,7 @@
 |---|---|
 | `cfm_waf_detectors.lua` | `configs/lua/cfm_waf_detectors.lua`, whole. Gone from it: the reader (`php_request_fields` and what it calls), what rules 333 and 415 let go (`is_wp_all_import_upload`, WordPress's half of `upload_chance_let_go`) and the names of files (`upload_hit_words`) |
 | `fragments.lua` | who asked it: `log-cfm.lua`, `cfm_waf_native_request.lua`, `cfm_waf.lua` |
-| `tests/` | its tests from `scripts/tests/`, `cfm_waf_native_test.lua` and `cfm_waf_php_object_injection_test.lua` as they were (they live on without the cases of WordPress and WP All Import), the script that compared the reader with a real PHP and what that recorded |
+| `tests/` | its tests from `scripts/tests/`, `cfm_waf_native_test.lua`, `cfm_waf_php_object_injection_test.lua` and `cfm_log_form_test.lua` as they were (they live on, without the cases of WordPress and WP All Import and with a stand-in for the engine), the cases that `cfm_waf_dup_header_test.lua` and `cfm_waf_request_cost_test.lua` lost (`dropped_cases.lua`), the script that compared the reader with a real PHP and what that recorded |
 
 ## What it did
 
@@ -39,12 +39,15 @@ cfm-edge's tests hold the engine to a frozen copy of this Lua (`tests/frozen_fie
 
 **Changed:**
 
-- a control byte in a file's name is a `.` in the log's reason;
+- the `_wpnonce` field of WordPress's older upload page is asked for in lowercase, as WordPress reads it;
+- a control byte in a file's name is a `.` in the log's reason, and the name is the one the engine refused, as it read it: of
+  `filename="a.jpg"; filename*=UTF-8''b.php` the second alone, of an unquoted `b.php;.jpg` up to the `;`;
 - more than one `X-WP-Nonce` line: each has to be one. A body whose parts stand inside one another is no WordPress upload;
 - a POST to a shop's `/soap/…` page is read by the edge where the word `services` stands anywhere in the query, not only as a field's name.
 
 **On an older cfm-edge** (before engine 19) nothing fails, and four things are missing: a photo in WordPress's library may meet 415 by chance, WP All
-Import's upload is refused by 333, a reason names no file, and the form column says `b=0` (unknown), so form abuse is not counted.
+Import's upload is refused by 333, a reason names no file, and the form column says `b=0` (unknown): WooCommerce's account page and AJAX forms are not
+counted then, and the second step of a password reset counts as one more.
 
 **Kept in Lua:** `query_without_field` (the redirect of rule 530 takes `add-to-cart` out of the query) with the two small functions it needs, and
 Roundcube's upload page (`roundcube_upload`), which is known by its host.
@@ -60,7 +63,7 @@ To put it back in a release:
    native_req.wordpress_media(ctx)` becomes `det.upload_chance_let_go(body, headers, raw_uri, args, ctx.host)`.
 3. `configs/lua/cfm_waf_native_request.lua`: `[333]` as there. The rest may stay: nobody calls it.
 4. `configs/lua/log-cfm.lua`: the three pieces, in the place of `FORM_NAMES` / `FORM_ASK`, `form_names` and what `form_field` does with them.
-5. The tests, the two that live on over those that are there, and out with `form_fields_stub.lua` in `cfm_log_form_test.lua`.
+5. The tests, the three that live on over those that are there.
 
 ## Tests
 

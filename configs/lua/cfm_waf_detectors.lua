@@ -98,7 +98,7 @@ function _M.magento_soap_call(uri, args)
   if not args or args == "" or not uri or not uri:find("[Ss][Oo][Aa][Pp]") then return false end
   local p = lower(uri):gsub("/+", "/")
   if not (p:find("/soap/?$") or p:find("/soap/", 1, true)) then return false end
-  return has(_form_unescape(args), "services")
+  return has(lower(_form_unescape(args)), "services")
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
