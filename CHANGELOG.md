@@ -30,6 +30,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the daemon is back, each counted in the time it is from. **Needs the next cfm-edge release**: the packages refuse an older one next to
   this CFM, so upgrade both together. `log-cfm.lua` is gone (`edge-native/0018-log-line`).
 - **`edge_health` `native-log`** says whether the lines reach the daemon: critical when they do not, a warning when some were lost in the last day.
+- **`cfm-waf.rules` says of each rule where it stands and how its reason reads** (`cfm`), for the day cfm-edge decides on a hit itself. Nothing
+  reads it on a node yet: what is refused, challenged or banned is as before.
 
 ### Fixed
 - **The edge's error log no longer fills with `using uninitialized "cfm_micro_why" variable`**, thousands a day since 2026-12-29, most
