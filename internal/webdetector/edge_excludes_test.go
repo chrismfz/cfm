@@ -5,9 +5,12 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -203,8 +206,8 @@ func TestEdgeExcludesRows(t *testing.T) {
 
 func TestEdgeExcludesWrites(t *testing.T) {
 	path := filepath.Join(t.TempDir(), edgeExcludesFile)
-	edgeExcludes = edgePolicyState{}
-	t.Cleanup(func() { edgeExcludes = edgePolicyState{} })
+	edgeExcludes = edgeExcludesState{}
+	t.Cleanup(func() { edgeExcludes = edgeExcludesState{} })
 	s := newWAFExcludeStore("")
 	b := NewNginxBridge("/tmp/edge-excludes-test.sock", "tok", time.Minute, time.Minute)
 	b.ListWAFExcludes = s.List
@@ -241,4 +244,167 @@ func TestEdgeExcludesWrites(t *testing.T) {
 	now = now.Add(62 * time.Second)
 	expect("a minute later", 3, 62, "end 0\n")
 	expect("and not again", 3, 62, "end 0\n")
+}
+
+// An engine's own list, by its API, to the file and to the edge's Lua: every link between them.
+func TestEdgeExcludes_ThroughTheEngine(t *testing.T) {
+	t.Cleanup(SetDefaultDirsForTest(t.TempDir()))
+	edgeExcludes = edgeExcludesState{}
+	wanted := edgeTablesWanted
+	edgeTablesWanted = func() bool { return true }
+	t.Cleanup(func() { edgeTablesWanted = wanted; edgeExcludes = edgeExcludesState{} })
+	dir := t.TempDir()
+	path := filepath.Join(dir, "w.json")
+	engine := func() *Engine {
+		return NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, WAFExcludeStorePath: path, OpenRestySock: filepath.Join(dir, "b.sock"), OpenRestyToken: "tok"})
+	}
+	call := func(h http.HandlerFunc, r *http.Request) (int, string) {
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w.Code, w.Body.String()
+	}
+	expect := func(what string, code int, text string) func(int, string) {
+		return func(gotCode int, got string) {
+			t.Helper()
+			if gotCode != code || !strings.Contains(got, text) {
+				t.Errorf("%s: %d %s", what, gotCode, got)
+			}
+		}
+	}
+	const add, remove = "/api/v1/waf/exclude/add?", "/api/v1/waf/exclude/remove?"
+
+	// a list that cannot be read: nothing is written for the edge, nothing changes
+	if err := os.WriteFile(path, []byte("[{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := engine()
+	if e.nginxBridge == nil {
+		t.Fatal("no bridge")
+	}
+	file := defaultStatePath(edgeExcludesFile)
+	if e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now()); fileExists(file) {
+		t.Error("a list that is not known was written")
+	}
+	if unread, err := WAFExcludesTrouble(); !unread || err == nil {
+		t.Errorf("trouble: %v %v", unread, err)
+	}
+	expect("an add", 503, "cannot be read")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=a.gr")))
+	expect("a remove", 503, "cannot be read")(call(e.handleWAFExcludeRemove, adminReq("POST", remove+"type=host&value=a.gr")))
+	if err := os.WriteFile(path, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// repaired: what is added is in the file, and the edge's Lua is told its number
+	e = engine()
+	expect("one", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=a.gr")))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); e.nginxBridge.runEdgeExcludes(ctx) }()
+	for range 100 {
+		if fileExists(file) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	b, _ := os.ReadFile(file)
+	seq, _, rows, err := edgePolicyDecode(edgeExcludesMagic, b)
+	if err != nil || string(rows) != "e host all 0 0 0 0 0 a.gr\nend 1\n" {
+		t.Fatalf("%q %v", rows, err)
+	}
+	ask := func() (int, string) {
+		r := httptest.NewRequest(http.MethodGet, "/nginx/waf/excludes?client=1", nil)
+		r.Header.Set("X-CFM-Token", "tok")
+		return call(e.nginxBridge.handleWAFExcludes, r)
+	}
+	expect("its number", 200, fmt.Sprintf(`"seq":%d`, seq))(ask())
+	expect("another", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=b.gr")))
+	expect("a list that is not in the file yet", 200, `"seq":0`)(ask())
+	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now())
+	expect("and now it is", 200, fmt.Sprintf(`"seq":%d`, seq+1))(ask())
+
+	// what does not fit, and in whose words
+	expect("a value of two lines is one", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=path&value=/x%0Aend%200")))
+	expect("a long one", 400, "longer than 1024")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=path&value=/"+strings.Repeat("x", 1100))))
+	for i := range wafExcludeOwnersMax {
+		e.wafExcludes.entries[fmt.Sprint(i)] = excludeEntry{Type: "path", Value: fmt.Sprint("/", i), By: excludeByScoped, ScopeHosts: []string{"other.gr"}}
+	}
+	expect("a site owner's", 429, "ask the administrator")(call(e.handleWAFExcludeAdd, scopedReq("POST", add+"type=host&value=t1.gr", "t1.gr")))
+	expect("the operator's", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=c.gr")))
+	clear(e.wafExcludes.entries)
+
+	// a change that is not saved says so, survives a config reload and is saved by the loop
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	expect("not saved", 500, "not a directory")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=d.gr")))
+	_, text := call(e.handleWAFExcludeAdd, scopedReq("POST", add+"type=host&value=t1.gr", "t1.gr"))
+	if !strings.Contains(text, "could not be saved") || strings.Contains(text, "directory") {
+		t.Errorf("a site owner's, not saved: %s", text)
+	}
+	e = engine()
+	if all, _ := e.wafExcludes.MatchWAFRules("d.gr", "/"); !all {
+		t.Error("a config reload lost it")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now().Add(11*time.Second))
+	if _, err := WAFExcludesTrouble(); err != nil {
+		t.Errorf("not saved again: %v", err)
+	}
+	if saved, _ := os.ReadFile(path); !bytes.Contains(saved, []byte("d.gr")) {
+		t.Errorf("in the file: %s", saved)
+	}
+}
+
+// The file is renewed after a clock that was ahead, and in the spare too.
+func TestEdgeExcludes_ClockAndSpare(t *testing.T) {
+	dir := t.TempDir()
+	path, old := filepath.Join(dir, "lib", edgeExcludesFile), edgeExcludesSpare
+	edgeExcludesSpare = filepath.Join(dir, "spare")
+	edgeExcludes = edgeExcludesState{}
+	t.Cleanup(func() { edgeExcludesSpare = old; edgeExcludes = edgeExcludesState{} })
+	b := NewNginxBridge("/tmp/edge-excludes-test.sock", "tok", time.Minute, time.Minute)
+	b.ListWAFExcludes = func() []excludeEntry { return nil }
+	now := time.Unix(1_800_000_000, 0)
+	at := func(why string, ok bool, want int64) {
+		t.Helper()
+		if b.writeEdgeExcludes(context.Background(), path, now) != ok {
+			t.Errorf("%s: written: %v", why, !ok)
+		}
+		if _, written, err := edgeExcludesKind().newest(path); err != nil || written != want {
+			t.Errorf("%s: %d, %v", why, written-now.Unix(), err)
+		}
+	}
+	at("no place for it", false, now.Unix())
+	now = now.Add(61 * time.Second)
+	at("the spare is renewed", false, now.Unix())
+	if err := os.Mkdir(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at("back in its place", true, now.Unix()+1)
+	now = now.Add(-24 * time.Hour)
+	at("the clock went back", true, now.Unix())
+	now = now.Add(61 * time.Second)
+	at("and goes on", true, now.Unix())
+}
+
+// CFM's edge config gives cfm-edge this file, and its spare.
+func TestEdgeExcludes_Config(t *testing.T) {
+	b, err := os.ReadFile("../../configs/cfm-edge.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`(?m)^    cfm_waf_excludes /var/lib/cfm/` + regexp.QuoteMeta(edgeExcludesFile) + ` spare=/run/cfm/` + regexp.QuoteMeta(edgeExcludesFile) + ` max=2m;$`)
+	if len(re.FindAll(b, -1)) != 1 {
+		t.Error("no cfm_waf_excludes line, or not one")
+	}
 }

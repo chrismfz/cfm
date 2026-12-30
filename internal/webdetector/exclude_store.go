@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -86,9 +87,13 @@ type excludeStore struct {
 	waf bool
 	// unread: why the file that is there could not be read. Nothing is saved over it.
 	unread error
-	// unsaved: why the last change is not in the file.
+	// unsaved: why the last change is not in the file (SaveAgain).
 	unsaved error
+	// version is another number after every change, and of every store (the WAF's).
+	version atomic.Uint64
 }
+
+var excludeVersions atomic.Uint64
 
 type compiledExcludeEntry struct {
 	Type    string
@@ -129,10 +134,41 @@ func newExcludeStore(path string) *excludeStore {
 }
 
 // newWAFExcludeStore is the WAF's store.
-func newWAFExcludeStore(path string) *excludeStore {
+func newWAFExcludeStore(path string) *excludeStore { return nextWAFExcludeStore(path, nil) }
+
+// nextWAFExcludeStore is the store of a new engine. A change that prev, the last engine's, could not save is not
+// in the file: it is taken over from prev, or a config reload would undo it.
+func nextWAFExcludeStore(path string, prev *excludeStore) *excludeStore {
 	s := &excludeStore{path: strings.TrimSpace(path), entries: make(map[string]excludeEntry), waf: true}
-	s.load()
+	if prev != nil && prev.path == s.path {
+		prev.mu.RLock()
+		if prev.unsaved != nil && prev.unread == nil {
+			s.unsaved, s.entries = prev.unsaved, maps.Clone(prev.entries)
+		}
+		prev.mu.RUnlock()
+	}
+	if s.unsaved != nil {
+		s.rebuildCompiledLocked()
+		s.SaveAgain()
+	} else {
+		s.load()
+	}
 	return s
+}
+
+// SaveAgain saves what could not be saved.
+func (s *excludeStore) SaveAgain() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unsaved != nil && s.saveLocked() == nil {
+		logging.Logf("[exclude] %s is saved again", s.path)
+	}
+}
+
+// Version: another number means that the list may be another one. It takes the expired entries out first.
+func (s *excludeStore) Version() uint64 {
+	s.PurgeExpired()
+	return s.version.Load()
 }
 
 // Trouble says why the list on disk is not the one in force: it could not be read, or the last change
@@ -256,13 +292,14 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	}
 	k := s.key(t, v, scopeHosts, ruleIDs) + excludeClientKey(countries, asns)
 	now := time.Now()
-	if _, exists := s.entries[k]; s.waf && !exists && len(s.entries) >= wafExcludeMax {
+	if s.waf && s.roomLocked(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, By: opt.By, CountryIn: countries, ASNIn: asns}) != nil {
 		return false
 	}
 	if old, exists := s.entries[k]; exists && !old.expired(now.Unix()) {
 		renew := old.ExpiresUnix > 0 && opt.ExpiresUnix > 0 && old.By == opt.By && old.KeepCritical == opt.KeepCritical
 		if !renew {
-			return false
+			// (asked again because it could not be saved: then this saves it)
+			return s.unsaved != nil && s.saveLocked() == nil
 		}
 	}
 	s.entries[k] = excludeEntry{
@@ -273,6 +310,38 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	s.rebuildCompiledLocked()
 	_ = s.saveLocked()
 	return true
+}
+
+// Room says why one more entry like e does not fit; nil: it does, or it is there already. The operator always has
+// some room that site owners cannot take.
+func (s *excludeStore) Room(e excludeEntry) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.roomLocked(e)
+}
+
+func (s *excludeStore) roomLocked(e excludeEntry) error {
+	if _, there := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]; there {
+		return nil
+	}
+	most, bytes := wafExcludeMax, edgeExcludesMaxBytes
+	if e.By != "" {
+		most, bytes = wafExcludeOwnersMax, edgeExcludesMaxBytes/4*3
+	}
+	n, size := 1, len(edgeExcludesRow(e))
+	for _, o := range s.entries {
+		if e.By == "" || o.By != "" {
+			n++
+		}
+		size += len(edgeExcludesRow(o))
+	}
+	if n <= most && size <= bytes {
+		return nil
+	}
+	if e.By != "" {
+		return errors.New("no more WAF excludes fit on this server; remove one of yours, or ask the administrator")
+	}
+	return fmt.Errorf("this server takes %d WAF excludes, and %d KB of them for the edge; remove some first", wafExcludeMax, edgeExcludesMaxBytes>>10)
 }
 
 func (s *excludeStore) Remove(t, v string, scope map[string]struct{}) bool {
@@ -951,6 +1020,7 @@ func (s *excludeStore) load() {
 }
 
 func (s *excludeStore) rebuildCompiledLocked() {
+	s.version.Store(excludeVersions.Add(1))
 	challenge := make([]compiledExcludeEntry, 0, len(s.entries))
 	waf := make([]compiledExcludeEntry, 0, len(s.entries))
 	pathEntries := make([]compiledExcludeEntry, 0, len(s.entries))
@@ -1072,11 +1142,12 @@ func (s *excludeStore) saveLocked() error {
 	if s.unread != nil {
 		return s.unread
 	}
-	s.unsaved = s.writeLocked()
-	if s.unsaved != nil {
-		logging.Logf("[exclude] %s could not be saved, the last change holds until the daemon ends: %v", s.path, s.unsaved)
+	err := s.writeLocked()
+	if err != nil && (s.unsaved == nil || s.unsaved.Error() != err.Error()) {
+		logging.Logf("[exclude] %s could not be saved, the last change holds until the daemon ends: %v", s.path, err)
 	}
-	return s.unsaved
+	s.unsaved = err
+	return err
 }
 
 func (s *excludeStore) writeLocked() error {

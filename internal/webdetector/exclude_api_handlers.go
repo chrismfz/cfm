@@ -537,10 +537,11 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if !e.wafExcludeWritable(w, typ, value, scope, ruleIDs) {
+	opt := excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns}
+	if !e.wafExcludeWritable(w, typ, value, scope, ruleIDs, opt) {
 		return
 	}
-	if ok := e.WAFExcludeAddEntry(typ, value, scope, ruleIDs, excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns}); !ok {
+	if ok := e.WAFExcludeAddEntry(typ, value, scope, ruleIDs, opt); !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to add exclude (invalid or exists)"})
 		return
 	}
@@ -555,24 +556,34 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 // wafExcludeWritable answers itself, and false, where the WAF's list takes no such entry.
-func (e *Engine) wafExcludeWritable(w http.ResponseWriter, typ, value string, scope map[string]struct{}, ruleIDs []int) bool {
+func (e *Engine) wafExcludeWritable(w http.ResponseWriter, typ, value string, scope map[string]struct{}, ruleIDs []int, opt excludeOpts) bool {
 	if e == nil || e.wafExcludes == nil {
 		return true // the add says it
 	}
-	if e.wafExcludes.Unread() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the list of WAF excludes on this server cannot be read, and takes no new entry until it is repaired"})
+	if !e.wafExcludesKnown(w) {
 		return false
 	}
 	typ, value, _ = e.wafExcludes.normalize(typ, value)
-	if err := wafExcludeProblem(excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope)}); err != nil {
+	countries, asns, _ := normalizeExcludeClient(opt.CountryIn, opt.ASNIn)
+	x := excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope), RuleIDs: normalizeRuleIDs(ruleIDs), By: opt.By, CountryIn: countries, ASNIn: asns}
+	if err := wafExcludeProblem(x); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return false
 	}
-	if _, there := e.wafExcludes.Get(typ, value, scope, ruleIDs); !there && len(e.wafExcludes.List()) >= wafExcludeMax {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "this server has as many WAF excludes as it takes; remove one first"})
+	if err := e.wafExcludes.Room(x); err != nil {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 		return false
 	}
 	return true
+}
+
+// wafExcludesKnown answers itself, and false, where the daemon could not read its list.
+func (e *Engine) wafExcludesKnown(w http.ResponseWriter) bool {
+	if !e.wafExcludes.Unread() {
+		return true
+	}
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the list of WAF excludes on this server cannot be read, and is not changed until it is repaired"})
+	return false
 }
 
 // wafExcludeSaved answers itself, and false, where the change just made is not in the file.
@@ -581,9 +592,9 @@ func (e *Engine) wafExcludeSaved(w http.ResponseWriter, admin bool) bool {
 	if err == nil {
 		return true
 	}
-	msg := "done, but it could not be saved, and a restart undoes it"
+	msg := "done, but it could not be saved yet: it is tried again, and lost if the server's daemon ends before that"
 	if admin {
-		msg += ": " + err.Error()
+		msg += " (" + err.Error() + ")"
 	}
 	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": msg})
 	return false
@@ -683,7 +694,7 @@ func (e *Engine) scopedWAFExcludeAdd(w http.ResponseWriter, r *http.Request, typ
 			return
 		}
 	}
-	if !e.wafExcludeWritable(w, typ, value, scope, ruleIDs) {
+	if !e.wafExcludeWritable(w, typ, value, scope, ruleIDs, opt) {
 		return
 	}
 	if ok := e.WAFExcludeAddEntry(typ, value, scope, ruleIDs, opt); !ok {
@@ -756,6 +767,9 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 	}
 	if e == nil || e.wafExcludes == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to remove exclude (invalid or not found)"})
+		return
+	}
+	if !e.wafExcludesKnown(w) {
 		return
 	}
 	if !admin && path {

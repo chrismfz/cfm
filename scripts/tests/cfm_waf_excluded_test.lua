@@ -1,5 +1,5 @@
 -- cfm_waf_excluded: cfm-edge's answer to what is excluded from the WAF, as ask() hands it on, and the comparison
--- with the Lua's (cfm_waf_excl), which decides: what is counted, and that a difference counts only when it stands.
+-- with the Lua's (cfm_waf_excl), which decides: what is counted, and that only answers from the same list are compared.
 package.path = "configs/lua/?.lua;" .. package.path
 local fails = 0
 local function eq(name, got, want)
@@ -21,10 +21,11 @@ package.loaded["resty.core.base"] = { get_request = function() return nil end }
 local ffi = require("ffi")
 local x = require("cfm_waf_excluded")
 
-local say, told, asks = nil, nil, 0
+local say, told, seq = nil, nil, 7
 local fake = { cfm_waf_excluded_v1 = function(_, inp, out)
-  asks = asks + 1
   told = { flags = inp.flags, host = ffi.string(inp.host.data, inp.host.len), uri = ffi.string(inp.uri.data, inp.uri.len), sizes = inp.size == ffi.sizeof(inp) and out.size == ffi.sizeof(out) }
+  out.seq = seq
+  if say == "raise" then error("on purpose") end
   if type(say) == "number" then return say end
   out.critical, out.n = say.critical and 1 or 0, #say
   for i, id in ipairs(say) do out.ids[i - 1] = id end
@@ -51,12 +52,12 @@ say = {}
 all, skip, critical = x.ask("a.gr", "/")
 eq("nothing", tostring(all) .. tostring(skip) .. tostring(critical), "falsenilfalse")
 say = 1
-eq("the whole WAF", x.ask("a.gr", "/"), true)
+eq("the whole WAF, and of which list", tostring(x.ask("a.gr", "/")) .. select(4, x.ask("a.gr", "/")), "true7")
 say = -1
 eq("not reported", x.ask("a.gr", "/"), nil)
 
 -- the same: counted by what it was
-local function compare(a, s, c, uri) x.compare("a.gr", uri or "/x", false, a, s, c) end
+local function compare(a, s, c, of) x.compare("a.gr", "/x", false, a, s, c, of == nil and 7 or of or nil) end
 say = 1; compare(true)
 say = { 402 }; compare(false, { [402] = true }, false)
 say = { 402, critical = true }; compare(false, { [402] = true }, true)
@@ -64,35 +65,32 @@ say = { critical = true }; compare(false, nil, true)
 say = {}
 for _ = 1, 130 do compare(false, nil, false) end
 local s = x.stats()
-eq("the same", ("%d %d %d %d %d %d"):format(s.all, s.rules, s.critical, s.neither, s.once, s.differ), "1 1 2 128 0 0")
+eq("the same", ("%d %d %d %d %d %d"):format(s.all, s.rules, s.critical, s.neither, s.behind, s.differ), "1 1 2 128 0 0")
 say = -1; compare(false, nil, false)
 eq("no answer", x.stats().none, 1)
 
--- a difference: the Lua is behind for some seconds
+-- not the same list: the Lua is behind for some seconds, or has none
 say = { 402 }
+for _ = 1, 32 do
+  compare(false, nil, false, 6)
+  compare(false, nil, false, false)
+end
+eq("nothing to compare", x.stats().behind .. "/" .. x.stats().differ, "64/0")
+compare(false, nil, false, 0)
+eq("nor with a list that the daemon has not written yet", x.stats().differ, 0)
+
+-- the same list, and another answer: a difference at once, on any request, as many as there are
 compare(false, nil, false)
-clock = clock + 10
-compare(false, nil, false)
-eq("seen once, and not yet a difference", x.stats().once .. "/" .. x.stats().differ, "1/0")
-compare(false, { [402] = true }, false) -- it caught up
-clock = clock + 20
-compare(false, nil, false)
-eq("begun anew", x.stats().once .. "/" .. x.stats().differ, "2/0")
-clock = clock + 25
-compare(false, nil, false)
-eq("it stands", x.stats().differ .. "/" .. x.stats().differ_at, "1/1055")
+eq("it counts", x.stats().differ .. "/" .. x.stats().differ_at, "1/1000")
 eq("a line in the log", logged[1], "[cfm_waf] kind=waf_excludes_differ lua=neither native=402 host=a.gr uri=/x (one line per 300 s; the Lua decides)")
-compare(false, nil, false)
+for i = 1, 1000 do x.compare("a.gr", "/" .. i, false, false, nil, false, 7) end
+eq("each of them", x.stats().differ, 1001)
 eq("one line", #logged, 1)
-clock = clock + 400
-compare(false, nil, false)
-eq("one long gone begins anew", x.stats().once, 3)
--- another path meanwhile is its own
-compare(false, nil, false, "/y")
-eq("by request", x.stats().once, 4)
--- a sender with ever new paths does not grow it
-for i = 1, 1000 do compare(false, nil, false, "/" .. i) end
-eq("no end", x.stats().once, 1004)
+
+-- it never raises, and says that it did
+say = "raise"
+eq("no error comes out", pcall(x.compare, "a.gr", "/", false, false, nil, false, 7), true)
+eq("and it is counted", x.stats().failed, 1)
 
 if fails > 0 then os.exit(1) end
 print("ok: cfm-edge's answer to what is excluded, and its comparison with the Lua's")

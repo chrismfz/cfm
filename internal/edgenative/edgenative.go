@@ -363,11 +363,12 @@ type ExcludesSeen struct {
 	All      int64 `json:"all"`
 	Critical int64 `json:"critical"`
 	Rules    int64 `json:"rules"`
-	Once     int64 `json:"once"` // a difference seen the first time: the Lua is up to 10 s behind
+	Behind   int64 `json:"behind"` // not compared: the two did not have the same list just then
 	Differ   int64 `json:"differ"`
 	DifferAt int64 `json:"differ_at"`
 	None     int64 `json:"none"` // cfm-edge said nothing
 	NoneAt   int64 `json:"none_at"`
+	Failed   int64 `json:"failed"` // the comparison itself raised
 }
 
 // Uploads is what cfm-edge could not hand the daemon for its ClamAV scan since the edge's start.

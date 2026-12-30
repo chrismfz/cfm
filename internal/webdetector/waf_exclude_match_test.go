@@ -111,21 +111,49 @@ func TestWAFExcludeLimits(t *testing.T) {
 		}
 	}
 	for name, e := range map[string]excludeEntry{
-		"a path on a thousand sites": {Type: "path", Value: "/x", ScopeHosts: scopeMapToHosts(account)},
-		"a long value":               {Type: "path", Value: "/" + strings.Repeat("x", wafExcludeValueMax)},
-		"no UTF-8":                   {Type: "path", Value: "/caf\xe9"},
-		"a scope of two lines":       {Type: "path", Value: "/x", ScopeHosts: []string{"a.gr\nend 0"}},
-		"a set in the scope":         {Type: "path", Value: "/x", ScopeHosts: []string{"a[bc].gr"}},
+		"a path on too many sites": {Type: "path", Value: "/x", ScopeHosts: append(scopeMapToHosts(account), "one-more.gr")},
+		"a long value":             {Type: "path", Value: "/" + strings.Repeat("x", wafExcludeValueMax)},
+		"no UTF-8":                 {Type: "path", Value: "/caf\xe9"},
+		"a scope of two lines":     {Type: "path", Value: "/x", ScopeHosts: []string{"a.gr\nend 0"}},
+		"a set in the scope":       {Type: "path", Value: "/x", ScopeHosts: []string{"a[bc].gr"}},
 	} {
 		if wafExcludeProblem(e) == nil || s.Add(e.Type, e.Value, map[string]struct{}{strings.Join(e.ScopeHosts, "\x00"): {}}) && len(e.ScopeHosts) == 1 {
 			t.Errorf("%s: taken", name)
 		}
 	}
-	for i := len(s.List()); i < wafExcludeMax; i++ {
-		s.entries[fmt.Sprint(i)] = excludeEntry{Type: "path", Value: fmt.Sprint("/", i)}
+	// the site owners' share, and the operator's room behind it
+	s = newWAFExcludeStore("")
+	fill := func(by string, n int) {
+		for i := range n {
+			s.entries[fmt.Sprint(by, i)] = excludeEntry{Type: "path", Value: fmt.Sprint("/", by, i), By: by}
+		}
 	}
+	owners := excludeOpts{By: excludeByScoped}
+	fill(excludeByScoped, wafExcludeOwnersMax)
+	if s.AddEntry("path", "/x", nil, []int{402}, owners) {
+		t.Error("one more site owner's than a server takes")
+	}
+	if !s.Add("path", "/operator", nil) {
+		t.Error("the operator has no room")
+	}
+	fill("", wafExcludeMax)
 	if s.Add("path", "/one-more", nil) {
 		t.Error("one more than a server takes")
+	}
+	// and in bytes
+	s = newWAFExcludeStore("")
+	added := 0
+	for i := range 200 {
+		if s.AddEntry("path", fmt.Sprint("/", i), account, []int{402}, owners) {
+			added++
+		}
+	}
+	rows, left := edgeExcludesRows(s.List())
+	if added < 40 || added == 200 || len(rows) > edgeExcludesMaxBytes/4*3+20 || left != nil {
+		t.Errorf("%d added, %d bytes, left out: %d", added, len(rows), len(left))
+	}
+	if !s.Add("path", "/operator", account) {
+		t.Error("the operator has no room")
 	}
 }
 
@@ -168,5 +196,49 @@ func TestWAFExcludeStore_NoRuleLeft(t *testing.T) {
 	}
 	if len(s.List()) != 2 {
 		t.Errorf("%v", s.List())
+	}
+}
+
+// A change that cannot be saved is in force, is taken over by the next engine (a config reload), and is saved when it can be.
+func TestWAFExcludeStore_SavedLater(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "lib")
+	path := filepath.Join(dir, "waf.json")
+	s := newWAFExcludeStore(path)
+	if !s.Add("host", "a.gr", nil) || s.Trouble() != nil {
+		t.Fatal(s.Trouble())
+	}
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil { // the directory cannot be made
+		t.Fatal(err)
+	}
+	if !s.Remove("host", "a.gr", nil) || s.Trouble() == nil {
+		t.Fatal("removed, and saved?")
+	}
+	if s.Add("host", "b.gr", nil); s.Add("host", "b.gr", nil) {
+		t.Error("the same again, and still not saved")
+	}
+	next := nextWAFExcludeStore(path, s)
+	if all, _ := next.MatchWAFRules("a.gr", "/"); all || next.Trouble() == nil || len(next.List()) != 1 {
+		t.Errorf("the next engine: %v, %v", next.List(), next.Trouble())
+	}
+	before := next.Version()
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	next.SaveAgain()
+	if next.Trouble() != nil || next.Version() != before {
+		t.Errorf("saved again: %v", next.Trouble())
+	}
+	if l := newWAFExcludeStore(path).List(); len(l) != 1 || l[0].Value != "b.gr" {
+		t.Errorf("in the file: %v", l)
+	}
+	// with nothing unsaved the next one reads the file
+	if err := os.WriteFile(path, []byte(`[{"type":"host","value":"c.gr"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l := nextWAFExcludeStore(path, next).List(); len(l) != 1 || l[0].Value != "c.gr" {
+		t.Errorf("read: %v", l)
 	}
 }

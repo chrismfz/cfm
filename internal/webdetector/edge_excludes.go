@@ -28,18 +28,51 @@ const (
 // edgeExcludesSpare: "" in the tests, nowhere.
 var edgeExcludesSpare = "/run/cfm/" + edgeExcludesFile
 
-var (
-	edgeExcludes     edgePolicyState
-	edgeExcludesLeft string // the entries left out, as last logged
-)
+var edgeExcludes edgeExcludesState
+
+// edgeExcludesState is the file, and the list it was last made of (under the file's lock).
+type edgeExcludesState struct {
+	edgePolicyState
+	version uint64 // the list's (excludeStore.Version)
+	made    []byte
+	left    []string  // the entries left out
+	saved   time.Time // the last try to save what could not be saved
+}
 
 func edgeExcludesKind() edgePolicyKind {
 	return edgePolicyKind{magic: edgeExcludesMagic, spare: edgeExcludesSpare, tag: "[exclude]", what: "the WAF excludes", renew: time.Minute}
 }
 
-// EdgeWAFExcludesFile: the content number of the file cfm-edge should have, and when it was written.
-func EdgeWAFExcludesFile() (seq uint64, written int64, err error) {
-	return edgeExcludesKind().newest(defaultStatePath(edgeExcludesFile))
+// EdgeWAFExcludes is what the daemon wrote for cfm-edge.
+type EdgeWAFExcludes struct {
+	Seq     uint64 `json:"seq"`     // the content number of the file cfm-edge should have
+	Written int64  `json:"written"` // Unix seconds
+	Changed int64  `json:"changed"` // when this daemon last changed it; 0: not since it began
+	// Left: entries that are not in it, so they will not count.
+	Left int `json:"left_out"`
+}
+
+// EdgeWAFExcludesFile reads the file.
+func EdgeWAFExcludesFile() (f EdgeWAFExcludes, err error) {
+	f.Seq, f.Written, err = edgeExcludesKind().newest(defaultStatePath(edgeExcludesFile))
+	edgeExcludes.mu.Lock()
+	defer edgeExcludes.mu.Unlock()
+	f.Left = len(edgeExcludes.left)
+	if !edgeExcludes.changed.IsZero() {
+		f.Changed = edgeExcludes.changed.Unix()
+	}
+	return f, err
+}
+
+// edgeExcludesSeqOf is the content number of the file when it has just this list, else 0.
+func edgeExcludesSeqOf(entries []excludeEntry) uint64 {
+	rows, _ := edgeExcludesRows(entries)
+	edgeExcludes.mu.Lock()
+	defer edgeExcludes.mu.Unlock()
+	if !bytes.Equal(rows, edgeExcludes.rows) {
+		return 0
+	}
+	return edgeExcludes.seq
 }
 
 // edgeExcludesText is a value or a host on a line.
@@ -75,37 +108,42 @@ func edgeExcludesRows(entries []excludeEntry) (out []byte, left []string) {
 	var b bytes.Buffer
 	n := 0
 	for _, e := range entries {
-		scope := scopeThatCounts(e)
-		what, rules := "all", []int(nil)
-		switch {
-		case len(e.RuleIDs) > 0:
-			what, rules = "rules", e.RuleIDs
-		case e.KeepCritical:
-			what = "critical"
-		}
-		var row bytes.Buffer
-		fmt.Fprintf(&row, "e %s %s %d %d %d %d %d %s\n", e.Type, what, max(e.ExpiresUnix, 0), len(rules), len(scope), len(e.CountryIn), len(e.ASNIn), edgeExcludesText(e.Value))
-		for _, id := range rules {
-			fmt.Fprintf(&row, "r %d\n", id)
-		}
-		for _, h := range scope {
-			fmt.Fprintf(&row, "s %s\n", edgeExcludesText(h))
-		}
-		for _, c := range e.CountryIn {
-			fmt.Fprintf(&row, "c %s\n", c)
-		}
-		for _, a := range e.ASNIn {
-			fmt.Fprintf(&row, "n %d\n", a)
-		}
-		if (e.Type != "host" && e.Type != "path") || wafExcludeProblem(e) != nil || n >= wafExcludeMax || b.Len()+row.Len() > edgeExcludesMaxBytes {
+		row := edgeExcludesRow(e)
+		if (e.Type != "host" && e.Type != "path") || wafExcludeProblem(e) != nil || n >= wafExcludeMax || b.Len()+len(row) > edgeExcludesMaxBytes {
 			left = append(left, e.Type+" "+strconv.Quote(e.Value))
 			continue
 		}
-		b.Write(row.Bytes())
+		b.Write(row)
 		n++
 	}
 	fmt.Fprintf(&b, "end %d\n", n)
 	return b.Bytes(), left
+}
+
+// edgeExcludesRow is the lines of one.
+func edgeExcludesRow(e excludeEntry) []byte {
+	scope := scopeThatCounts(e)
+	what, rules := "all", []int(nil)
+	switch {
+	case len(e.RuleIDs) > 0:
+		what, rules = "rules", e.RuleIDs
+	case e.KeepCritical:
+		what = "critical"
+	}
+	row := fmt.Appendf(nil, "e %s %s %d %d %d %d %d %s\n", e.Type, what, max(e.ExpiresUnix, 0), len(rules), len(scope), len(e.CountryIn), len(e.ASNIn), edgeExcludesText(e.Value))
+	for _, id := range rules {
+		row = fmt.Appendf(row, "r %d\n", id)
+	}
+	for _, h := range scope {
+		row = append(append(append(row, "s "...), edgeExcludesText(h)...), '\n')
+	}
+	for _, c := range e.CountryIn {
+		row = fmt.Appendf(row, "c %s\n", c)
+	}
+	for _, a := range e.ASNIn {
+		row = fmt.Appendf(row, "n %d\n", a)
+	}
+	return row
 }
 
 // runEdgeExcludes keeps the file current while this bridge serves.
@@ -133,19 +171,30 @@ func (b *NginxBridge) runEdgeExcludes(ctx context.Context) {
 	}
 }
 
-// writeEdgeExcludes writes the file if the list changed, it is gone or a minute old; false: it could not.
+// writeEdgeExcludes writes the file if the list changed, it is gone or a minute old; false: it could not. The rows are
+// made anew only for another list. It is also what tries to save a change again that could not be saved.
 func (b *NginxBridge) writeEdgeExcludes(ctx context.Context, path string, now time.Time) bool {
-	return edgeExcludes.write(ctx, edgeExcludesKind(), path, now, func() []byte {
+	x := &edgeExcludes
+	return x.write(ctx, edgeExcludesKind(), path, now, func() []byte {
 		if b.WAFExcludesUnread != nil && b.WAFExcludesUnread() {
 			return nil // not known is not none
 		}
-		rows, left := edgeExcludesRows(b.ListWAFExcludes()) // (it sweeps out the expired ones)
-		if l := strings.Join(left, ", "); l != edgeExcludesLeft {
-			edgeExcludesLeft = l
-			if l != "" {
-				logging.Logf("[exclude] %d WAF excludes do not go to cfm-edge, and do not count there: %.500s", len(left), l)
-			}
+		if b.WAFExcludesSaveAgain != nil && (now.Sub(x.saved) >= 10*time.Second || now.Before(x.saved)) {
+			x.saved = now
+			b.WAFExcludesSaveAgain()
 		}
+		version := uint64(0)
+		if b.WAFExcludesVersion != nil {
+			version = b.WAFExcludesVersion()
+		}
+		if version != 0 && version == x.version && x.made != nil {
+			return x.made
+		}
+		rows, left := edgeExcludesRows(b.ListWAFExcludes())
+		if l := strings.Join(left, ", "); l != strings.Join(x.left, ", ") && l != "" {
+			logging.Logf("[exclude] %d WAF excludes do not go to cfm-edge: %.500s", len(left), l)
+		}
+		x.version, x.made, x.left = version, rows, left
 		return rows
 	})
 }

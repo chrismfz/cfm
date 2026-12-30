@@ -43,6 +43,7 @@ type edgePolicyState struct {
 	spare   bool        // the last write went to the spare
 	is      os.FileInfo // the file in its place, as this process left it
 	failed  string      // the last error logged
+	changed time.Time   // when this process last wrote other rows than before
 }
 
 func edgePolicyEncode(magic string, seq uint64, written int64, rows []byte) []byte {
@@ -122,7 +123,9 @@ func (s *edgePolicyState) write(ctx context.Context, k edgePolicyKind, path stri
 	// one put back from a backup is as good as none: it may undo a change
 	is, err := os.Stat(path)
 	same := err == nil && s.is != nil && os.SameFile(is, s.is) && is.Size() == s.is.Size() && is.ModTime().Equal(s.is.ModTime())
-	due := k.renew > 0 && now.Unix()-s.written >= int64(k.renew/time.Second)
+	// one from a clock that was ahead: its time goes back with the clock, or it would not be renewed until then
+	ahead := k.renew > 0 && !s.spare && s.written > now.Unix()+60
+	due := ahead || k.renew > 0 && now.Unix()-s.written >= int64(k.renew/time.Second)
 	if same && !s.spare && !due && bytes.Equal(rows, s.rows) {
 		return true
 	}
@@ -131,6 +134,12 @@ func (s *edgePolicyState) write(ctx context.Context, k edgePolicyKind, path stri
 		seq++
 	}
 	written := max(now.Unix(), s.written+1)
+	if ahead {
+		written = now.Unix()
+	}
+	if seq != s.seq {
+		s.changed = now
+	}
 	file := edgePolicyEncode(k.magic, seq, written, rows)
 	if err := installEdgeTables(path, file); err != nil {
 		if why := errCause(err); s.failed != why {

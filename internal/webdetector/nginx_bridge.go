@@ -162,6 +162,10 @@ type NginxBridge struct {
 	ListWAFExcludes func() []excludeEntry
 	// WAFExcludesUnread: their file is there and cannot be read, so the list is not known.
 	WAFExcludesUnread func() bool
+	// WAFExcludesVersion: the list may be another one when this is another number.
+	WAFExcludesVersion func() uint64
+	// WAFExcludesSaveAgain saves a change that could not be saved.
+	WAFExcludesSaveAgain func()
 
 	// ListClamScanOverrides returns the per-vhost ClamAV upload-scan opt-out list
 	// (host entries), for cfm-edge's policy (edge_uploads.go).
@@ -3198,8 +3202,10 @@ func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) 
 			items = append(items, e)
 		}
 	}
+	// seq: the content number of the file with this same list; the edge's Lua compares cfm-edge's answer
+	// with its own only where both have it (cfm_waf_excluded.lua). 0: not written yet.
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"entries": items})
+	_ = json.NewEncoder(w).Encode(map[string]any{"entries": items, "seq": edgeExcludesSeqOf(items)})
 }
 
 // handleHTTP3Config returns the per-vhost HTTP/3 opt-in list. Polled by

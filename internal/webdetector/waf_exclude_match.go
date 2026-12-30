@@ -24,9 +24,10 @@ import (
 // What a WAF exclude may have. The daemon hands the whole list to cfm-edge (edge_excludes.go), and
 // site owners write into it.
 const (
-	wafExcludeMax         = 2000
+	wafExcludeMax         = 2000 // on a server
+	wafExcludeOwnersMax   = 1500 // of them the site owners', so that the operator has room
 	wafExcludeValueMax    = 1024
-	wafExcludeScopeMax    = 256
+	wafExcludeScopeMax    = 1000 // hosts in one
 	wafExcludeHostNameMax = 255
 )
 
@@ -83,7 +84,7 @@ func (p wafPattern) match(s string) bool {
 	}
 }
 
-// wildMatch is match for one folder: after a `*` that took too little, it takes one byte more.
+// wildMatch is match for one folder: after a `*` that took too little, it takes one character more.
 func wildMatch(pat, s string) bool {
 	p, i, star, from := 0, 0, -1, 0
 	for i < len(s) {
@@ -200,7 +201,7 @@ func wafExcludeProblem(e excludeEntry) error {
 	}
 	scope := scopeThatCounts(e)
 	if len(scope) > wafExcludeScopeMax {
-		return fmt.Errorf("it names %d sites, more than %d: write it for fewer, or without a scope", len(scope), wafExcludeScopeMax)
+		return fmt.Errorf("it covers %d sites, more than the %d that one exclude may: name some of them (scope_hosts)", len(scope), wafExcludeScopeMax)
 	}
 	for _, h := range scope {
 		if len(h) > wafExcludeHostNameMax || strings.ContainsAny(h, "/[]\\ \t\r\n") || !utf8.ValidString(h) || strings.ContainsRune(h, utf8.RuneError) {
