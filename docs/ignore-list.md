@@ -7,7 +7,8 @@ the same:
 - **`/etc/cfm/cfm.ignore`**, the node's own. One address or network per line; a
   comment, or `until=2027-06-30T00:00:00Z` for a line that ends, may follow.
   (`ttl=12h` works too, but starts over at every daemon start: an upgrade puts an
-  ended line back in force.) A save applies
+  ended line back in force.) A time that does not parse, a date without the hour
+  included, skips the line with a word in cfm.log. A save applies
   at the daemon's next tick (20 seconds).
 - **An `IGNORE` feed** in `cfm.blocklists`, the fleet's: cfm-web's ignore list.
 

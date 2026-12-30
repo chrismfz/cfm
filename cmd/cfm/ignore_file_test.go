@@ -313,6 +313,19 @@ func TestIgnoreFile_TooWide(t *testing.T) {
 	}
 }
 
+// A time that does not parse must not make the line permanent, unseen.
+func TestIgnoreFile_BadTime(t *testing.T) {
+	_, be, write, logs, _ := newTestIgnoreFile(t)
+	write("192.0.2.1 until=2027-01-31\n192.0.2.2 ttl=2days\n192.0.2.3 ttl=0s\n192.0.2.4 untill=2027-01-31T00:00:00Z\n" +
+		"192.0.2.5 # until=when he says\n198.51.100.0/24 until=\n192.0.2.6 ttl=1h\n")
+	if got := be.all(); got != "192.0.2.5,192.0.2.6 1h0m0s" || !ignored("192.0.2.5") || ignored("192.0.2.1") || ignored("198.51.100.1") {
+		t.Fatalf("nft holds %s", got)
+	}
+	if len(*logs) != 5 || !strings.Contains((*logs)[0], "line 1") {
+		t.Fatalf("logs %q", *logs)
+	}
+}
+
 // The shipped file parses, and lists only what it always did.
 func TestIgnoreFile_StockFile(t *testing.T) {
 	f, be, _, logs, _ := newTestIgnoreFile(t)

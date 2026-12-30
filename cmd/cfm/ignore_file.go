@@ -50,7 +50,8 @@ func newIgnoreFile(be ignoreSets, logf func(string, ...any)) *ignoreFile {
 
 // readIgnoreFile parses cfm.ignore into one line per element (of two for the
 // same one, the longer), without what the list never takes: a network that is
-// too wide, an until= that has passed. A ttl= runs from now. An absent file is
+// too wide, an until= that has passed, a time that does not parse (it would
+// make the line permanent). A ttl= runs from now. An absent file is
 // an empty one.
 func readIgnoreFile(path string, now time.Time, logf func(string, ...any)) ([]ignoreLine, error) {
 	entries, _, err := allowlist.ReadEntriesFromFile(context.Background(), path, allowlist.ReadOptions{})
@@ -62,6 +63,10 @@ func readIgnoreFile(path string, now time.Time, logf func(string, ...any)) ([]ig
 	for _, e := range entries {
 		p, ok := ignorePrefix(e)
 		if !ok {
+			continue
+		}
+		if e.BadOption != "" {
+			logf("[ignore] %s line %d: %s: %q is not a valid until=2027-06-30T00:00:00Z or ttl=12h: line skipped", path, e.Line, e.Token, e.BadOption)
 			continue
 		}
 		if proxyipfilter.IgnoreTooWide(p) {
