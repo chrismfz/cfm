@@ -35,7 +35,7 @@ Compared on the 8 nodes over a week (2026-12-22 to 29): 382 bodies in which the 
 
 - 212 bodies: the same (19 of them under the decoded name: `php_tag`, not `php_tag_pct`);
 - 159: only `<?=`, three bytes that turn up by chance in images and archives, with no PHP behind them. The native scan checks, and does not name them;
-- 11: words inside a zip. The native scan does not look into archives: ClamAV does (`~av` in the line, `docs/clamav.md`).
+- 11: words inside a zip. The native scan does not look into archives: ClamAV does, where it is on (`~av` in the line, `docs/clamav.md`).
 
 **Changed:** without `cfm_body on` nobody says what a long body holds. `body_prof` and `body_markers` in a node's `cfm_waf_config.lua` are
 accepted and do nothing.
@@ -44,6 +44,22 @@ accepted and do nothing.
 
 ## Rollback
 
-Install the previous CFM package. To put it back in a release: the module whole, the pieces of `fragments.lua` that name `bf.` and
-`body_` in `cfm.lua` and `cfm_waf.lua` (not the functions nothing called), the three tests, the text in `docs/waf.md`. No conf line, no manifest and no
-Go code changes. Then `kind=markers` lines appear in the edge's error log ten minutes after the reload.
+**First choice: install the previous CFM package.** It runs on the same cfm-edge, with this Lua.
+
+To put it back in a release, take each file's part from `git show 50b252f8:<path>`; `fragments.lua` has the same pieces. All of them, or none:
+the detectors are wrapped by one line and unwrapped by another.
+
+1. `configs/lua/cfm_body_facts.lua`: whole.
+2. `configs/lua/cfm.lua`: `note_markers` and its two calls; `bf_prof` before `waf.check()`, `bf.prof_end` after it and `bf_prof` as the last argument of the
+   `bf.after_check` that follows; `bf.prof_end` where `main` raised.
+3. `configs/lua/cfm_waf.lua`: `body_prof` and `body_markers` in `CFG`, their two functions, and out with the branch of the operator's file that skips both keys.
+4. The four tests, `cfm_body_facts_cfm_test.lua` over the one that is there: only it sees a missing piece of step 2.
+5. `waf.md.txt` into `docs/waf.md`.
+
+The functions that nothing called stay out. No conf line, no manifest and no Go code changes. Then, in the edge's error log, a window in which a body over
+32 KB came has a `kind=markers`, a `kind=parts` and a `kind=prof` line.
+
+## Tests
+
+`original/tests/`, run by `luajit` from the repository's root. Of what stayed: `scripts/tests/cfm_body_facts_test.lua` and `cfm_body_facts_cfm_test.lua`.
+cfm-edge's: `modules/cfm_body/tests`.

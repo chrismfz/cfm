@@ -538,14 +538,14 @@ is the decision log it cites, not a chat):
   `$cfm_hdr_names`, patch 0007, its only source since 2026-12-21,
   `edge-native/0001-header-order`. `challenge.md`'s 2026-09-29 row ("no
   module for OpenResty / Angie") is the original refusal.
-- **The WAF's body parsing and the 32 KB window** — [shadow]. The rules see
+- **The WAF's body parsing and the 32 KB window** — [shipped, the open rest below]. Most rules see
   the first 32 KB of a body, so padding puts a payload past the cut
   (wp2shell, 2.7–3.1 MB of it; "Attack markers past the
   window" in `edge-native/0016-body-scan/original/waf.md.txt`, the `OVERSIZE` legs of 10042 / 10028 / 10039, XML-RPC 510).
-  cfm-edge's `ngx_cfm` / `cfm_body` (every build since 2026-12-15, off by
-  default) reads the whole body as it arrives, multipart and urlencoded as
+  cfm-edge's `ngx_cfm` / `cfm_body` (every build since 2026-12-15, switched on
+  by CFM since 2026-12-20) reads the whole body as it arrives, multipart and urlencoded as
   PHP reads them, markers by one Aho-Corasick pass across chunks, and
-  writes `$cfm_body_facts`; it decides nothing. Readings that shaped it:
+  writes `$cfm_body_facts`, on which rules 418 to 420 decide. Readings that shaped it:
   "First reading" there (25 bodies a day with a marker past 32 KB,
   one an attack) and "What a cut body is made of"; of ~7.2 M bodies in ~6
   days, 0.5 % were past 32 KB (urlencoded 56 %, multipart 29 %, JSON 9 %),
@@ -852,7 +852,7 @@ carries it, then removed with its `edge-native/` record:
    (phase 4c, 2026-12-25; `edge-native/0002-certificate-store/`). The
    switches and guards of the phases before it went on 2026-12-26. Left:
    cfm-edge's side of them (its `NATIVE-CERTS.md`).
-2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. Done: the rules on the facts since 2026-12-29, the Lua scan
+2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. Done: rules 418 and 419 block on the facts since 2026-12-19 and 18, the Lua scan
    gone on 2026-12-30 (`edge-native/0016-body-scan`). Its counts of read, cut and unread bodies and the WAF's time stay in Lua.
 3. **Request reading and decoding**: `php_request_fields`
    (`cfm_waf_detectors.lua`) and `cfm_waf_util.lua`'s decoders and strips

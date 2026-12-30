@@ -100,14 +100,17 @@ r = H.run{ method = "POST", uri = "/wp-login.php", body = rb, waf_fake = raising
 check(r.exited == 500, "a check that raises under fail_closed: " .. tostring(r.exited))
 
 -- a body in nginx's temp file
-local padded = "a=" .. string.rep("x", 40 * 1024) .. "&c=<?php eval($_POST[1]);"
+local padded = "q=1' union select 1-- &a=" .. string.rep("x", 40 * 1024)
+local seen
+local spool_waf = setmetatable({ check = function(c) seen = c.body; return real_waf.check(c) end }, { __index = real_waf })
 local tmp = os.tmpname()
 local tf = assert(io.open(tmp, "wb")); tf:write(padded); tf:close()
-r = H.run{ method = "POST", uri = "/wp-login.php", body_file = tmp,
+r = H.run{ method = "POST", uri = "/wp-login.php", body_file = tmp, waf_fake = spool_waf,
            vars = { http_content_type = "application/x-www-form-urlencoded", http_content_length = tostring(#padded),
                     server_port = "443", cfm_body_buffered = "1" } }
 os.remove(tmp)
 check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("spool")) == 1, "a spooled body: cut, spool")
+check(seen == padded:sub(1, 32768), "the WAF gets the first 32 KB of a spooled body: " .. tostring(seen and #seen))
 -- cfm.lua marks every request it runs on, so the log phase can tell an
 -- exemption (nowaf_exempt / _answered) from a location without it (nolua)
 local seen_ctx
@@ -184,11 +187,14 @@ check(nb == 1 and bodies == 0, "a GET: one nb time, no body outcome")
 do
   local saved_cfg, said = package.loaded["cfm_waf_config"], {}
   package.loaded["cfm_waf"] = nil
-  package.loaded["cfm_waf_config"] = { body_prof = false, body_markers = true }
+  package.loaded["cfm_waf_config"] = { body_prof = false, body_markers = true, rule_c2_tunnel = "disabled", rule_sqli = "logonly", wc_cart_crawl_redirect = false }
   local real_log = ngx.log
   ngx.log = function(...) said[#said + 1] = table.concat({ ... }, " ") end
   local waf = require("cfm_waf")
   ngx.log = real_log
+  local set = {}
+  for _, k in ipairs({ "rule_c2_tunnel", "rule_sqli", "wc_cart_crawl_redirect", "body_prof", "body_markers" }) do set[#set + 1] = tostring(waf.get_config()[k]) end
+  check(table.concat(set, " ") == "disabled logonly false nil nil", "the other keys of that file hold: " .. table.concat(set, " "))
   check(#said == 0, "an old switch is no error: " .. table.concat(said, "\n"))
   check(H.run{ method = "GET", uri = "/", waf_fake = waf }.ok, "the WAF runs with it")
   package.loaded["cfm_waf_config"] = saved_cfg

@@ -13,8 +13,8 @@
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
 --   ok_touch|<ip>|<host>|<scope>               solved-IP touch gate
 --   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field)
---   panel_cooldown|<ip>|<host>                 panel challenge cooldown (cfm_panel)
---   panel_ok|<ip>|<host>                       panel challenge passed/bypass
+--   panel_cooldown|<ip>|<host>                 panel challenge issued (cfm_panel; read by nothing)
+--   panel_ok|<ip>|<host>                       panel challenge passed (nothing writes it any more)
 --   panel_loop|<ip>|<host>                     panel challenge loop counter
 --
 -- Invoked from the `= /cfm-admin/purge-ip` location, which the cfm daemon
@@ -159,7 +159,7 @@ function _M.purge_ip(ip)
     elseif prefix == "ok_touch" then
       if parts[2] == ip then plane = "ok_touch" end
     elseif prefix == "panel_ok" or prefix == "panel_cooldown" or prefix == "panel_loop" then
-      -- cfm_panel.lua: panel_*|<ip>|<host>. panel_cooldown is active
+      -- cfm_panel.lua: panel_*|<ip>|<host>. panel_loop is active
       -- "stuck behind a challenge" state, so it must be cleared on unblock.
       if parts[2] == ip then plane = "panel" end
     elseif prefix == "wafpush" then

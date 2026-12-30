@@ -105,3 +105,21 @@ function _M.body_markers_enabled()
   return CFG.body_markers ~= false
 end
 
+
+-- ==== configs/lua/cfm.lua (in get_req_body_for_waf, after each note_body of a body that was read)
+    note_markers(data, nil, max_len)
+      note_markers(nil, body_file, max_len)
+
+-- ==== configs/lua/cfm.lua (right after waf.check() and waf_us)
+    if bf_prof then pcall(bf.prof_end) end
+
+-- ==== configs/lua/cfm.lua (instead of the same call without its last argument)
+    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port, bf_prof) end
+
+-- ==== configs/lua/cfm.lua (only for ct_eq_hex)
+local bit = require "bit"
+
+-- ==== configs/lua/cfm_panel.lua (only for mark_passed and has_bypass_ttl)
+local function ttl_key(ip, host)
+    return "panel_ok|" .. tostring(ip or "-") .. "|" .. tostring(host or "-")
+end
