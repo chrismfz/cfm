@@ -380,6 +380,35 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-30 — whom a targeted challenge would meet: `distributed_vhost`, `url_crawl`, repeat addresses, the segment arm (8 nodes, read-only)
+
+Client ledger to 12-30 ~12:40 EET, as far back as each node keeps it (orion from 12-27, virgo from 12-23), so the totals mix periods. "Person" = 3+ page files, a POST or a solve with input: a floor, since a client that stays challenged loads no file. Home ISP = GR/CY without the hosting and relay networks known to sit there (HostRoyale, NTT and others; Lancom was not in the list and counts as home here).
+
+| Visits a challenge would have met | visits | met one anyway | persons | of them GR/CY home ISP | ad or campaign click |
+|---|---|---|---|---|---|
+| `dv` (site + exact browser UA) | 2,770,484 | 1,577,381 | 3,202 | 41 | 11 |
+| `uc`, query patterns | 1,968,456 | 1,266,540 | 7,825 | 455 | 81 |
+| `uc`, sections | 988,732 | 327,980 | 4,059 | 2,250 | 665 |
+| `uc`, whole site | 296,035 | 57,003 | 11,113 | 5,931 | 2,241 |
+
+- **`distributed_vhost` is the cleaner key and the wider one.** On the newest files of 7 nodes it covers 1,075,000 pages that met no challenge, filters, sections and products alike; the query patterns add 344,000 more, with 694 GR/CY persons against 35. It works on qualityweb, whose filters are paths. Its 41 all came on their first page: one challenge each.
+- **Its lines since 12-23:** 4,912,988 hit, 3,027,742 met, 1,893,294 reached, 2,326,071 requests and 2,400,937 origin seconds. `browse` 2,327, of them 1,911 on www.naturehealth.gr (mostly Baidu's renderer by the ledger) and 45 on www.ekalogeropoulos.gr. No requests uncounted on any node: `pairs_evicted` only.
+- **Quiet GR/CY visits under `dv`** (26,858): 25,900 are two sites on qualityweb, nearly all Lancom, a hosting network.
+- **`url_crawl` query patterns:** 350 of the 455 are four sites (www.mathematica.gr `?t`, karotsaki.gr, arkoudis-service.gr, techking.gr). The gokids.gr persons are US networks with a search Referer, a browser farm. 10,439 quiet visits from Greek ISPs, 6,891 on e-nautilia.gr: 77 % with a TCP stack that does not fit the browser, 14 % with a cookie. Not settled who they are.
+- **Repeat addresses (`rep`, none ever solved):**
+
+  | Rule | addresses | pages it would still cut | persons (addresses) | of them GR/CY home ISP |
+  |---|---|---|---|---|
+  | 2+ unsolved | 211,368 | 1,344,309 | 6,838 | 103 |
+  | 3+, over 2+ half days | 127,105 | 966,626 | 2,905 | 30 |
+  | 5+, over 3+ half days | 69,863 | 580,751 | 1,332 | 5 |
+  | the last, and in a crawl (`dv` or `uc`) | 63,100 | 334,750 | 365 | 0 |
+
+- **Segment arm.** On earth, mars and virgo, where it is off, 1,140 GR/CY solves under vhost arms since 12-26 came from ASNs it would spare (518, 564, 58); no foreign reject did.
+- **Clean floor, 5 or 10 strong people:** 10 drops Nova, Vodafone, OTEnet and DEH somewhere on five nodes. It would also drop HostRoyale and Fastly on orion, which read clean at 8 and 5.
+- **RSS after 9 h:** titan 897 MB, orion 860, earth 798, rigel 718, mars 704, qualityweb 556, virgo 530, speedhost 339.
+- **Recommended to the operator, open:** a switch on the `distributed_vhost` pair, default off, in place of a filters-only arm; the segment arm on earth, mars and virgo; the floor stays at 5; a deny only after the pair's challenge has run, from the strictest rule.
+
 ### 2026-12-28 — the farm backoff canary, 2.7 days (8 nodes, read-only)
 
 `CHALLENGE_VHOST_FARM_BACKOFF` on titan and rigel since 12-25 17:51 EET, on qualityweb since 21:10 with `CHALLENGE_VHOST_SEGMENT`. Per day, `uniqpaths_short` left out; before = 12-22 00:00 to 12-25 17:51, 12-28 to ~13:15. Deploys restarted the daemon in the window, and a restart starts the streak over.
