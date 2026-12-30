@@ -33,6 +33,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `logonly`: nothing is refused. The log says the folder (`WAF_PHP_DIR:UPLOADS`). Autoptimize's and WebP Converter's scripts and two of
   WordPress's own are left out
   (`docs/waf.md`, "A PHP file in a folder of data").
+- **`edge_health` `native-log`: is cfm-edge's line of a request the one the edge's Lua sends the daemon?** cfm-edge makes the line itself
+  now (its `NATIVE-LOG.md`); the Lua still sends its own and compares each. **Needs the next cfm-edge release** to compare; without it nothing
+  changes.
 
 ### Fixed
 
