@@ -194,6 +194,8 @@ function H.real_waf()
     _G.ngx = { now = function() return 1000 end, decode_base64 = function() return nil end,
                log = function() end, ERR = 0, WARN = 1, INFO = 2 }
     REAL = require("cfm_waf")
+    -- over a stand-in for cfm-edge's engine, where nothing hits until a test says so
+    H.engine = dofile("scripts/tests/waf_engine_stub.lua")
     _G.ngx = saved
   end
   return REAL

@@ -317,7 +317,7 @@ func parseBodyFacts(line string) (upload, bool) {
 }
 
 // parseFilePart reads `F:name:.ext:ct:class:size[+][~mm][~av][!m1+m2][!name:…]`
-// (cfm_waf_detectors.lua parse_bf_part is the reference reader).
+// (cfm-edge writes it: its modules/cfm_body).
 func parseFilePart(t string) (filePart, bool) {
 	p := strings.SplitN(t, ":", 6)
 	if len(p) < 6 {

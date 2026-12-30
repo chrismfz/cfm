@@ -29,6 +29,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   not know too, once you say that it is one (never a login's, a session's or a cart's). Also in `cfm webtop site-cache history <host>` and MCP
   `site_cache_history` with `host`; `site_cache_candidates` takes a `host` too.
 
+### Changed
+- **The WAF's verdict is cfm-edge's alone** (it has decided on the nodes since 2026-12-30): which hits count, their order, the headline, held bans, the logins'
+  counts, and what a visitor who has solved a challenge gets. What is refused, challenged, logged and banned is as before. The Lua that did it (3,900 lines) is gone; the
+  way back is the previous package (`edge-native/0021-waf-verdict`).
+- **Needs the next cfm-edge release** (engine 22): the packages refuse an older one next to this CFM, so upgrade both together.
+- **Without a verdict from cfm-edge a request passes uninspected**, for there is no Lua behind it any more: `X-CFM-Action: waf_no_verdict`, a line a minute in the
+  edge's error log, and `cfm edge check` is CRITICAL (`waf-native-rules`), as it now is for a WAF engine that is off or runs no rule. A request that makes the
+  engine fall over is challenged instead (rule 614; logged only for a visitor who has solved a challenge).
+- `/etc/cfm/cfm_waf_config.lua` (a node's own WAF settings; no fleet node has one) works as before, but a setting or a value that nobody knows is without effect and named in the
+  edge's error log: `true` is no mode any more, and a word like `"off"` no longer switches a rule off (`false` and `"disabled"` do).
+
+### Removed
+- **`[webdetector] WAF_JUDGE`** and the check `native-waf-judge`: there is one judge. A line that still sets it does nothing
+  (`/etc/cfm/detectors.d/80-waf-judge.conf` on the fleet's nodes can be deleted).
+
 ## 2026.12.30
 
 ### Changed

@@ -85,7 +85,6 @@ do
     check = function() return true, "WAF_X:T", 600, "logonly", {}, 999 end,
     should_push = function() return false end,
     also_rule_ids = function() return {} end,
-    after_clearance = function(_, a, why, ttl, id) return a, why, ttl, id, false end,
   }
   local r = H.run{ waf_fake = logonly, clearance = true, vars = with(CLEARED, { cfm_edge_sc = "" }), verdict = CHAL, micro = g.micro }
   check(r.ok and r.execd == nil and r.upstream == "cfm_apache", "logonly hit: the origin: " .. desc(r))

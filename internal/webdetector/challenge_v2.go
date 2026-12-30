@@ -158,7 +158,7 @@ package webdetector
 //     edge learns of it from its file (~2 s, after the log-driven
 //     detector's own lag), so a fast scanner gets that many requests in;
 //     a WAF challenge_v2 hit on a cleared client is still downgraded at the
-//     edge (post_clearance_action), never revoked. A rejected client that
+//     edge (cfm-edge's judge), never revoked. A rejected client that
 //     waits out the malpath decision (CHALLENGE_PATHS_TTL, 10m shipped) is
 //     not re-challenged while the sink's CHALLENGE_COOLDOWN holds (a malpath
 //     hit inside ANOTHER rule's cooldown still sets the malpath decision

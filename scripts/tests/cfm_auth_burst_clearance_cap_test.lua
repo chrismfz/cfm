@@ -24,10 +24,12 @@ end
 
 -- a stand-in for cfm-edge: a login sent counts, and 302 where the markup is
 H.real_waf()
-dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+local engine, MODE = dofile("scripts/tests/waf_engine_stub.lua"), nil
+engine.logins = 8
+engine.says(function(q)
   local out = {}
   if q.query:find("%3Cscript%3E", 1, true) then out[1] = { 302, "XSS" } end
-  if q.method == "POST" and q.uri == "/wp-login.php" and q.body ~= "" then out[#out + 1] = { 501, "AUTH_WP_LOGIN" } end
+  if q.method == "POST" and q.uri == "/wp-login.php" and q.body ~= "" then out[#out + 1] = { 501, "AUTH_WP_LOGIN", MODE } end
   return out
 end)
 
@@ -105,11 +107,10 @@ end
 -- An operator stepping 501 back to logonly turns the cap off too, even when
 -- another rule's challenge is converted on the same request.
 do
-  local waf = H.real_waf()
-  waf.set_rule("rule_auth_burst", "logonly")
+  MODE = "logonly"
   local SH, r
   for _ = 1, 9 do r = login(SH, true, "203.0.113.25", "x=%3Cscript%3Ealert(1)%3C/script%3E"); SH = r.SH end
-  waf.set_rule("rule_auth_burst", "challenge_v2")
+  MODE = nil
   check(r.ok and r.exited ~= 403 and r.action ~= "login_capped_pc",
     "with 501 at logonly the cap does not fire (" .. desc(r) .. ")")
 end

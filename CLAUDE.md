@@ -14,7 +14,7 @@ defence-in-depth across five layers, from the HTTP edge down to the kernel:
 | Layer | What it does | Code |
 |---|---|---|
 | **Challenge engine** | interactive proof-of-work / JS challenge | `internal/webdetector`, `configs/lua/cfm_clearance.lua` |
-| **WAF** | OWASP-inspired request filtering, in-path via edge proxy | `configs/cfm-waf.rules` (what a rule matches, run by cfm-edge's engine), `configs/lua/cfm_waf.lua` (what is done with a hit), `internal/webdetector` |
+| **WAF** | OWASP-inspired request filtering, in-path via edge proxy | `configs/cfm-waf.rules` (what a rule matches and does, run and judged by cfm-edge's engine), `configs/lua/cfm_waf.lua` (asks it), `internal/webdetector` |
 | **Web detector** | log-driven L7 behavioural scoring → block/challenge | `internal/webdetector`, `internal/detectors` |
 | **nftables firewall** | L3/L4 enforcement, autoblock, rate/conn limits | `internal/firewall` (`nft/` exec + `nftlib/` netlink) |
 | **cfm-lsm** | CO-RE BPF LSM behavioural detection at syscall boundary | `internal/lsm` |
@@ -617,16 +617,14 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
 ### WAF false positives — never "done"
 **A rule's mode, its tags' modes and its held ban stand once, in
 `configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
-there and run `make waf-modes`. **No rule has a Lua any more** (since 2026-12-29;
-`edge-native/0008-waf-request-rules` and `0010` to `0014`): what a rule matches stands in that file
-alone, its cases by hand in cfm-edge's `modules/cfm_waf/tests`, and the Lua tests here take
-`waf_engine_stub.lua` for the engine. `cfm_waf.lua` holds what is done with a hit: each rule's site
-(`said[<id>]` for phase `request`, `in_body[<id>]` for phase `body`), the order, modes, excludes,
-held bans and the gates only the host can answer. **It has a twin in cfm-edge since 2026-12-30** (`modules/cfm_waf/src/judge.rs`,
-which decides with `[webdetector] WAF_JUDGE = native`; its `NATIVE-WAF-DECIDE.md`): a change to `check()` is one in the rule's `cfm` in `configs/cfm-waf.rules`
-(its place and reason) or there, and cfm-edge's `make test-rust` compares the two, as every node does after a request with a hit
-(`cfm_waf_judge.lua`; `edge_health` `native-waf-judge`). Without the engine no rule runs; for an uploaded
-file without `cfm_body on`, few do.
+there and run `make waf-modes`. **The WAF is cfm-edge's engine**: what a rule matches (since 2026-12-29;
+`edge-native/0008-waf-request-rules` and `0010` to `0014`) stands in that file alone, its cases by hand in cfm-edge's
+`modules/cfm_waf/tests`; and what the hits of a request make together (since 2026-12-30, `edge-native/0021-waf-verdict`: the order,
+the headline, held bans, excludes, the logins' counts, what a cleared client gets) is cfm-edge's judge, `modules/cfm_waf/src/judge.rs`
+(its `NATIVE-WAF-DECIDE.md`), by the rule's `cfm` there (`pos`, `say`). Never put a piece of either back into Lua: `cfm_waf.lua` asks
+once (`cfm_waf_native_request.lua`), logs and pushes. A new rule is an entry in the file, one in the Go registry, and its tests; the
+Lua tests here take `waf_engine_stub.lua` for the engine, which is a stand-in and no judge. Without the engine there is no WAF
+(`edge_health` `waf-native-rules` is critical); for an uploaded file without `cfm_body on`, few rules run.
 
 The WAF needs continuous tuning against real apps (Joomla K2 / elFinder
 `cmd=<verb>`, `/.well-known/` DCV, WP migration-plugin imports tripping 402).
@@ -656,13 +654,11 @@ exemption. A review of the rules on fleet evidence is `/waf-review`
 
 **A site owner's WAF switch keeps `WAF_CVE` / `WAF_WEBSHELL` on.** A scoped
 (cPanel) token's whole-WAF exclude is stored `keep_critical`; at the edge it is
-`critical_only` (the WAF runs, `record()` keeps those families), never
+`critical_only` (the WAF runs, cfm-edge's judge keeps those families), never
 `skip_all`. Its rule excludes are one rule, never of those families, with an
 expiry (`docs/waf.md` "What a site owner may write"). The family list has
-three copies (Go, Lua, the page model) pinned by
-`TestWAFTenantKeptFamilies_LuaParity`; a hit recorded outside `record()`, or
-a new deferred block, must honour `critical_only` too
-(`cfm_waf_tenant_switch_test.lua`).
+three copies: Go's and the page model's, pinned by
+`TestWAFTenantKeptFamilies_Parity`, and `KEPT_FAMILIES` in cfm-edge's `judge.rs`, whose tests read Go's.
 
 ### Challenge excludes & scoping
 - Exclude/bypass matching must be scope-aware for scoped users; excludes are
@@ -766,16 +762,16 @@ family/rule arming table and the decision records:
   rule on `:2083/:2087/:2096` too — check the `waf_rule_detail` panel section
   for that rule in the same review.
 - **A held block family or rule shadows armed ones** (the first block hit owns
-  the headline `record()`, `goto done` ends evaluation, and `cfm.lua` pushes
-  only the headline), so held rules and the held `WAF_TRAVERSAL` family run in
-  the late group of `cfm_waf.lua`, after every armed block family, as does
-  rule 201's block. Keep them there, or arm them. **`WAF_TRAVERSAL` is held
+  the headline and ends the list, and `cfm.lua` pushes
+  only the headline), so held rules and the held `WAF_TRAVERSAL` family have a `pos`
+  of 5000 or more in `configs/cfm-waf.rules`, after every armed block family, as has
+  rule 201's block. Keep them there, or arm them (cfm-edge's tests fail on a ban behind a held block). **`WAF_TRAVERSAL` is held
   at `0`** in code (`heldAutoblockFamilies`, the one source
   `wafSecurityFamilies` reads), the reference `detectors.conf` and the coverage
   test; arming it is the operator's `TRAVERSAL = 1`. "Push every
   block-tier hit" was rejected (it removes the cheap-rules-first short
   circuit); revisit only if a second held FAMILY appears, and then by letting
-  `record()` continue past a held family's block only (decision record in the
+  the judge go on past a held family's block only (decision record in the
   design doc).
 - **The Lua edge de-dups pushes per `(ip, reason family, action tier)`**
   within `push_cooldown` (`cfm_waf.lua should_push`), and per RULE for the
@@ -849,28 +845,24 @@ decisions).
 - **What a CVE rule matches is cfm-edge's native engine's alone** since 2026-12-29: no Lua detector
   (`edge-native/0013-waf-cve-rules`). A new one is a rule in `configs/cfm-waf.rules`, as data where the
   engine's operators say it, or with a check in cfm-edge's `modules/cfm_waf` (Rust), which every node
-  has to run first; here it gets its id, its mode, a line in `RULES` of
-  `cfm_waf_native_request.lua` and its site in `check()`. `WAF_CVE.md` §7 has the steps.
+  has to run first; here it gets its id, its mode, its place and its reason (`cfm`). `WAF_CVE.md` §7 has the steps.
 - **`WAF_CVE` is armed by default** (`CVE = 1`): an un-armed family is dropped
   by `wafsec` before the sink, so `CVE = 0` would notify nothing. Hold a
   lower-confidence CVE rule per rule (`RULE_<id> = 0` / `HoldAutoblock`), not
   the family. (`WAF_WEBSHELL` is armed too: exempt a benign `/c99.php` scanner
   with `ALLOW_UA_CONTAINS`/`ALLOW_NETS` or hold `RULE_413 = 0` rather than
   un-arming the family.)
-- **Lua↔Go id parity is enforced, and a mode stands once.** A new `10xxx` id needs matching
-  entries in `configs/lua/cfm_waf.lua` `RULE_IDS` **and**
-  `internal/webdetector/waf_rule_ids.go` (`TestWAFRuleIDs_LuaParity`), plus
-  positive+negative cases in cfm-edge's `modules/cfm_waf/tests` and its tags in
-  `cfm_waf_engine_alone_test.lua`. A promotion/demotion edits `mode` / `modes` / `hold` of
+- **Id parity is enforced, and a mode stands once.** A new `10xxx` id needs its entry in `configs/cfm-waf.rules` **and** in
+  `internal/webdetector/waf_rule_ids.go` (`TestWAFRuleIDs_AreTheRulesFiles`), plus
+  positive+negative cases in cfm-edge's `modules/cfm_waf/tests`. A promotion/demotion edits `mode` / `modes` / `hold` of
   the rule in `configs/cfm-waf.rules`, then `make waf-modes` writes the Lua's and Go's
-  copies (`TestWAFModesAreTheRulesFiles`); never edit those, nor write a default in
-  `cfm_waf.lua`. `mode: block` is the `waf_security` arming source.
+  copies (`TestWAFModesAreTheRulesFiles`); never edit those. `mode: block` is the `waf_security` arming source.
 - Key the rule on the exact endpoint/marker, reuse the engine's hardened checks
   (its upload rules' `php.rs` / `names.rs`, not a raw `<?php` scan), and decide autoblock
   intent in the same change. **A rule keyed on a request FIELD reads it as PHP registers it**:
   `fields.rs` in cfm-edge (`Field`, `Req::each`), never a hand-rolled split: a field the edge reads
   differently from PHP is a bypass. The Lua has no reader since 2026-12-30
-  (`edge-native/0017-php-field-reader`): it asks the engine (`cfm_waf_native_request.lua` `upload_words`). Change the reader only with cfm-edge's `make test-rust` passing, which compares it with a real PHP.
+  (`edge-native/0017-php-field-reader`). Change the reader only with cfm-edge's `make test-rust` passing, which compares it with a real PHP.
 
 ### Concurrency / process lifecycle
 - When spawning subprocesses or background refreshers, ensure reaping, bounded

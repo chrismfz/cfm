@@ -26,7 +26,7 @@ local H = dofile("scripts/tests/cfm_lua_harness.lua")
 
 
 local LOG4 = { ["x-a"] = "${date:}" }  -- trips rule_log4shell's DATE tag (logonly at any mode)
--- 328 has no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge
+-- a stand-in for cfm-edge
 H.real_waf()
 dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
   return { q.headers["x-a"] and { 328, "DATE:HDR:x-a" } or nil }
@@ -97,11 +97,12 @@ local function fake_waf(check_fn)
     check = check_fn,
     should_push = function() return true end,
     also_rule_ids = function() return {} end,
-    after_clearance = function(_, a, why, ttl, id) return a == "challenge" and "logonly" or a, why, ttl, id, a == "challenge" end,
   }
 end
 do
-  local challenge = fake_waf(function() return true, "WAF_X:T", 600, "challenge", {}, 999 end)
+  local challenge = fake_waf(function()
+    return true, "WAF_X:T", 600, "challenge", {}, 999, { { reason = "WAF_X:T", ttl = 600, waf_rule_id = 999 }, "logonly", true }
+  end)
   local real, ctx = challenge.check, nil
   challenge.check = function(c) ctx = c; return real(c) end
   local r = H.run{ waf_fake = challenge, clearance = true, vars = { cookie_cfm_clearance = "good" } }
@@ -114,6 +115,17 @@ do
   r = H.run{ waf_fake = block }
   check(r.ok and r.exited == 403 and not r.rpcs:find("decision", 1, true),
         "block hit: 403 at once, no bridge decision, as before (" .. desc(r) .. ")")
+
+  -- cfm-edge gave no verdict: the request goes on, whatever fail_open is, and says so
+  local mute = fake_waf(function() return nil end)
+  for _, open in ipairs({ true, false }) do
+    r = H.run{ waf_fake = mute, fail_open = open }
+    check(r.ok and r.action == "waf_no_verdict" and r.upstream == "cfm_apache", "no verdict: allowed, reported (" .. desc(r) .. ")")
+  end
+  r = H.run{ waf_fake = mute, verdict = { ip_action = "block" } }
+  check(r.ok and r.exited == 403, "no verdict: the bridge's IP block still applies (" .. desc(r) .. ")")
+  r = H.run{ waf_fake = mute, micro = true }
+  check(r.ok and r.execd == nil, "no verdict with micro armed: origin, not the micro cache (" .. desc(r) .. ")")
 
   local boom = fake_waf(function() error("rule exploded") end)
   r = H.run{ waf_fake = boom, fail_open = true, verdict = { ip_action = "block" } }
@@ -190,7 +202,7 @@ do
   local function raised()
     return setmetatable({
       enabled = function() return true end,
-      check = function() return true, WISH.reason, 600, "challenge_v2", up, 531 end,
+      check = function() return true, WISH.reason, 600, "challenge_v2", up, 531, { up[1], "logonly", true } end,
     }, { __index = H.real_waf() })
   end
   r = H.run{ micro = true, waf_fake = raised() }

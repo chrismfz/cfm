@@ -99,7 +99,7 @@ func TestReferenceDetectorsConf_SiteCacheKnobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"site_cache = true,", "micro_cache_enforce = true,", "waf_judge = \"compare\","} {
+	for _, want := range []string{"site_cache = true,", "micro_cache_enforce = true,", "waf_judge = \"native\","} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("rendered cfm_bridge_config.lua lacks %q:\n%s", want, b)
 		}

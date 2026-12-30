@@ -13,7 +13,7 @@
 --       a legit save in exactly the false-positive-burst case the resume mechanism
 --       exists for. Fix: clearance_allow keys on clearance_ok alone, so a cleared
 --       resumed POST is treated like any cleared client (WAF still runs
---       unconditionally in Step 2 — block-tier blocks, post_clearance_action
+--       unconditionally in Step 2 — block-tier blocks, the engine's conversion
 --       risk-downgrades a challenge-tier hit; a clean request then fast-paths to
 --       origin at Step 2b). block_replayed now fires only for an UNCLEARED replay.
 --

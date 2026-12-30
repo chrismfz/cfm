@@ -7,7 +7,7 @@ Triage this WAF issue: $ARGUMENTS
 Use `docs/waf.md` (its false-positive case studies and excludes) and
 `docs/challenge-waf-release-checklist.md`, plus the lessons in `CLAUDE.md` §6.
 
-1. Identify the rule(s) involved in `configs/lua/cfm_waf.lua` /
+1. Identify the rule(s) involved in `configs/cfm-waf.rules` /
    `configs/lua/cfm_rules.lua` and explain what they match.
 2. Decide: is `$ARGUMENTS` a legitimate request being caught (false positive)
    or a real attack signal? Cross-check known offenders (Joomla K2 / elFinder

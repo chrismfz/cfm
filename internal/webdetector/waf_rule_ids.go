@@ -288,7 +288,7 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 428, Name: "rule_padded_body", ReasonFamily: "WAF_PADDED"},
 	// 431, 434 and 436: challenge_v2 since 2026-12-27 (logonly before). The
 	// family is high-risk, so a cleared client's hit is a block
-	// (post_clearance_action), which waf_security would ban for: held, as that
+	// (cfm-edge's judge), which waf_security would ban for: held, as that
 	// client may be a logged-in user pasting code.
 	{ID: 431, Name: "rule_php_char_pool_obfuscation", ReasonFamily: "WAF_BACKDOOR"},
 	{ID: 434, Name: "rule_php_superglobal_callable", ReasonFamily: "WAF_BACKDOOR"},

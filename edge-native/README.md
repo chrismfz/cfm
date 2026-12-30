@@ -15,7 +15,7 @@ deliberate exception to the docs policy (CLAUDE.md §7: finished work is
 deleted and left to git history): an entry here is the one place that says
 how to put the Lua back.
 
-Nothing here is packaged, deployed or run: the package stages `configs/`,
+Nothing here is packaged, deployed or run on a node (cfm-edge's tests read `0021-waf-verdict`): the package stages `configs/`,
 `scripts/` and `plugins/`, `make lua` reads `configs/lua/*.lua`, `make
 test-lua` runs `scripts/tests/*_test.lua`, and no guard or workflow walks this
 folder. Never load a file from here into an edge as is; a rollback follows
@@ -74,7 +74,6 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
-| What is done with the WAF's hits: `check()`, its order, modes, held bans, the headline | `cfm_waf.lua`, `cfm_waf_detectors.lua` | cfm-edge `modules/cfm_waf/src/judge.rs` (its `NATIVE-WAF-DECIDE.md`) | 2, compared (`cfm_waf_judge.lua`); 3 on a node with `WAF_JUDGE = native`: a change is one in both | 2026-12-30 |
 | Handing an upload to ClamAV on a site whose visitors wait (inline mode) | `cfm_clamav.lua` | with `cfm.lua` | not begun; every other upload: `0019` | 2026-12-30 |
 
 ## Entries
@@ -101,6 +100,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 | [`0018-log-line`](0018-log-line/README.md) | The line of each request that the daemon lives on, and its sending: `log-cfm.lua` whole, `auth_endpoint_tag` of `cfm_waf_detectors.lua`, the fingerprints' counts of `cfm_native.lua` | cfm-edge `ngx_cfm`, `cfm_log /run/cfm/ingest.sock;` (`modules/cfm_log`, `src/log.rs`; first in the cfm-edge release after 2026-12-30 13:10 UTC) | 2026-12-30 |
 | [`0019-addresses-uploads`](0019-addresses-uploads/README.md) | Whom CFM leaves alone, the key a client is counted under, a trusted proxy's address: `cfm_selfip.lua`, `cfm_ipkey.lua`. And handing an upload to ClamAV, but for inline mode: most of `cfm_clamav.lua` | cfm-edge `cfm_tables` (`cfm_tables_addr_v1`, `cfm_tables_client_v1`) and `cfm_upload_v1` (cfm-edge 1.31.11-20261230.013224) | 2026-12-30 |
 | [`0020-throttle-counters`](0020-throttle-counters/README.md) | The counters behind rules that throttle: most of `cfm_rules.lua`, `cfm_ua_emergency.lua` whole, their part of `cfm_purge.lua` | cfm-edge `cfm_throttle on;` (`cfm_throttle_v1`, cfm-edge 1.31.11-20261230.013224) | 2026-12-30 |
+| [`0021-waf-verdict`](0021-waf-verdict/README.md) | What becomes of a request's WAF hits: `check()` of `cfm_waf.lua` with every rule's site, `cfm_waf_detectors.lua` and `cfm_waf_judge.lua` whole, two thirds of `cfm_waf_native_request.lua` | cfm-edge's judge (`modules/cfm_waf/src/judge.rs`, `cfm_waf_decide_v1`; engine 21, cfm-edge 1.31.11-20261230.172809) | 2026-12-30 |
 
 The other native readings so far (`h2fp`, `tls_rtt`, `tcpfp`) are new readings, not replacements, and their Lua
 counterparts still run.

@@ -82,7 +82,7 @@ per-family thresholds, not to the emit path.
 ## Flow
 
 ```
- Lua WAF rule fires, record()                 configs/lua/cfm_waf.lua
+ a rule hits, cfm-edge's judge decides        configs/cfm-waf.rules
         │  cfm.lua pushes the HEADLINE hit only (ip_push),
         │  de-duped by should_push (below)
         ▼
@@ -212,8 +212,8 @@ hold, the volumes) is in the comments of `configs/detectors.conf`
 **Promoting a rule to `block` silently arms its family** on every node whose
 `detectors.conf` does not list it. Decide the autoblock intent in the same
 change: arm, hold the rule (`HoldAutoblock`), or hold the family
-(`heldAutoblockFamilies`). A held block rule must also run late in
-`cfm_waf.lua` (next section).
+(`heldAutoblockFamilies`). A held block rule must also stand late
+(`cfm.pos` from 5000 on in `configs/cfm-waf.rules`; next section).
 
 **Config keys** (`[waf_security]`): `ENABLED`, `EVERY` (20 s), `WINDOW`
 (30 m), `SAMPLE_LIMIT` (10), `DRY_RUN`, one key per family, `RULE_<id>`,
@@ -303,9 +303,8 @@ That was harmless while every block family was armed. Rule 101
 (`WAF_TRAVERSAL`) was the first block family held at 0, and evaluated first
 it would have shadowed `WAF_RCE` / `WAF_PHP_WRAPPER` / … on wrapper-LFI and
 LFI→RCE requests and cost them their ban. The fix is ORDER: the traversal
-steps (101, then 103) run after every armed block family in `cfm_waf.lua`
-(pinned by `scripts/tests/cfm_waf_traversal_test.lua` and
-`cfm_waf_severity_test.lua` test 15b).
+steps (101, then 103) run after every armed block family (since
+2026-12-30 their `cfm.pos`; cfm-edge's `a_ban_is_never_behind_a_held_block` pins it for every rule).
 
 **"Push every block-tier hit" was considered and deliberately rejected.** It
 would require removing the block short-circuit (every block `goto done`),
@@ -346,18 +345,17 @@ MSIE / Windows UAs) or an operator `block` mode blocks. Recorded at step 1
 it was the first block hit on every such request: sqlmap's own SQLi payload
 or a nuclei CVE probe never reached autoblock or the CVE alert. The block is
 now recorded after every armed block family and before traversal (step 1
-keeps the challenge / logonly tiers; `cfm_waf_bad_ua_shadow_test.lua`), and
-at `::done::` when an earlier block ended evaluation, so the 201 hit stays
+keeps the challenge / logonly tiers), and
+at the end when an earlier block ended evaluation, so the 201 hit stays
 in `hits`. Side effects, accepted: those requests run the remaining
 budget-capped detectors before blocking (~14.5k score-99 events a week in
 2026-10), feed the per-IP burst counters (510-512, armed), and the challenge
 / logonly hits behind 201 show in `also_rule_ids`. Authorised scanners
 (Nessus, Acunetix, AppScan are score 99) that send an armed payload are
 banned; `ALLOW_NETS` / `ALLOW_UA_CONTAINS` exempt them. A rule that raises
-behind the deferred block does not let the scanner through under
-`fail_open`: `_M.check` runs the pipeline under `xpcall` and, with a 201
-block pending, blocks as 201 and logs `[cfm_waf] rule raised behind a
-deferred rule-201 block`. Mirror image: an operator who arms `BAD_UA = 1`
+behind the deferred block does not let the scanner through: where the
+judge falls over the request has the strongest action of what hit it (rule 614,
+`WAF_UNREAD:JUDGE`). Mirror image: an operator who arms `BAD_UA = 1`
 loses the 201 ban where an earlier held or un-armed block rule also
 matched.
 
@@ -393,8 +391,7 @@ rather than per family, so `heldAutoblockFamilies` still holds one family
 and the "second held family" trigger above is not reached. 303 was step 14
 and 307 step 22, ahead of the armed SQLi / upload / CVE rules; 416 was 60e,
 ahead of the armed 10018. They now run in the late group before traversal
-(`cfm_waf_tier_review_2026_11_17_test.lua` pins an armed 301 keeping the
-headline over each). 332 (`WAF_RCE`) and 438 (`WAF_BACKDOOR`), promoted the
+(an armed 301 keeps the headline over each). 332 (`WAF_RCE`) and 438 (`WAF_BACKDOOR`), promoted the
 same day, are armed and stay where they are; 10019 was un-held (armed) and
 stays in the late group.
 
@@ -419,8 +416,8 @@ is held per rule (`RULE_319 = 0`): the 403 stops the request, and a ban would
 land on a home address that does not come back. Its family
 (`SQLI_UNION_VARIANT`) is armed by the block rule; the hold is what keeps it
 from banning. 319 was step 21bb, ahead of the armed CVE and upload rules; it
-now runs in the late group, before 303 (`cfm_waf_engine_alone_test.lua` pins that
-the armed ones keep the headline). Panel ports:
+now runs in the late group, before 303, and
+the armed ones keep the headline. Panel ports:
 no 319 hit on any of the 9 panel nodes in the same 7 days
 (`waf_rule_detail`), so the panel gate's block adds nothing there today.
 

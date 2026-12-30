@@ -13,33 +13,14 @@ import (
 	"time"
 )
 
-// The kept families are one list on each side: the edge decides which hits
-// survive a site owner's WAF switch, the daemon which rules it refuses to
-// exclude for one.
-func TestWAFTenantKeptFamilies_LuaParity(t *testing.T) {
-	src, err := os.ReadFile(findCFMRoot(t) + "/configs/lua/cfm_waf.lua")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(src)
-	start := strings.Index(s, "_M.WAF_TENANT_KEPT_REASONS = {")
-	if start < 0 {
-		t.Fatal("WAF_TENANT_KEPT_REASONS not found in cfm_waf.lua")
-	}
-	block := s[start : start+strings.Index(s[start:], "\n}")]
-	var lua []string
-	for _, m := range regexp.MustCompile(`(?m)^\s*(WAF_[A-Z0-9_]+)\s*=\s*true`).FindAllStringSubmatch(block, -1) {
-		lua = append(lua, m[1])
-	}
+// The kept families: which rules the daemon refuses to exclude for a site owner, and which hits survive
+// its WAF switch at the edge (cfm-edge's judge; its tests read this package's list from here).
+func TestWAFTenantKeptFamilies_Parity(t *testing.T) {
 	var goList []string
 	for f := range wafTenantKeptFamilies {
 		goList = append(goList, f)
 	}
-	sort.Strings(lua)
 	sort.Strings(goList)
-	if strings.Join(lua, ",") != strings.Join(goList, ",") || len(goList) == 0 {
-		t.Fatalf("kept families differ\n lua: %v\n go:  %v", lua, goList)
-	}
 	// The cfm-admin pages keep a copy to know what not to offer a site owner.
 	js, err := os.ReadFile(findCFMRoot(t) + "/internal/webui/static/assets/webdet/excludes-model.js")
 	if err != nil {

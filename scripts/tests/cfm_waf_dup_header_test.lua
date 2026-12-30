@@ -18,7 +18,6 @@ _G.ngx = {
 
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
-local det = require("cfm_waf_detectors")
 
 local fails = 0
 local function check(cond, msg)
@@ -33,7 +32,7 @@ local CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " .
 -- ── check(): the late rules still run ──────────────────────────────────────
 local body = "--XB\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n" ..
              "Content-Type: text/plain\r\n\r\nhello\r\n--XB--\r\n"
-dofile("scripts/tests/waf_engine_stub.lua").says({ { 101, "TRAVERSAL" } }) -- it has no Lua
+dofile("scripts/tests/waf_engine_stub.lua").says({ { 101, "TRAVERSAL" } })
 local ok2, hit, reason, _, action, _, rule_id = pcall(waf.check, {
   uri = "/index.php", args = "file=../../../../etc/passwd", method = "POST",
   ip = "203.0.113.9", body = body,

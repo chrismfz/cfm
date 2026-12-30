@@ -126,48 +126,20 @@ end
 -- The rules on a query and a body read as much of the body as they are told to, of a body handed over whole.
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
 do
-  local told, wider
-  engine.says(function(q) if told then wider = q.budget else told = q end return {} end)
+  local told
+  engine.says(function(q) told = q return {} end)
   local body = '{"pad":"' .. string.rep("a", 40000) .. '"}'
   for ct, want in pairs({
     ["application/json"] = 32768, ["application/vnd.api+json"] = 32768, ["text/plain"] = 2048, [""] = 2048,
     ["application/x-www-form-urlencoded"] = 8192, ["multipart/form-data; boundary=x"] = 16384, ["text/xml"] = 16384,
   }) do
-    told, wider = nil, nil
+    told = nil
     waf.check({ uri = "/", args = string.rep("x=1&", 2500), method = "POST", ip = "1.2.3.4", headers = { ["content-type"] = ct }, body = body })
-    -- and once more with all that cfm.lua holds, where that is more (body_scan_wide)
-    check(wider == (want < 32768 and 32768 or nil), "asked again of " .. ct .. ": " .. tostring(wider))
+    -- and how far its second look goes (body_scan_wide)
+    check(told.wide == 32768, "a second look at " .. ct .. ": " .. tostring(told.wide))
     check(told.budget == want and told.body == body and #told.query == 10000, "the engine is told " .. want .. " of " .. ct .. ": " .. tostring(told.budget))
   end
   engine.says({})
-end
-
--- ── Test 7: normalize() fast path is semantically identical ──────────────────
--- The fast path (no "%" in input) skips both url_decode_once gsubs. Verify
--- that for a representative set of inputs the result still matches what
--- the slow path would produce. Build a fresh util module loaded with a
--- dummy CFG to access its private helpers.
-do
-  -- Slow-path reference: replicate the original normalize using the public
-  -- helpers we still have: compare fast-path output to manually-constructed
-  -- expectations (cfm_waf_hex_decode_test.lua pins url_decode_once itself).
-  local cases = {
-    { input = "Hello, World",          want = "hello, world",       label = "ascii no %" },
-    { input = "ABC123",                want = "abc123",             label = "no special chars" },
-    { input = "",                      want = "",                   label = "empty" },
-    { input = "{\"a\":1,\"b\":\"X\"}", want = "{\"a\":1,\"b\":\"x\"}", label = "json no %" },
-    -- With "%": slow path runs url_decode_once twice. Both should produce
-    -- the same output regardless of fast path, since the input is the same.
-    { input = "%41%42",                want = "ab",                 label = "double-decoded ascii" },
-    { input = "abc%20def",             want = "abc def",            label = "single decode space" },
-    { input = "100%",                  want = "100%",               label = "trailing % no hex (slow path no-op)" },
-    { input = "%2541",                 want = "a",                  label = "double-encoded A" },
-  }
-  for _, c in ipairs(cases) do
-    local got, want = util.normalize(c.input), c.want
-    check(got == want,
-      "normalize semantics " .. c.label .. ": got=" .. tostring(got) .. " want=" .. tostring(want))
-  end
 end
 
 -- ── Test 10 (F08): the cfm.lua body reader must not truncate below the WAF's

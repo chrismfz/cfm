@@ -61,8 +61,8 @@ var edgePackagedLuaModules = []string{
 	"cfm_native.lua", "cfm_origin_ka.lua", "cfm_panel.lua",
 	"cfm_panel_hosts.lua", "cfm_panel_tunnel.lua", "cfm_pcw.lua", "cfm_purge.lua",
 	"cfm_rules.lua", "cfm_shdict.lua", "cfm_stats.lua", "cfm_tables.lua",
-	"cfm_tlsfp.lua", "cfm_waf.lua", "cfm_waf_detectors.lua",
-	"cfm_waf_excl.lua", "cfm_waf_judge.lua", "cfm_waf_modes.lua", "cfm_waf_native_request.lua", "cfm_waf_util.lua",
+	"cfm_tlsfp.lua", "cfm_waf.lua",
+	"cfm_waf_excl.lua", "cfm_waf_modes.lua", "cfm_waf_native_request.lua", "cfm_waf_util.lua",
 }
 
 // edgeHealthReloadGrace is how long after a Lua change the edge may still run
