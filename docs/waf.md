@@ -164,6 +164,13 @@ There is no CLI to change a rule's mode. It stands in one place, the rule's own 
   the cart routes, 10036's `_HOOK` tags, 10042 for a logged-in visitor, 10045's `TOKEN`.
 - `hold`: a block is a 403 without a ban (`RULE_<id> = 1` in `[waf_security]` arms it on a
   node). Its hit is recorded behind every armed block.
+- `cfm`: how cfm-edge's twin of `check()` judges a hit (its `NATIVE-WAF-DECIDE.md`; since 2026-12-30, compared in its
+  tests, and nothing decides by it yet). `pos` is the rule's place: **a rule that bans goes below 5000**; from
+  5000 stand those whose block does not (10018 and 10019 are there too: they never meet the ones that they would be behind); from 9000 those
+  that are asked behind a block as well. A place is one rule's. `say` is the reason,
+  where it is not the family and the tag. `not_on: installer` is for a rule on a body that stands down on the
+  pages of `is_known_legit_php_upload_endpoint`. **Until the engine decides, a change to `check()` is one here too**, or in cfm-edge's
+  `modules/cfm_waf/src/judge.rs`, whose tests compare the two.
 
 After a change: `make waf-modes`, which writes the two files that the edge's Lua
 (`cfm_waf_modes.lua`) and the daemon (`waf_modes_gen.go`) read, then a look at their diff.

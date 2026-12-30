@@ -1262,6 +1262,9 @@ local function owner_hit(st, rid, kind)
   end
   return false
 end
+-- NATIVE: cfm-edge has a twin of what stands from here to check() (modules/cfm_waf/src/judge.rs; its
+-- NATIVE-WAF-DECIDE.md). Stage 1: compared in its tests, on every hit; this decides. A change here is
+-- one there too: in the rule's `cfm` in configs/cfm-waf.rules (its place and its reason), or in that file.
 local function check_impl(ctx, st)
   if not CFG.enabled then
     return false, nil, nil, nil
@@ -2600,7 +2603,7 @@ local function check_impl(ctx, st)
   st.late = true
   -- ── CVE-2026-19632 TranslatePress unauth account takeover (10018-10020) ──
   -- Placed after every armed block-tier family, next to traversal, for the
-  -- same reason: 10019 and 10020 block at the edge but their autoblock is
+  -- same reason: 10020 blocks at the edge but its autoblock is
   -- held in code (WAFRule.HoldAutoblock), so evaluated earlier a held hit would
   -- own the headline and take the ban and alert away from an armed rule on
   -- the same request (`string_ids=1` added to a SQLi POST). 10018 is armed

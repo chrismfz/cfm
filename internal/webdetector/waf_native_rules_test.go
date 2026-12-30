@@ -32,6 +32,7 @@ var nativeRuleFields = map[string]bool{
 	"where": true, "tf": true, "multi": true, "match": true, "all_of": true, "when": true,
 	"head": true, "budget": true, "weight": true, "legs": true,
 	"mode": true, "modes": true, "hold": true, // engine 16; waf_modes_test.go
+	"cfm": true, // engine 16; TestNativeWAFRules_Place
 }
 
 var nativeTagRE = regexp.MustCompile(`^[A-Z0-9_]{1,64}$`)
@@ -800,6 +801,89 @@ func TestNativeWAFRules_Schema(t *testing.T) {
 	}
 }
 
+// nativePlaceProblems: what is wrong with a rule's `cfm`, how it is judged by cfm-edge's twin of
+// check() (modules/cfm_waf/src/judge.rs, which takes nothing that it does not know). places: the
+// rules seen so far, by their place.
+func nativePlaceProblems(r map[string]json.RawMessage, places map[int]string) []string {
+	var bad []string
+	add := func(f string, a ...any) { bad = append(bad, fmt.Sprintf(f, a...)) }
+	var c map[string]json.RawMessage
+	if err := json.Unmarshal(r["cfm"], &c); err != nil {
+		return []string{"cfm: want an object with a pos"}
+	}
+	for k := range c {
+		if k != "pos" && k != "say" && k != "not_on" {
+			add("cfm.%s: the judge does not know it", k)
+		}
+	}
+	var pos int
+	if err := json.Unmarshal(c["pos"], &pos); err != nil || pos < 1 || pos > 9999 {
+		add("cfm.pos %s: want 1 to 9999", c["pos"])
+	} else if other := places[pos]; other != "" {
+		add("cfm.pos %d is rule %s's", pos, other)
+	} else {
+		places[pos] = string(r["id"])
+	}
+	if v, ok := c["not_on"]; ok && string(v) != `"installer"` {
+		add("cfm.not_on %s: want installer", v)
+	}
+	if v, ok := c["say"]; ok {
+		var one string
+		by := map[string]string{}
+		if json.Unmarshal(v, &one) == nil {
+			by["*"] = one
+		} else if err := json.Unmarshal(v, &by); err != nil || len(by) == 0 || by["*"] == "" {
+			add("cfm.say %s: want a reason, or one by tag with a * for the others", v)
+		}
+		var tags []string
+		_ = json.Unmarshal(r["tags"], &tags)
+		for _, say := range by {
+			if fam, _, _ := strings.Cut(say, ":"); len(tags) == 0 || fam != tags[0] {
+				add("cfm.say %q: not of its family", say)
+			}
+		}
+	}
+	return bad
+}
+
+func TestNativeWAFRules_Place(t *testing.T) {
+	_, rules := readNativeRules(t)
+	places := map[int]string{}
+	for _, r := range rules {
+		for _, p := range nativePlaceProblems(r, places) {
+			t.Errorf("rule %s: %s", r["id"], p)
+		}
+		// who is banned is the headline's: a ban behind a block without one is no ban. 10018 and
+		// 10019 never meet 10020, the one they would be behind; WAF_TRAVERSAL is held as a family.
+		var id int
+		var place struct{ Pos int }
+		_ = json.Unmarshal(r["id"], &id)
+		_ = json.Unmarshal(r["cfm"], &place)
+		reg, _ := WAFRuleByID(id)
+		bans := string(r["hold"]) != "true" && (string(r["mode"]) == `"block"` || bytes.Contains(r["modes"], []byte(`"block"`)))
+		if bans && place.Pos >= 5000 && reg.ReasonFamily != "WAF_TRAVERSAL" && id != 10018 && id != 10019 {
+			t.Errorf("rule %d bans, at %d: below 5000, or it stands behind blocks without a ban", id, place.Pos)
+		}
+	}
+	for _, c := range []struct{ cfm, want string }{
+		{`{"pos": 7}`, ""},
+		{`{"pos": 7, "say": "WAF_CVE:X:{tag}", "not_on": "installer"}`, ""},
+		{`{"pos": 7, "say": {"A": "WAF_CVE:A", "*": "WAF_CVE:B"}}`, ""},
+		{`null`, "cfm.pos : want 1 to 9999"},
+		{`{"pos": 0}`, "cfm.pos 0: want 1 to 9999"},
+		{`{"pos": 5}`, "cfm.pos 5 is rule 1's"},
+		{`{"pos": 7, "say": "WAF_RCE:X"}`, `cfm.say "WAF_RCE:X": not of its family`},
+		{`{"pos": 7, "say": {"A": "WAF_CVE:A"}}`, `cfm.say {"A": "WAF_CVE:A"}: want a reason, or one by tag with a * for the others`},
+		{`{"pos": 7, "not_on": "x"}`, `cfm.not_on "x": want installer`},
+		{`{"pos": 7, "stage": 1}`, "cfm.stage: the judge does not know it"},
+	} {
+		r := map[string]json.RawMessage{"id": json.RawMessage("2"), "tags": json.RawMessage(`["WAF_CVE"]`), "cfm": json.RawMessage(c.cfm)}
+		if got := strings.Join(nativePlaceProblems(r, map[int]string{5: "1"}), "; "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.cfm, got, c.want)
+		}
+	}
+}
+
 // native402 is a short 402 (engine 2) for the cases below.
 const native402 = `{"id": 402, "name": "rule_upload_content", "description": "x", "rev": 1, "engine_min": 2,
  "tags": ["WAF_UPLOAD_CONTENT"], "phase": "body",
@@ -1535,7 +1619,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		if err := json.Unmarshal(m[1], &r); err != nil {
 			t.Fatal(err)
 		}
-		for _, k := range []string{"name", "description", "rev", "mode", "modes", "hold", "engine_min"} {
+		for _, k := range []string{"name", "description", "rev", "mode", "modes", "hold", "cfm", "engine_min"} {
 			delete(r, k)
 		}
 		recorded[fmt.Sprint(r["id"])] = r
@@ -1558,7 +1642,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 			continue
 		}
 		// what the engine does not evaluate
-		for _, k := range []string{"name", "description", "rev", "mode", "modes", "hold", "engine_min"} {
+		for _, k := range []string{"name", "description", "rev", "mode", "modes", "hold", "cfm", "engine_min"} {
 			delete(r, k)
 		}
 		j, err := json.Marshal(r)
