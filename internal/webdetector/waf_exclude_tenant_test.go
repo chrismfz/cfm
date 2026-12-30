@@ -237,7 +237,7 @@ func TestScopedWAFExcludeAPI(t *testing.T) {
 		keys = append(keys, x.Type+":"+x.Value+":"+strings.Join(x.ScopeHosts, "+"))
 	}
 	sort.Strings(keys)
-	if strings.Join(keys, " ") != "host:t1.gr:t1.gr+t2.gr host:t2.gr:t1.gr+t2.gr path:/wp-admin/admin-ajax.php:t1.gr" {
+	if strings.Join(keys, " ") != "host:t1.gr:t1.gr host:t2.gr:t2.gr path:/wp-admin/admin-ajax.php:t1.gr" {
 		t.Fatalf("scoped list: %v", keys)
 	}
 	// Another tenant sees none of it.

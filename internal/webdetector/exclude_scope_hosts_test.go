@@ -18,8 +18,9 @@ func scopeSet(hosts ...string) map[string]struct{} {
 // the writer's other domains.
 func TestHostExcludeAfterDomainMoves(t *testing.T) {
 	s := newExcludeStore(filepath.Join(t.TempDir(), "excludes.json"))
-	// Account A (d.com, x.com, y.com) excludes d.com.
-	if !s.Add("host", "d.com", scopeSet("d.com", "x.com", "y.com")) {
+	// Account A (d.com, shop.d.com, x.com) excludes d.com; the entry keeps the
+	// two names it can apply to.
+	if !s.Add("host", "d.com", scopeSet("d.com", "shop.d.com", "x.com")) {
 		t.Fatal("add")
 	}
 	// d.com moves to account B.
@@ -34,7 +35,7 @@ func TestHostExcludeAfterDomainMoves(t *testing.T) {
 			t.Fatalf("B sees A's other domain %q in scope_hosts %v", h, listed[0].ScopeHosts)
 		}
 	}
-	if got := s.List()[0].ScopeHosts; len(got) != 3 {
+	if got := s.List()[0].ScopeHosts; len(got) != 2 {
 		t.Fatalf("stored scope_hosts changed: %v", got)
 	}
 

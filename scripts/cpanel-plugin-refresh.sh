@@ -22,6 +22,7 @@ LIB=/usr/local/cpanel/base/cfm/lib
 TEMPLATES=/usr/local/cpanel/base/cfm/templates
 WHM_CGI=/usr/local/cpanel/whostmgr/docroot/cgi/cfm_whm.cgi
 CPANEL_CGI=/usr/local/cpanel/base/3rdparty/cfm_cpanel.cgi
+RESELLER_CGI=/usr/local/cpanel/whostmgr/docroot/cgi/cfm_whm_reseller.cgi
 
 # Act only on a cPanel host where the plugin is already installed. The live
 # bootstrap.php is the install marker; without it we never create the plugin.
@@ -51,6 +52,10 @@ refresh lib/cfm_api.php     "$LIB/cfm_api.php"     0644
 refresh templates/index.php "$TEMPLATES/index.php" 0644
 refresh lib/cfm_whm.cgi     "$WHM_CGI"             0755
 refresh lib/cfm_cpanel.cgi  "$CPANEL_CGI"          0755
+# Only where reseller.sh turned it on: an upgrade never adds the WHM entry.
+if [ -f "$RESELLER_CGI" ]; then
+    refresh lib/cfm_whm_reseller.cgi "$RESELLER_CGI" 0755
+fi
 
 if [ "$ok" = 1 ]; then
     echo "CFM: refreshed cPanel/WHM plugin code."

@@ -2,7 +2,6 @@ package webdetector
 
 import (
 	"net/http"
-	"sort"
 	"strings"
 
 	"cfm/internal/logging"
@@ -35,12 +34,7 @@ func logClamSigIgnoreAudit(r *http.Request, action, host, pattern, result string
 	}
 	actor := "admin"
 	if scope := vhostScopeFromContext(r.Context()); scope != nil {
-		hosts := make([]string, 0, len(scope))
-		for h := range scope {
-			hosts = append(hosts, h)
-		}
-		sort.Strings(hosts)
-		actor = "scoped:" + strings.Join(hosts, ",")
+		actor = "scoped:" + strings.Join(clipHosts(scopeMapToHosts(scope)), ",")
 	}
 	logging.LogfCLAM("[clam_sigignore] action=%s host=%q pattern=%q result=%s actor=%s remote=%s",
 		action, host, pattern, result, actor, r.RemoteAddr)

@@ -721,7 +721,7 @@ export const siteCacheMixin = {
     // ── Recipes ──────────────────────────────────────────────────────────
     selectSCRecipe(key) {
       this.scRecipeKey = key;
-      const seed = this.scVhostFilter || (this.isScoped ? this.allowedVhosts.filter((h) => !h.includes("*") || isWildcard(h)).join(", ") : "");
+      const seed = this.scVhostFilter || (this.isScoped && !this.isReseller ? this.allowedVhosts.filter((h) => !h.includes("*") || isWildcard(h)).join(", ") : "");
       this.scRecipeVars = scRecipeVarsDefaults(scRecipe(key), { vhosts: seed });
     },
     async createSCRecipe() {

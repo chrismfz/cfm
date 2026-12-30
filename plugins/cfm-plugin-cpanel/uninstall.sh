@@ -24,6 +24,9 @@ if [ -f "$CPANEL_CONF" ]; then
     /usr/local/cpanel/bin/unregister_appconfig "$CPANEL_CONF" || true
 fi
 
+# The reseller entry (reseller.sh on), where it is.
+bash "$(dirname "${BASH_SOURCE[0]}")/reseller.sh" off || true
+
 # Remove Jupiter plugin entries (old + new ids) if supported
 if [ -x /usr/local/cpanel/scripts/uninstall_plugin ]; then
     echo "[+] Removing Jupiter plugin entries..."

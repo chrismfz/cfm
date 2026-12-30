@@ -125,6 +125,7 @@ cfm auth user add -u <name> -r admin
 |---|---|
 | ClamAV (`nixpal-clamav`) | the package ships `clamd.conf`, the units and the timer. The fleet's `freshclam.conf` adds the Sanesecurity and cfm-web databases (`cfm.myip.gr/clamav/*`): copy it from the reference node, run `freshclam`, then `systemctl enable --now nixpal-clamav nixpal-freshclam.timer` (`docs/clamav.md`) |
 | cPanel/WHM plugin | `bash /usr/share/cfm/plugins/cfm-plugin-cpanel/install.sh` (enables the `cfm_cpanel` feature in every feature list, restarts cpsrvd; later upgrades refresh it) |
+| CFM in WHM for resellers (optional) | `bash /usr/share/cfm/plugins/cfm-plugin-cpanel/reseller.sh on` (`off` removes it; `docs/cpanel-plugin-token-transport.md`) |
 | Apache TSV log (cPanel, optional) | `install -m 0644 /usr/share/cfm/configs/httpd-cfm.conf /etc/apache2/conf.d/`, `apachectl -t`, graceful. Only the web detector's file source for when the edge socket is off; most edge nodes run without it. Its other two parts are covered elsewhere now: `cfm realip fix` writes the loopback trust (§5) and the edge hides `Upgrade` / `Alt-Svc` itself. Rotation: `docs/log-rotation.md` |
 
 ## 5. The edge

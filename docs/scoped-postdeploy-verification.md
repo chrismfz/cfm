@@ -85,6 +85,22 @@ Expected:
 - Scoped badge and `tokens/me` scoped state remain consistent with tab context.
 - No delayed token race causing scoped tab to momentarily gain admin capabilities.
 
+## 5b) A reseller in WHM (where `reseller.sh on`)
+
+As the reseller in WHM, open Plugins > CFM Security:
+
+- the bar gives their user, how many accounts and how many host names;
+- `tokens/me` is `scoped:true`, and its `vhosts` hold a domain of each of their
+  accounts, and none of an account of root's or another reseller's;
+- sections 2 and 4 hold as for a cPanel user;
+- at a customer's domain (`https://<customer>:2087`) it refuses and names the
+  server's address; `https://<server>/~<account>/<a file of theirs>` is a 404;
+- the same user's **cPanel** CFM still shows their own account only;
+- root sees the entry too and is sent to the CFM Admin page.
+
+`grep whm-reseller /var/log/cfm/cfm.log` shows each token minted, with its count
+of vhosts.
+
 ## 6) Pass/fail outcome template
 
 - **PASS** if all expectations above hold in both initial load and post-reload cycle.

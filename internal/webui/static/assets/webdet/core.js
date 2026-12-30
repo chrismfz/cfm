@@ -63,6 +63,9 @@ export function createWebdetApp(config) {
         isScopedMode: false,
         tokenRole: "viewer",
         allowedVhosts: [],
+        // A WHM reseller's token: its vhosts are many customers' sites, so no
+        // form starts with all of them (vhostPrefill).
+        isReseller: false,
         scopedExcludeManagementAllowed: true,
         meLoaded: false,
         // Known vhost names for the host-input datalists (vhost live,
@@ -81,6 +84,8 @@ export function createWebdetApp(config) {
       isScoped() { return this.isScopedMode; },
       canWrite() { return this.isAdmin || this.tokenRole !== "viewer"; },
       hasScopedVhosts() { return this.isScoped && this.allowedVhosts.length > 0; },
+      // What a form's "sites" field starts with: an account's own, else empty.
+      vhostPrefill() { return this.isScoped && !this.isReseller ? this.allowedVhosts.join(", ") : ""; },
       isOverviewPage() { return this.pageMode === "overview"; },
       isVhostPage() { return this.pageMode === "vhost"; },
       isControlsPage() { return this.pageMode === "controls"; },
@@ -391,7 +396,7 @@ export function createWebdetApp(config) {
         const firstHost = this.allowedVhosts[0];
         if ("vhostFocusHost" in this.$data && !this.vhostFocusHost) this.vhostFocusHost = firstHost;
         if ("vhostOverviewHost" in this.$data && !this.vhostOverviewHost) this.vhostOverviewHost = firstHost;
-        if ("ruleForm" in this.$data) this.ruleForm.vhosts = this.allowedVhosts.join(", ");
+        if ("ruleForm" in this.$data) this.ruleForm.vhosts = this.vhostPrefill;
         if ("simulateForm" in this.$data && !this.simulateForm.host) this.simulateForm.host = firstHost;
       },
       applyScopedChrome() {
@@ -444,6 +449,7 @@ export function createWebdetApp(config) {
         this.isAdmin = !this.isScopedMode;
         this.tokenRole = String(resolvedMe?.role || (this.isAdmin ? "admin" : "viewer")).toLowerCase();
         this.allowedVhosts = Array.isArray(resolvedMe?.vhosts) ? resolvedMe.vhosts.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean) : [];
+        this.isReseller = this.isScopedMode && String(resolvedMe?.label || "").startsWith("whm-reseller:");
         this.scopedExcludeManagementAllowed = !this.isScopedMode || this.isScopedExcludeManagementAllowedFromIdentity(resolvedMe);
         this.applyScopedDefaults();
         this.enforceScopedExcludeControls?.();

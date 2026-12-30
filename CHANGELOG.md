@@ -21,6 +21,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **A WHM reseller can see CFM for all their accounts on one page** (WHM > Plugins > CFM Security): challenges, WAF hits, traffic, exceptions,
+  rules and site cache, as each account sees its own in cPanel. Off by default; on a node: `bash
+  /usr/share/cfm/plugins/cfm-plugin-cpanel/reseller.sh on` (`off` removes it). The accounts are those cPanel says the reseller owns, and it
+  needs a login to WHM: the same user's cPanel or webmail session does not open it, and it opens only at the server's own name (`https://<server>:2087`). Read "Before you turn it on" in
+  `docs/cpanel-plugin-token-transport.md` first.
 - **Site cache: see one site.** Type any part of its name at the top of cfm-admin's Site cache page ("enautilia" finds `e-nautilia.gr`) and one card says what the
   cache does for it: people served a copy, the site's time and the data saved, hits and misses of people, bots and static files, a chart by the hour or the
   day. For a site without the page cache: what it could give, or what its trial says, now with the data too. The lists stay below, and a name in any of them opens the card.
@@ -39,6 +44,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   engine fall over is challenged instead (rule 614; logged only for a visitor who has solved a challenge).
 - `/etc/cfm/cfm_waf_config.lua` (a node's own WAF settings; no fleet node has one) works as before, but a setting or a value that nobody knows is without effect and named in the
   edge's error log: `true` is no mode any more, and a word like `"off"` no longer switches a rule off (`false` and `"disabled"` do).
+- **A token over the sites of several cPanel accounts must name the sites of a path exclude** (`scope_hosts`, 400 otherwise). An account's own
+  token is as before.
+
+### Fixed
+- **CFM in cPanel opens for an account with many domains.** With more than about 2 KB of host names (some 15 domains) the page said "CFM API
+  auth failed": the daemon sent its answer in chunks, which the plugin cannot read. Past 16 KB the token itself was refused too; that limit is
+  512 KB now.
+- **The WebDetector page of a cPanel login asks once for its challenged sites**, not once per site every 5 seconds: an account with some 50 names
+  ran into its own rate limit there.
+- **Reloading CFM in cPanel no longer piles up tokens**: a user's ten newest stay valid.
 
 ### Removed
 - **`[webdetector] WAF_JUDGE`** and the check `native-waf-judge`: there is one judge. A line that still sets it does nothing
