@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.30
+
 ### Added
 - **A feed type for "never ban it automatically" that opens no port: `NOBAN`.** An `ALLOW` feed opens every port of
   the node to its addresses, though a monitor, a payment provider or a customer's office only has to survive a
