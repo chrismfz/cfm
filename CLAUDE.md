@@ -860,8 +860,7 @@ decisions).
   intent in the same change. **A rule keyed on a request FIELD reads it as PHP registers it**:
   `fields.rs` in cfm-edge (`Field`, `Req::each`), never a hand-rolled split: a field the edge reads
   differently from PHP is a bypass. The Lua has no reader since 2026-12-30
-  (`edge-native/0017-php-field-reader`): it asks the engine (`cfm_waf_native_request.lua`: `fields`,
-  `upload_words`). Change the reader only with cfm-edge's `make test-rust` passing, which compares it with a real PHP.
+  (`edge-native/0017-php-field-reader`): it asks the engine (`cfm_waf_native_request.lua` `upload_words`). Change the reader only with cfm-edge's `make test-rust` passing, which compares it with a real PHP.
 
 ### Concurrency / process lifecycle
 - When spawning subprocesses or background refreshers, ensure reaping, bounded

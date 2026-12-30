@@ -77,7 +77,7 @@ readonly CFM_LUA_MANIFEST=(
     cfm_origin_ka.lua cfm_panel.lua cfm_panel_hosts.lua cfm_panel_tunnel.lua
     cfm_pcw.lua cfm_purge.lua cfm_rules.lua cfm_selfip.lua cfm_shdict.lua cfm_stats.lua cfm_tables.lua
     cfm_tlsfp.lua cfm_ua_emergency.lua cfm_waf.lua cfm_waf_detectors.lua
-    cfm_waf_excl.lua cfm_waf_modes.lua cfm_waf_native_request.lua cfm_waf_util.lua log-cfm.lua
+    cfm_waf_excl.lua cfm_waf_modes.lua cfm_waf_native_request.lua cfm_waf_util.lua
 )
 
 readonly EDGE_BIN="/usr/sbin/cfm-edge"
@@ -421,6 +421,10 @@ require_own_store() {
     rc=0
     grep -qaF cfm_throttle "$EDGE_BIN" || rc=$?
     [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_throttle): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
+    # and the line of each request, which the daemon lives on (cfm-edge NATIVE-LOG.md)
+    rc=0
+    grep -qaF "a line of each request to" "$EDGE_BIN" || rc=$?
+    [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_log): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
 }
 
 adopt_cfm_edge() {

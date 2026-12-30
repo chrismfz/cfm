@@ -146,7 +146,7 @@ const (
 	fcSt4xx
 	fcSt5xx
 	fcStOther
-	// fcFacts: POSTs that carried the edge's form facts (log-cfm.lua column
+	// fcFacts: POSTs that carried the edge's form facts (cfm-edge's line, column
 	// 15); the automatic form arm needs them to know the AJAX share. Last,
 	// so a snapshot from before it loads (a shorter array) and an older
 	// daemon reads a newer one (the extra element is dropped).

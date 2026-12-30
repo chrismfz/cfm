@@ -16,7 +16,7 @@ import (
 //
 // The edge sends, on every login POST, what it alone can see: whether the
 // response set WordPress's logged-in cookie with a real value, the
-// Set-Cookie NAMES and the Location PATH (log-cfm.lua column 14,
+// Set-Cookie NAMES and the Location PATH (cfm-edge's line, column 14,
 // LogRec.Auth). authOutcome turns those into a verdict. Nothing counts logins
 // yet. This corpus groups those lines by their shape (tag, outcome, upstream,
 // status, path, Location, cookie names) so a fleet read can decide, per CMS, which shape is

@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-// The edge's form-facts column (log-cfm.lua column 15, counted from 0: the
+// The edge's form-facts column (cfm-edge's line, column 15, counted from 0: the
 // line's 16th field; docs/form-abuse.md
 // §4): sent on a POST the edge's form gate takes, which is a superset of the
 // form endpoint table. The edge reports facts only; which endpoint the POST
@@ -49,7 +49,7 @@ var (
 )
 
 // formAjaxActions is the set of admin-ajax actions the edge may write as
-// aa= (log-cfm.lua AJAX_FORM_ACTIONS): the endpoint table's known lines
+// aa= (cfm-edge's modules/cfm_log/src/form.rs ACTIONS): the endpoint table's known lines
 // "/*wp-admin/admin-ajax.php?action=<action>", whose kind they take. One
 // list: cfm_log_form_test.lua pins the edge's copy to the same lines.
 func formAjaxActions() map[string]bool {

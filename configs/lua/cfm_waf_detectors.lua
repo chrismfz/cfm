@@ -1,18 +1,14 @@
 -- /var/lib/cfm/lua/cfm_waf_detectors.lua (CFM-managed canonical location)
 --
--- What cfm_waf.lua and log-cfm.lua read of a request themselves. The WAF's rules are cfm-edge's
+-- What cfm_waf.lua reads of a request themselves. The WAF's rules are cfm-edge's
 -- engine's (edge-native/0008 and 0010 to 0014); here are the gates that only the host can
--- answer and the login endpoints. The fields and the files of a form are the engine's to read
+-- answer. The fields and the files of a form are the engine's to read
 -- (cfm_waf_native_request.lua, edge-native/0017-php-field-reader).
 --
 -- Initialisation: cfm_waf.lua calls _M.init(CFG, util) once at module
 -- load. CFG and the named util helpers are then available as upvalues
 -- to every function here. Late-binding upvalues mean their bodies
 -- can be defined before init() runs (Lua reads upvalues at call time).
---
--- auth_endpoint_tag, the list of login endpoints, is log-cfm.lua's (the login-outcome
--- column, docs/webdetector-signals-v2.md); the engine's 501 has its own copy (cfm-edge
--- modules/cfm_waf/src/login.rs): change the two together.
 
 local _M = {}
 
@@ -25,9 +21,7 @@ _M.trim_ows = require("cfm_waf_util").trim_ows -- a field: the chunk is at Lua's
 local has, header_string, lower, strip_host_port
 
 -- has/lower are pure (cfm_waf_util requires nothing), so they are bound at
--- load as well: _M.auth_endpoint_tag is called by log-cfm.lua, which can run
--- in a worker before cfm_waf has called init(). init() rebinds them to the
--- same functions.
+-- load as well. init() rebinds them to the same functions.
 do
   local ok, u = pcall(require, "cfm_waf_util")
   if ok and type(u) == "table" then has, lower = u.has, u.lower end
@@ -140,58 +134,6 @@ function _M.xss_body_admin_request(uri, cookie, headers, host)
   if u:find("^/cpsess%d+/") and xss_is_panel_host(host) then return true end
   return false
 end
-
--- ─────────────────────────────────────────────────────────────────────────────
--- AUTH / BRUTE / XML-RPC HELPERS
--- ─────────────────────────────────────────────────────────────────────────────
-
--- log-cfm.lua's auth_field skips any POST whose URI holds neither "login"
--- nor "admin" before calling this: a new leg keyed on neither must change
--- that pre-check too (scripts/tests/cfm_log_auth_test.lua pins every leg).
-local function auth_endpoint_tag(uri, method)
-  uri = lower(uri or "")
-  method = lower(method or "get")
-
-  if has(uri, "/wp-login.php") then return "AUTH_WP_LOGIN" end
-  -- phpMyAdmin's index.php serves every action, so not login-only: a POST
-  -- there counts only with a password field (pma_password on its login
-  -- form; none of its other forms posts one).
-  if has(uri, "phpmyadmin") and method == "post" then return "AUTH_PHPMYADMIN" end
-  if has(uri, "/xmlrpc.php")   then return "AUTH_WP_XMLRPC" end
-  if has(uri, "/user/login") then return "AUTH_DRUPAL_LOGIN" end
-
-
-if has(uri, "/administrator/index.php") then
-  -- Treat Joomla admin as auth only for real login-ish flows,
-  -- not every authenticated backend/template/ajax request.
-  if method == "post" then
-    return "AUTH_JOOMLA_ADMIN"
-  end
-
-  if has(uri, "option=com_login") then
-    return "AUTH_JOOMLA_ADMIN"
-  end
-
-  if has(uri, "view=login") then
-    return "AUTH_JOOMLA_ADMIN"
-  end
-end
-
-
-
-  if has(uri, "/admin") and (has(uri, "login") or has(uri, "auth")) then
-    return "AUTH_MAGENTO_ADMIN"
-  end
-  if has(uri, "/admin/") and (has(uri, "index.php") or has(uri, "login")) then
-    return "AUTH_OPENCART_ADMIN"
-  end
-
-  if has(uri, "/admin/login") then return "AUTH_ADMIN_LOGIN" end
-  if has(uri, "/login") and method == "post" then return "AUTH_LOGIN_POST" end
-
-  return nil
-end
-_M.auth_endpoint_tag = auth_endpoint_tag
 
 -- client_key: the per-client counter key for ip (cfm_selfip.count_key: an
 -- IPv6 client's /64, docs/edge-ipv6.md "IPv6 /64 grouping"); the address

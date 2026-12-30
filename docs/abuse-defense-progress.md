@@ -1062,7 +1062,7 @@ nodes on `2026.12.13-1.183820`, 0 panics.
 ### 2026-12-13 — the per-request edge readings, steps 0–6 shipped shadow (8 nodes)
 
 The operator asked why the stack tells were read only on challenge lines:
-they should be seen before anyone is challenged. log-cfm.lua now sends a
+they should be seen before anyone is challenged. cfm-edge's `cfm_log` now sends a
 flat JSON object as the ingest socket's 17th field on every request
 (`ingest_ext.go`; JSON over protobuf, a hand parser, `json.Unmarshal` was
 too slow per line), and the daemon reads it per client

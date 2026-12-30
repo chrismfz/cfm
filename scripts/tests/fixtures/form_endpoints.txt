@@ -122,11 +122,11 @@ known	newsletter	/?na=s	cfm
 # AJAX-submitted WordPress forms (2026-12-20, form-abuse.md §3 "AJAX forms"):
 # admin-ajax dispatches on $_REQUEST['action'], which these plugins post in
 # the BODY. The edge writes the body's action as the form facts' aa= key when
-# it is one of these (log-cfm.lua AJAX_FORM_ACTIONS, the same list:
+# it is one of these (cfm-edge's modules/cfm_log/src/form.rs ACTIONS, the same list:
 # cfm_log_form_test.lua pins it), and the daemon keys the POST on
 # admin-ajax.php?action=<aa>. Shadow only: the automatic form arm never arms
 # one (form_autoarm.go formArmBodyRouted). Each action is from the plugin's
-# source; the version read is in log-cfm.lua.
+# source; the version read is in edge-native/0018-log-line.
 known	contact	/*wp-admin/admin-ajax.php?action=wpforms_submit	cfm
 known	contact	/*wp-admin/admin-ajax.php?action=forminator_submit_form_custom-forms	cfm
 known	contact	/*wp-admin/admin-ajax.php?action=nf_ajax_submit	cfm

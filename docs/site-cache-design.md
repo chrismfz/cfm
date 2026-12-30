@@ -995,7 +995,7 @@ shared dict of counters and pushed it.
 Per tier, people and bots, by the hour for 48 hours and the day for 30, across restarts (§5.4.1).
 
 **The cookies that keep pages out** (`site_cache_cookies.go`): by name, never a value. The edge sends the name as `cn`
-(`log-cfm.lua` `cache_ext`): the one the visitor sent, or the one the page set, also for the answer itself that was then not
+(cfm-edge's line, `modules/cfm_log/src/ext.rs`): the one the visitor sent, or the one the page set, also for the answer itself that was then not
 stored. A client chooses the names it sends, so an hour or a day keeps 24 and a site's row gives 12, the rest are "other"; with no
 room the one seen least goes, so made-up names push each other out. A random part is `*` (`wordpress_logged_in_*`), Complianz'
 cookies are one row. `ignorable` decides what the site's tracking-cookie list can do about one, by the same check as a save
@@ -1277,7 +1277,7 @@ runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
   `cmd/cfm/site_cache_dirs.go` (cache dirs on every start).
 - **Edge:** cfm-edge (`modules/cfm_cache`, `modules/ngx_cfm/src/cache.rs`; its `NATIVE-CACHE.md`);
   `configs/lua/cfm_cache.lua` (gates, marks, stamp), `cfm_selfip.lua` (trusted debug sources), `cfm_bridge_cfg.lua`,
-  `cfm.lua` (the micro entries), `log-cfm.lua` (`cs`, `cy`, `cw`). The conf: zones, the marks' shared dict, the rail
+  `cfm.lua` (the micro entries), cfm-edge's line (`cs`, `cy`, `cw`). The conf: zones, the marks' shared dict, the rail
   maps, the static-asset and `@cfm_micro_<n>s` locations, the `location /` sentinel, the HTTPS header
   filter, the log-phase hook.
 - **UI:** `internal/webui/static/webdetector/site-cache/index.html`,

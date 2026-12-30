@@ -1,7 +1,7 @@
 # Web detector signals v2: login outcomes, compromise, abuse, behaviour
 
 Status: **design; phase 0 built** (2026-11-04): the `auth` column
-(`log-cfm.lua`, column 14, login POSTs only), `LogRec.Auth`, and the corpus
+(cfm-edge's `cfm_log`, column 14, login POSTs only), `LogRec.Auth`, and the corpus
 behind the MCP `auth_corpus` tool (`auth_corpus.go`). Nothing counts logins
 yet. Context: the vol2.gr takeover
 attempt (titan, 2026-11-04). It got rule 440 and the rule 501 clearance cap
@@ -74,7 +74,7 @@ plugin directories). vol2.gr was an attempt, cut off by rule 440.
 
 ## 2. Login outcomes: the missing column
 
-Before phase 0 the socket line had 14 columns (`log-cfm.lua` `_M.log`,
+Before phase 0 the socket line had 14 columns (the edge's Lua then, cfm-edge's `cfm_log` now,
 parsed by `parseTSVCols`, `engine.go`), with no `Location` and no
 `Set-Cookie`. The edge's file log writes `uloc="$upstream_http_location"`;
 the socket did not.
@@ -416,7 +416,7 @@ is a per-vhost traffic rule the owner chooses.
 
 ## 8. Phases
 
-0. **Column + corpus.** The `auth` column (§2) in `log-cfm.lua` and the
+0. **Column + corpus.** The `auth` column (§2) in cfm-edge's `cfm_log` and the
    parser, the per-CMS corpus line, and a version-skew test. Nothing counts
    yet.
 1. **Shadow counters.** L1–L6, R1, A1–A3 as history rows and MCP, with no
