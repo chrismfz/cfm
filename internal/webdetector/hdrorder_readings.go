@@ -7,7 +7,7 @@ import (
 )
 
 // Step 6 of the per-request edge readings (2026-12-13, SHADOW, log only):
-// the order of the request headers. log-cfm.lua sends, on a GET for a page
+// the order of the request headers. cfm-edge sends, on a GET for a page
 // (Sec-Fetch-Dest document, or no Sec-Fetch-* at all), "ho" = a CRC-32 of
 // the header NAMES in arrival order (lower-case; Cookie, Referer, Host, the
 // edge's x-cfm-* and the headers one browser adds or drops per page —

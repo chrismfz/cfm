@@ -175,51 +175,17 @@ end
 
 -- the fingerprints (NATIVE-FP.md)
 do
-  local J, Q = "t13d1517h2_8daaf6152771_bc9a4605e104", "09_0123456789ab_0123456789ab"
   local function fp(state) decoded["fp-" .. state] = { v = 1, fp = { state = state } } return "fp-" .. state end
-  local function counts(m)
-    local out = {}
-    for k, v in pairs(m.stats().fp_seen or {}) do if v ~= 0 and k ~= "since" and not k:find("_run$") then out[#out + 1] = k .. "=" .. v end end
-    table.sort(out)
-    return table.concat(out, " ")
+  -- cfm-edge's own counts, by each connection's first request; one without them, or without a tuple: nothing
+  local log = { state = "on", since = 77, fp = { seen = 16, none = 2, none_run = 1, panel = 1, q_seen = 3 } }
+  decoded.counts = { v = 1, fp = { state = "on", tuple = true }, log = log }
+  decoded.nolog = { v = 1, fp = { state = "on", tuple = true } }
+  local s = world("counts").stats().fp_seen
+  check(s.since == 77 and s.seen == 16 and s.none == 2 and s.none_run == 1 and s.panel == 1 and s.q_seen == 3, "cfm-edge's counts")
+  check(s.tuple.seen == 0 and log.fp.tuple == nil, "the tuple's next to them")
+  for _, st in ipairs({ "nolog", fp("on"), fp("off"), fp("failed"), false }) do
+    check(world(st or nil).stats().fp_seen == nil, "nothing counted: " .. tostring(st))
   end
-  local function see(m, over, j, q)
-    var.server_protocol, var.is_panel_listener_port = "HTTP/2.0", "0"
-    for k, v in pairs(over) do var[k] = v end
-    m.fp_count(ngx.var, j, q)
-  end
-  -- a cfm-edge without them, off, failed, or no function at all: nothing
-  decoded.old = { v = 1, geo = { state = "off" } }
-  for _, st in ipairs({ "old", fp("off"), fp("failed"), false }) do
-    local m = world(st or nil)
-    see(m, {}, nil)
-    check(m.stats().fp_seen == nil and next(dict.s) == nil, "nothing counted: " .. tostring(st))
-  end
-  local m = world(fp("on"))
-  for _ = 1, 15 do see(m, {}, J) end
-  check(counts(m) == "", "counted by 16: " .. counts(m))
-  see(m, {}, J)
-  check(counts(m) == "seen=16" and m.stats().fp_seen.since == 1000, "seen: " .. counts(m))
-  see(m, {}, nil)
-  check(counts(m) == "none=1 seen=16", "none: " .. counts(m))
-  -- qtp, over HTTP/3 only
-  see(m, { server_protocol = "HTTP/3.0" }, J)
-  check(m.stats().fp_seen.q_none_run == 1, "a run of qtp none")
-  see(m, { server_protocol = "HTTP/3.0" }, J, Q)
-  see(m, { server_protocol = "HTTP/3.0" }, J, Q)
-  check(m.stats().fp_seen.q_none_run == 0, "a qtp ends the run")
-  see(m, { server_protocol = "" }, J, Q) -- cut off before its protocol was known
-  check(counts(m) == "none=1 q_none=1 q_seen=2 seen=16", "qtp: " .. counts(m))
-  -- the run: counted from the last batch seen
-  see(m, {}, nil)
-  check(m.stats().fp_seen.none_run == 2, "two in a row")
-  for _ = 1, 16 do see(m, {}, J) end
-  check(m.stats().fp_seen.none_run == 0 and m.stats().fp_seen.none == 2, "a batch seen ends the run")
-  m = world(fp("on"))
-  see(m, { is_panel_listener_port = "1" }, J)
-  see(m, { is_panel_listener_port = "1" }, J)
-  see(m, { is_panel_listener_port = "1" }, nil)
-  check(counts(m) == "panel=2 panel_none=1" and m.stats().fp_seen.panel_none_run == 1, "the panel: " .. counts(m))
 
   -- the tls_fp tuple
   local function tuples(m)
@@ -234,13 +200,13 @@ do
   end
   m = world(fp("on")) -- an edge with the JA4 and no tuple
   tup(m, "0", false)
-  check(m.stats().fp_seen.tuple == nil and counts(m) == "", "no tuple in this cfm-edge: nothing counted")
-  decoded["fp-tuple"] = { v = 1, fp = { state = "on", tuple = true } }
+  check(next(dict.s) == nil, "no tuple in this cfm-edge: nothing counted")
+  decoded["fp-tuple"] = decoded.counts
   m = world("fp-tuple")
   for _ = 1, 15 do tup(m, "0", true) end
   check(tuples(m) == "", "counted by 16: " .. tuples(m))
   tup(m, "0", true)
-  check(tuples(m) == "seen=16" and m.stats().fp_seen.since == 1000, "seen: " .. tuples(m))
+  check(tuples(m) == "seen=16", "seen: " .. tuples(m))
   tup(m, "0", false)
   check(tuples(m) == "none=1 none_at=1000 seen=16", "none, at once: " .. tuples(m))
   for _ = 1, 32 do tup(m, "1", true) end
@@ -248,7 +214,6 @@ do
   check(tuples(m) == "none=1 none_at=1000 panel_none=1 panel_seen=32 seen=16", "the panel's: " .. tuples(m))
   ngx.shared.cfm_metrics = nil
   tup(m, "0", true)
-  see(m, {}, J)
   check(m.stats().fp_seen == nil and #logs == 0, "without the dict: nothing, and no error")
 end
 

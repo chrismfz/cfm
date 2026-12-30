@@ -7,7 +7,7 @@ import (
 
 // Browser-header coherence (2026-12-13, SHADOW; step 3 of the edge
 // readings). The ingest extension column's "sf" carries which browser
-// headers a request had, as presence bits (log-cfm.lua hdr_bits; never a
+// headers a request had, as presence bits (cfm-edge's line; never a
 // value): Sec-Fetch-Site / -Mode / -Dest, Sec-CH-UA, and whether the request
 // came over TLS. A browser's own engine writes these, not the page's script
 // or a farm's code: Chromium (89+) sends Sec-CH-UA and Chromium (80+) /
@@ -67,7 +67,7 @@ func uaMajor(ua, tok string) int {
 	return n
 }
 
-// Requests a trusted proxy relayed (2026-12-14, SHADOW): log-cfm.lua sends
+// Requests a trusted proxy relayed (2026-12-14, SHADOW): cfm-edge sends
 // only the visitor's own headers for them ("px":1, "sf", "ck"; the TLS bit
 // is the visitor's scheme from CF-Visitor, never the proxy's hop), and they
 // are booked in their own maps and rendered as
@@ -202,7 +202,7 @@ func (v *vhostShort) pxFields() string {
 }
 
 // Cookies (step 4, SHADOW): the extension column's "ck", the number of site
-// cookie names a request carried (log-cfm.lua site_cookies: CFM's own cfm_*
+// cookie names a request carried (cfm-edge's line: CFM's own cfm_*
 // left out; never a name or a value). A returning visitor sends the site's
 // cookies (a session, a cart, consent, analytics); a farm on a rotating pool
 // arrives with none on every address. Read per client (firewall.CountKey)

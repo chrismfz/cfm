@@ -1,6 +1,6 @@
 package webdetector
 
-// Which cookies keep a site's pages out of the page cache (site_cache_history.go counts them; log-cfm.lua "cn").
+// Which cookies keep a site's pages out of the page cache (site_cache_history.go counts them; the line's "cn").
 // Names only, never a value. A client chooses the names it sends, so a bucket keeps few of them and a random part
 // of a name is left out. Counts only: the operator decides, with the site's tracking-cookie list.
 
@@ -278,7 +278,7 @@ func siteCacheTracks(list []string, name string) bool {
 	})
 }
 
-// siteCacheCookieToken: a name as log-cfm.lua sends it.
+// siteCacheCookieToken: a name as cfm-edge sends it.
 func siteCacheCookieToken(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') {

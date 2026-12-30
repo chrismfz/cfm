@@ -12,6 +12,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ type LogRec struct {
 	// one "0.1, 0.2" (which URT parses as 0). The combined format and the
 	// Apache origin log never set it.
 	Upstream bool
-	// UpstreamName is the edge's $cfm_upstream (log-cfm.lua column 12):
+	// UpstreamName is the edge's $cfm_upstream (cfm-edge's line, column 12):
 	// "cfm_apache*" is the site's origin, "cfm_challenge" CFM's own challenge
 	// server (a challenged request HAS an upstream time),
 	// "cfm_challenge_resume" a challenged POST the edge stored for replay and
@@ -59,19 +60,19 @@ type LogRec struct {
 	// routed nowhere it names; empty when the line had no such column (an
 	// edge on the older 12-column module, the combined format).
 	UpstreamName string
-	// Bypass is the edge's $cfm_bypass_ip (log-cfm.lua column 13): the client
+	// Bypass is the edge's $cfm_bypass_ip (cfm-edge's line, column 13): the client
 	// is on challenge_waf_bypass.conf, which cfm.lua Step 0 passes before any
 	// challenge ("1" a crawler, "2" a CDN; a vhost lockdown withdraws only the
 	// "1" kind's, at the edge). False when the line had no such column (an
 	// older module, a file tailer).
 	Bypass bool
-	// Auth is the edge's login-facts field (log-cfm.lua column 14, sent on a
+	// Auth is the edge's login-facts field (cfm-edge's line, column 14, sent on a
 	// login POST only): "<TAG>;li=<0|1>[;a=<action>];l=<location path>;c=<
 	// cookie names>". The daemon decides the outcome (authOutcome). Empty on
 	// every other line, and on any line from an older module or a file
 	// tailer. Read with parseAuthField.
 	Auth string
-	// Form is the edge's form-facts field (log-cfm.lua column 15, the 16th
+	// Form is the edge's form-facts field (cfm-edge's line, column 15, the 16th
 	// field, sent on a POST its form gate takes only): "b=<0|1>;ac=<0|1>;
 	// aj=<0|1>;j=<0|1>;f=<field names>" (docs/form-abuse.md §4). Empty on every other line,
 	// and on any line from an older module or a file tailer. Read with
@@ -85,7 +86,7 @@ type LogRec struct {
 	// traffic mix counts it as another edge answer, tmOutcome). Only the edge's socket line sets it (parseSocketTSV).
 	Pixel bool
 	// ConnReq / TLSResumed are from the edge's ingest extension column
-	// (log-cfm.lua column 16, the 17th field: a JSON object, ingest_ext.go):
+	// (cfm-edge's line, column 16, the 17th field: a JSON object, ingest_ext.go):
 	// $connection_requests (this request's number on its connection; 0 =
 	// not reported) and $ssl_session_reused (1 resumed, 0 a full handshake,
 	// -1 not reported: plain HTTP, an older module, a file tailer).
@@ -147,7 +148,7 @@ type LogRec struct {
 // no 13th column is ever read from a file.
 func parseTSV(line string) (LogRec, bool) { return parseTSVCols(line, false) }
 
-// parseSocketTSV reads a line of the edge's ingest socket (log-cfm.lua), which
+// parseSocketTSV reads a line of the edge's ingest socket (cfm-edge), which
 // strips TABs from every field and may add a 13th column, the upstream name,
 // taken as written, a 14th, the bypass flag, on a login POST a 15th, the
 // login outcome (LogRec.Auth), and on a POST the edge's form gate takes a
@@ -2167,14 +2168,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		hs.buckets = append(hs.buckets, newBucketSW(start, bDur))
 		b = &hs.buckets[0]
 	} else {
-		last := &hs.buckets[len(hs.buckets)-1]
-		if !t.Before(last.to) {
-			start := t.Truncate(bDur)
-			hs.buckets = append(hs.buckets, newBucketSW(start, bDur))
-			b = &hs.buckets[len(hs.buckets)-1]
-		} else {
-			b = last
-		}
+		b = bucketFor(hs, t, bDur)
 	}
 
 	// aggregate stats
@@ -2815,6 +2809,24 @@ func noteUniqUA(b *bucketSW, ip string, h uint64, capN int) {
 		b.ipsUniqUA = make(map[string][]uint64)
 	}
 	b.ipsUniqUA[ip] = append(set, h)
+}
+
+// bucketFor is the bucket of a line's own time. Most lines are the newest's; the edge gives the ones that waited while the
+// daemon restarted when it is back (up to 2 minutes of them, each worker its own), and all of them in one bucket would be a
+// flood that never was. The window has no more than a few dozen buckets. hs.buckets is not empty, and stays in order.
+func bucketFor(hs *hostState, t time.Time, dur time.Duration) *bucketSW {
+	if t.Unix() <= 0 { // a line without a time
+		return &hs.buckets[len(hs.buckets)-1]
+	}
+	i := len(hs.buckets)
+	for i > 0 && t.Before(hs.buckets[i-1].from) {
+		i--
+	}
+	if i > 0 && t.Before(hs.buckets[i-1].to) {
+		return &hs.buckets[i-1]
+	}
+	hs.buckets = slices.Insert(hs.buckets, i, newBucketSW(t.Truncate(dur), dur))
+	return &hs.buckets[i]
 }
 
 func newBucketSW(start time.Time, dur time.Duration) bucketSW {
@@ -4442,14 +4454,7 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 		hs.buckets = append(hs.buckets, newBucketSW(start, bDur))
 		b = &hs.buckets[0]
 	} else {
-		last := &hs.buckets[len(hs.buckets)-1]
-		if !t.Before(last.to) {
-			start := t.Truncate(bDur)
-			hs.buckets = append(hs.buckets, newBucketSW(start, bDur))
-			b = &hs.buckets[len(hs.buckets)-1]
-		} else {
-			b = last
-		}
+		b = bucketFor(hs, t, bDur)
 	}
 
 	// Count in overall totals (so host appears in snapshots/webtop)

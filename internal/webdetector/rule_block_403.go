@@ -2,7 +2,7 @@ package webdetector
 
 // upstreamRuleBlock is the $cfm_upstream cfm.lua sets when it refuses a
 // request because a TRAFFIC RULE's action is block (and neither the IP nor
-// the vhost decision is): log-cfm.lua column 13. Every other edge refusal
+// the vhost decision is): cfm-edge's line, column 13. Every other edge refusal
 // (IP / vhost block, WAF, edge ban, fingerprint deny) stays "cfm_block".
 const upstreamRuleBlock = "cfm_block_rule"
 

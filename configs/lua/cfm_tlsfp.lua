@@ -187,13 +187,9 @@ local function tcp_field()
   return raw
 end
 
--- Exported for log-cfm.lua's extension column (the stack per request):
--- the same shape checks, the same encoding.
+-- For cfm_decision.lua.
 M.rtt_field = function() local ok, v = pcall(rtt_field) return ok and v or "" end
 M.tcp_field = function() local ok, v = pcall(tcp_field) return ok and v or "" end
--- and the HTTP/2 fingerprint (field 10's encoding) for the extension
--- column's "h2" hash (log-cfm.lua, 2026-12-14)
-M.h2_field = function() local ok, v = pcall(h2_field) return ok and v or "" end
 
 -- ja4 returns cfm-edge's fingerprints of the connection's ClientHello
 -- ($cfm_ja4, $cfm_ja4n, $cfm_qtp; its NATIVE-FP.md): the JA4, the JA4 without the

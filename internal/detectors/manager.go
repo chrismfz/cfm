@@ -13,7 +13,9 @@ import (
 	"context"
 	"encoding/binary"
 	"hash/fnv"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -511,7 +513,8 @@ func (m *manager) maybeReload(parent context.Context) {
 
 	// Summary: list sections & enabled/disabled
 	var enabled, disabled []string
-	for secName, kv := range secs.ByName {
+	for _, secName := range startOrder(secs.ByName) {
+		kv := secs.ByName[secName]
 		if secName == "global" {
 			continue
 		}
@@ -559,7 +562,8 @@ func (m *manager) maybeReload(parent context.Context) {
 
 	// instantiate + run all enabled sections
 	var edgeSocks []string // the sockets the started web detectors serve on
-	for secName, kv := range secs.ByName {
+	for _, secName := range startOrder(secs.ByName) {
+		kv := secs.ByName[secName]
 		if secName == "global" {
 			continue
 		}
@@ -1028,4 +1032,19 @@ func sectionBlockPolicy(section string, kv KV) blockPolicy {
 		}
 	}
 	return parseBlockPolicy(merged)
+}
+
+// startOrder is the order the sections are built and started in: the web detector last. It takes the edge's lines as soon as it
+// runs, up to 2 minutes of them after a restart (cfm-edge NATIVE-LOG.md), and hands the logins in them to the sections that
+// subscribed when they were built (login_bruteforce, account_takeover): one built later would never hear of those.
+func startOrder[V any](byName map[string]V) []string {
+	names := slices.Sorted(maps.Keys(byName))
+	last := func(name string) int {
+		if typ, _ := splitTypeInstance(name); typ == "webdetector" {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(names, func(a, b string) int { return last(a) - last(b) })
+	return names
 }

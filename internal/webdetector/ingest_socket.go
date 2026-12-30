@@ -14,8 +14,8 @@ import (
 	"cfm/internal/telemetry"
 )
 
-// DefaultIngestSockPath is the Unix stream socket path used by log_by_lua_block
-// senders (configs/lua/log-cfm.lua) to push TSV log lines into webdetector.
+// DefaultIngestSockPath is the Unix stream socket path that cfm-edge (its
+// cfm_log directive) pushes TSV log lines to.
 // Hardcoded by design: the arbiter in Engine.RunOnce selects socket-over-file
 // automatically based on whether lines arrive here, so users never have to
 // flip a config knob when switching between cfm-edge (socket) and
@@ -33,19 +33,14 @@ const SocketActiveWindow = 30 * time.Second
 // read buffer, and the accept loop previously spawned one per connection with no
 // ceiling — a cfm-group peer could open many and pin memory/goroutines.
 //
-// Sizing: the Lua sender (configs/lua/log-cfm.lua) keeps a per-worker keepalive
-// POOL of up to 100 cosockets (setkeepalive(10s, 100)), and every idle pooled
-// cosocket is an OPEN server-side connection — so the realistic peak is roughly
-// workers × (peak overlapping log-sends), i.e. low-single-digits to low-tens per
-// worker under load and transiently ~2x across a reload (old + new workers briefly
-// coexist), NOT one connection per worker. 1024 covers that comfortably on typical
-// and large boxes while bounding worst-case ingest-buffer memory to
-// defaultMaxIngestConns * 256 KB (~256 MB).
+// Sizing: each worker of cfm-edge has one connection (its cfm_log), so there are as many as workers, and
+// twice as many for a while across a reload; an edge from before 2026-12-30 had up to 100 idle ones a worker. 1024
+// covers both while bounding the worst case to defaultMaxIngestConns * 256 KB (~256 MB).
 //
 // If the cap is ever reached (a very large, very busy box mid-reload, or a runaway
 // peer), the failure is graceful and self-healing: the server accepts-then-closes
 // the over-cap connection, so the sender's connect() still succeeds (no backoff)
-// and it simply loses that ONE log line before reconnecting on the next request —
+// and it loses what it had sent on it (a batch, 256 KB at most) before reconnecting —
 // proportional, transient line loss, never a crash, a wedge, or a lasting blind
 // spot. Hardcoded (no config knob): a safety ceiling, not a tuning knob.
 const defaultMaxIngestConns = 1024
@@ -137,6 +132,7 @@ func (s *IngestSocket) Serve(ctx context.Context, e *Engine) error {
 	}
 	s.listening.Store(true)
 	defer s.listening.Store(false)
+	noteIngest(time.Now())
 	<-ctx.Done()
 	return nil
 }
@@ -209,7 +205,7 @@ func serveIngestConn(ctx context.Context, conn net.Conn, current func() (*Ingest
 			continue // resynced at a newline; the oversized line was dropped
 		}
 
-		// Only a newline-terminated record is complete: log-cfm.lua ends every
+		// Only a newline-terminated record is complete: cfm-edge ends every
 		// record with one, so a fragment at EOF or a read error is a record cut
 		// off mid-send, and parsing it would read a truncated UA or upstream.
 		if len(line) > 0 && line[len(line)-1] == '\n' {
@@ -288,7 +284,9 @@ func (s *IngestSocket) handleLine(e *Engine, line string) {
 
 	// Mark activity AFTER a successful ingest — a malformed line doesn't
 	// count as "socket alive" for arbitration.
-	s.lastReceived.Store(time.Now().Unix())
+	now := time.Now()
+	s.lastReceived.Store(now.Unix())
+	noteIngest(now)
 	e.noteActiveSource("socket")
 }
 
@@ -428,5 +426,44 @@ func (e *Engine) noteActiveSource(src string) {
 		logging.Logf("[webdetector] log source: socket active")
 	case "file":
 		logging.Logf("[webdetector] log source: file fallback")
+	}
+}
+
+// ingestAlive is the last time a line came, or a socket began to take them: the daemon's, where LastReceived is one
+// IngestSocket's, and begins anew with each reload.
+var ingestAlive atomic.Int64
+
+func noteIngest(now time.Time) { ingestAlive.Store(now.Unix()) }
+
+// LastIngest is that time. Zero: nothing has listened yet.
+func LastIngest() time.Time {
+	if t := ingestAlive.Load(); t != 0 {
+		return time.Unix(t, 0)
+	}
+	return time.Time{}
+}
+
+// PolicyWait is how long after the daemon's start the ingest socket waits for cfm-web's policies.
+const PolicyWait = 10 * time.Second
+
+var processStart = time.Now()
+
+// WaitForClientPolicies returns when cfm-web's list of fingerprint and client policies is there, or is off, and most of `most`
+// after the daemon's start. The edge gives the lines of the last 2 minutes as soon as the socket is there (cfm-edge
+// NATIVE-LOG.md), and a client that a policy holds is not counted as a visitor (policyHoldsClient): without the list a farm that is held
+// already would arm the challenge for everyone. The edge keeps its lines meanwhile.
+func WaitForClientPolicies(ctx context.Context, most time.Duration) {
+	for time.Since(processStart) < most {
+		fpPolicies.mu.RLock()
+		there := !fpPolicies.enabled || !fpPolicies.lastSet.IsZero()
+		fpPolicies.mu.RUnlock()
+		if there {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }
