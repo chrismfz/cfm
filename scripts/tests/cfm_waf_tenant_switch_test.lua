@@ -99,8 +99,8 @@ do
   local shell  = { uri = "/wp-content/uploads/c99.php" }
   dofile("scripts/tests/waf_engine_stub.lua").says(function(e)
     local out = {}
-    if e.uri == shell.uri then out[1] = { 413, "PATH", "c99.php" } end
-    if e.headers["user-agent"] == sqlmap.ua then out[#out + 1] = { 201, "UA_SQLMAP" } end
+    if e.uri == shell.uri then out[1] = { 413, "PATH:c99.php" } end
+    if e.headers["user-agent"] == sqlmap.ua then out[#out + 1] = { 201, "UA_SQLMAP", "block" } end
     if e.query:find("UNION%20SELECT", 1, true) then out[#out + 1] = { 301, "SQLI" } end
     if e.query:find("${jndi:", 1, true) then out[#out + 1] = { 328, "JNDI" } end
     return out
@@ -165,18 +165,6 @@ do
     check(engine.counted() == 0, name .. ": the switched-off site moved a counter")
     local hit, reason = run("victim.gr", nil, req)
     check(not hit, name .. ": the client's first request on another site is a hit (" .. reason .. ")")
-  end
-end
-
--- ── 3. the family list ────────────────────────────────────────────────────────
-do
-  check(waf.is_tenant_kept_reason("WAF_CVE:CVE_2026_1:X:Y") and waf.is_tenant_kept_reason("WAF_WEBSHELL:PATH:c99.php"), "kept: CVE, WEBSHELL")
-  check(not waf.is_tenant_kept_reason("WAF_SQLI:UNION") and not waf.is_tenant_kept_reason("WAF_PHP_WEBSHELL_BODY:X")
-        and not waf.is_tenant_kept_reason("") and not waf.is_tenant_kept_reason(nil), "not kept: the rest")
-  -- Every kept family is also a high-risk one (it blocks under clearance too), but 614's: a
-  -- rule could not be asked, which may be a fault of ours.
-  for fam in pairs(waf.WAF_TENANT_KEPT_REASONS) do
-    check(fam == "WAF_UNREAD" or waf.WAF_HIGH_RISK_REASONS[fam] == true, fam .. " is kept for tenants but not high-risk")
   end
 end
 

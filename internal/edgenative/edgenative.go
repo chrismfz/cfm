@@ -330,7 +330,6 @@ type Stats struct {
 	Clearance   *Clearance  `json:"clearance"`   // nil: an older Lua
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
-	JudgeSeen   *JudgeSeen  `json:"judge_seen"`  // nil: an older Lua or cfm-edge, or too few hits yet
 }
 
 // Uploads is what cfm-edge could not hand the daemon for its ClamAV scan since the edge's start.
@@ -339,26 +338,6 @@ type Uploads struct {
 	FailedAt  int64 `json:"failed_at"`
 	Unknown   int64 `json:"unknown"` // forms that came while it had no policy, with a file or not
 	UnknownAt int64 `json:"unknown_at"`
-}
-
-// JudgeSeen is how the edge's Lua found the verdict of cfm-edge's judge on the WAF's hits next to its own, which counts
-// (cfm_waf_judge.lua). Agree is counted by 32 per worker. What names a field and the rule of the last difference.
-type JudgeSeen struct {
-	Off      string `json:"off,omitempty"` // why it compares nothing now: "WAF_JUDGE", "own_settings"
-	By       string `json:"by"`            // who decides: "lua", "native"
-	Decided  int64  `json:"decided"`       // by cfm-edge, counted by 256 per worker
-	Since    int64  `json:"since"`
-	At       int64  `json:"at"` // the last count
-	Agree    int64  `json:"agree"`
-	Differ   int64  `json:"differ"`
-	DifferAt int64  `json:"differ_at"`
-	Failed   int64  `json:"failed"` // not compared, though this cfm-edge can
-	FailedAt int64  `json:"failed_at"`
-	What     string `json:"what"`
-	// with WAF_JUDGE = native
-	Older       bool  `json:"older,omitempty"` // this cfm-edge cannot decide: the Lua does
-	Undecided   int64 `json:"undecided"`       // it had no verdict, or its judge fell over
-	UndecidedAt int64 `json:"undecided_at"`
 }
 
 // Log is what cfm-edge did with the line of each request it sends the daemon (cfm-edge NATIVE-LOG.md), all workers

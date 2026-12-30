@@ -104,7 +104,7 @@ func TestWAFModesAreTheRulesFiles(t *testing.T) {
 }
 
 // wafModeProblems: one rule's `mode`, `modes` and `hold`. A tag at the rule's own mode is a
-// cap: it stays there where an operator raises the rule (cfm_waf.lua tag_mode). The reader
+// cap: it stays there where an operator raises the rule. The reader
 // looks a tag up whole first, so one behind a `+` or a `:` is written out only where it
 // differs from the tag without it.
 func wafModeProblems(r wafModeOf) []string {
@@ -144,20 +144,14 @@ func mapValues(m map[string]string) []string {
 func TestWAFModes(t *testing.T) {
 	rules := readWAFModes(t)
 	have := map[int]bool{}
-	var lua []byte
-	for _, f := range []string{"cfm_waf_detectors.lua", "cfm_waf.lua"} {
-		b, err := os.ReadFile("../../configs/lua/" + f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lua = append(lua, b...)
-	}
-	// a rule without a Lua has its tags in the rules file, where `modes` names them too
+	// a rule has its tags in the rules file, where `modes` names them too
+	// (and these are what the engine's judge adds: an entity from elsewhere, and who asks for a cart's link)
+	known := []byte(`"EXTERNAL" "CRAWLER"`)
 	b, err := os.ReadFile(nativeRulesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lua = append(lua, regexp.MustCompile(`"modes": *\{[^}]*\}`).ReplaceAll(b, nil)...)
+	known = append(known, regexp.MustCompile(`"modes": *\{[^}]*\}`).ReplaceAll(b, nil)...)
 	// or gets them from a check of the engine's (304, 307, 328): what cfm-edge's own tests
 	// recorded that it answers
 	b, err = os.ReadFile("../../scripts/tests/fixtures/waf_native_body.tsv")
@@ -165,7 +159,7 @@ func TestWAFModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range regexp.MustCompile(`\d=(WAF_[A-Z0-9_:]+)`).FindAllSubmatch(b, -1) {
-		lua = append(lua, `"`+string(m[1])+`"`...)
+		known = append(known, `"`+string(m[1])+`"`...)
 	}
 	// (the CVE rules': `<id>=<tag>`)
 	b, err = os.ReadFile("../../scripts/tests/fixtures/waf_native_requests.tsv")
@@ -173,7 +167,7 @@ func TestWAFModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range regexp.MustCompile(`[\t ]10\d{3}=([A-Z0-9_]+)`).FindAllSubmatch(b, -1) {
-		lua = append(lua, `"`+string(m[1])+`"`...)
+		known = append(known, `"`+string(m[1])+`"`...)
 	}
 	for _, r := range rules {
 		have[r.ID] = true
@@ -181,11 +175,11 @@ func TestWAFModes(t *testing.T) {
 			t.Errorf("rule %d: %s", r.ID, p)
 		}
 		// a typing error would leave the tag at the rule's mode: every part of it is a
-		// string of the Lua (its detector's, or what cfm_waf.lua adds) or a tag of the engine's
+		// tag of the engine's
 		for tag := range r.Modes {
 			for _, part := range strings.FieldsFunc(tag, func(c rune) bool { return c == '+' || c == ':' }) {
-				if !regexp.MustCompile(`["+:_]` + part + `["+:_]`).Match(lua) {
-					t.Errorf("rule %d: modes: neither the Lua nor the file has a tag %s", r.ID, part)
+				if !regexp.MustCompile(`["+:_]` + part + `["+:_]`).Match(known) {
+					t.Errorf("rule %d: modes: no rule and no answer of the engine has a tag %s", r.ID, part)
 				}
 			}
 		}

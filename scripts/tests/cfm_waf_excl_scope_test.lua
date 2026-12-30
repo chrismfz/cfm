@@ -174,7 +174,6 @@ do
       check = function(ctx) seen.calls = seen.calls + 1; seen.skip = ctx.skip_rule_ids; return false end,
       should_push = function() return false end,
       also_rule_ids = function() return {} end,
-      after_clearance = function(_, a, why, ttl, id) return a, why, ttl, id, false end,
     }
     local r = H.run{ host = host, uri = uri, waf_fake = fake, cjson = codec,
       rpc_body = function(kind) if kind == "waf_excludes" then return "EXCL" end end }
@@ -238,7 +237,6 @@ do
     check = function() calls = calls + 1; return false end,
     should_push = function() return false end,
     also_rule_ids = function() return {} end,
-    after_clearance = function(_, a, why, ttl, id) return a, why, ttl, id, false end,
   }
   r = H.run{ host = "victim.gr", uri = "/import/x", waf_fake = fake, cjson = codec, SH = SH,
     rpc_body = function(kind) if kind == "waf_excludes" then return "EXCL" end end }

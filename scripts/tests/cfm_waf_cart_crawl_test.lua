@@ -21,14 +21,6 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 
-local function set_only(map)
-  local snap = waf.get_config()
-  for k, _ in pairs(snap) do
-    if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
-  end
-  for k, m in pairs(map) do waf.set_rule(k, m) end
-end
-
 local CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 local META = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 (compatible; meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler))"
 -- o: { method, uri, args, ua, referer, site, cookie, host }
@@ -47,7 +39,6 @@ end
 -- ── Shipped configuration ──────────────────────────────────────────────────
 check(waf.get_config().rule_wc_cart_get_crawl == "challenge_v2", "530 ships challenge_v2 (2026-12-15)")
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
-set_only({ rule_wc_cart_get_crawl = "logonly" })
 
 -- ── Push window: an hour per (ip, tag) for this family, 60 s for others ───
 do
@@ -73,27 +64,9 @@ do
   check(adds["wafpush|WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG|challenge_v2|1.2.3.4"] == 60, "612 promoted keeps the 60 s window")
 end
 
--- ── Order: 612 keeps the headline when both match (its burn-in population) ─
-set_only({ rule_wc_cart_get_crawl = "logonly", rule_fetch_metadata_missing = "logonly" })
-do
-  engine.says({ { 530, "NO_REFERER" }, { 612, "NO_FETCH_META_NO_ACCEPT_LANG" } })
-  local c = req({ uri = "/index.php", args = "add-to-cart=3308" })
-  c.headers["accept-language"] = nil
-  local hit, reason, _, action, hits, rid = waf.check(c)
-  check(hit == true and rid == 612, "both match: 612 is the headline (got " .. tostring(reason) .. ")")
-  local also = waf.also_rule_ids(hits, rid) or {}
-  check(also[1] == 530, "both match: 530 in also_rule_ids")
-  -- 530 alone still headlines.
-  engine.says({ { 530, "CRAWLER" } })
-  hit, reason, _, action, hits, rid = waf.check(req({ uri = "/x/", args = "add-to-cart=1", ua = META }))
-  check(rid == 530, "530 is the headline")
-end
-set_only({ rule_wc_cart_get_crawl = "logonly" })
-
 -- ── The CRAWLER redirect (cfm.lua, 2026-11-24) ────────────────────────────
 do
   -- a CRAWLER's verdict is logonly at the shipped challenge_v2 too: the redirect follows one
-  set_only({ rule_wc_cart_get_crawl = "challenge_v2" })
   local _, action, hits
   engine.says({ { 530, "CRAWLER" } })
   _, _, _, action, hits = waf.check(req({ uri = "/shop/", args = "add-to-cart=3801", ua = META }))

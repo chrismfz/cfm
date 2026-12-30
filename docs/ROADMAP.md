@@ -143,7 +143,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
      by cfm-edge's `fields.rs`, as for any field-keyed rule. Never for
      `WAF_CVE` / `WAF_WEBSHELL` on a scoped (tenant) token.
   2. Count, and sample in the log, the hits an exclude swallowed:
-     `record()` in `cfm_waf.lua` drops them silently today, so an exclude
+     cfm-edge's judge drops them silently today, so an exclude
      that hides an attack is invisible.
   3. A `logonly` rule for a body the edge could not parse (malformed
      multipart or JSON, a `Content-Length` that does not match): a parser
@@ -631,8 +631,8 @@ is the decision log it cites, not a chat):
        `NATIVE-WAF.md`, `NATIVE-WAF-REQUEST.md`). Of a core the gain is small
        (~0.04 % on earth, `kind=prof`, 2026-12-21); it is in the time of a large body,
        the whole body, and leaving LuaJIT. Plain words are looked for in all of it since
-       2026-12-28 (427, 428, `logonly`), and base64 is opened in all of it (441 to 443). Next: what `cfm_waf.lua` still does around
-       the engine (order, modes, excludes, counts, bans), a plan of its own.
+       2026-12-28 (427, 428, `logonly`), and base64 is opened in all of it (441 to 443). What becomes of the hits (order, modes,
+       counts, held bans) followed on 2026-12-30 (`edge-native/0021-waf-verdict`). Next: the excludes, a plan of their own.
 
        **[decided] Where the engine has no answer and no twin is left** (operator, 2026-12-28).
        For what the request itself brings about: a hit of rule 614, a challenge. For what is
@@ -818,8 +818,7 @@ be faster. The line is mechanism against policy:
   tenant excludes, traffic rules, panel routing, challenge tiers, the Site
   Cache rails. A rule change must ship with the CFM package in minutes (a
   CVE), never wait for a cfm-edge build, fuzz, ASan and canary (the body
-  item's step 2 above). The WAF's ~15k lines (`cfm_waf.lua`,
-  `cfm_waf_detectors.lua`) leave Lua only as data (`cfm-body.rules` and
+  item's step 2 above). The WAF's ~15k lines left Lua only as data (`cfm-body.rules` and
   what follows it), never as a port.
 
 **The end of it (operator, 2026-12-28): an edge of nginx, our patches and our
@@ -832,7 +831,7 @@ comments included):
 
 | | Piece | Lines | Note |
 |---|---|---|---|
-| 1 | The WAF | ~20,000 | the rules done 2026-12-29 (`NATIVE-WAF.md`); left: what `cfm_waf.lua` does with a hit, ~6,300 |
+| 1 | The WAF | ~20,000 | the rules done 2026-12-29 (`NATIVE-WAF.md`), the verdict 2026-12-30 (`edge-native/0021-waf-verdict`); left: the excludes and what goes with the main flow, ~1,400 |
 | 2 | Clearance (item 7) | ~600 | done 2026-12-29, the `Set-Cookie` filter too (cfm-edge `NATIVE-CLEARANCE.md`) |
 | 3 | Site Cache: cookies, keys, policy per site | ~2,000 | **moved 2026-12-29** (`edge-native/0015-site-cache-rules`): nginx keeps storing, `ngx_cfm` decides; any lifetime, purge on the owner's change. The small part that chooses the location goes with the main flow |
 | 4 | Bans, client deny, lockdown, policies | ~1,700 | done 2026-12-29 (cfm-edge `NATIVE-TABLES.md`): one file the daemon writes. The addresses left alone and the throttles (~800 lines) followed: built 2026-12-29, the first compared, the second deciding |

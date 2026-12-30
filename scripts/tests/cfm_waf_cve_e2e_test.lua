@@ -37,7 +37,8 @@ engine.says(function(q)
   add(q.uri:find("/index.php", 1, true) and q.method == "POST" and (#q.body >= 32768 or q.body:find("pagenum=(1).(2)", 1, true)), 10043,
     #q.body >= 32768 and "OVERSIZE" or "PAYLOAD")
   local guest = q.body:find("_0_", 1, true)
-  add(guest or q.query:find("p=customizer", 1, true), 10045, guest and "GUEST_TOKEN" or "TOKEN")
+  add(guest, 10045, "GUEST_TOKEN")
+  if q.query:find("p=customizer", 1, true) then list[#list + 1] = { 10045, "TOKEN", "challenge_v2", low = true } end
   add(q.query:find("/dev/tcp/", 1, true), 322, "BASH_TCP")
   add(q.query:find("<script", 1, true), 302, "XSS")
   add(q.body:find("UNION SELECT", 1, true), 301, "SQLI")
@@ -115,7 +116,7 @@ end
 
 -- which call that is (cfm.lua asks before it reads)
 do
-  local soap = require("cfm_waf_detectors").magento_soap_call
+  local soap = require("cfm_waf_util").magento_soap_call
   for _, t in ipairs({ { "/soap/default", "services=a" }, { "/soap", "x=1&services[]=a" }, { "/shop/soap/", "wsdl&services=a" }, { "//soap//all", "%73ervices=a" }, { "/soap", "Services=a" } }) do
     check(soap(t[1], t[2]) == true, "a SOAP call: " .. t[1] .. "?" .. t[2])
   end

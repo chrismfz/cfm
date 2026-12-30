@@ -70,7 +70,6 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin`, `/run/cfm/edge-tables.bin` |
 | S | `native-cache` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/site-cache.policy`, `/run/cfm/site-cache.policy` |
 | T | `native-log` | the edge's `/cfm-admin/native-stats` |
-| U | `native-waf-judge` | the edge's `/cfm-admin/native-stats` |
 | V | `native-uploads` | `/var/lib/cfm/nginx/uploads.conf`, the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
@@ -528,34 +527,36 @@ worker (`/__ssl_debug?waf_set=<the file's sha256, first 12 hex>&waf_ids=<its
 ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
 `waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
 `waf_engine` must be there. One that is not does not run at all: no WAF rule has anything
-behind the engine (since 2026-12-29).
+behind the engine (since 2026-12-29), and neither has its verdict (since 2026-12-30, `edge-native/0021-waf-verdict`): a WAF that is not there at all
+is `critical`.
 - all of them loaded: `ok`; the rules for a newer cfm-edge are named
   (evidence `needs_newer_engine`), they are no fault;
 - all of them loaded, and the engine had no answer for a reason of ours: `warn`. The edge counts
   that by the hour (`waf_silent=`, evidence `no_answer`; this hour and the last), and writes one
   `[cfm_waf] kind=waf_no_answer what= why=` line a minute and kind:
+  - `verdict`: requests that passed uninspected (`critical` from 20 on; a few come with a restart, and are named in the `ok`). `why=older`: a
+    cfm-edge from before engine 21 is still running, whatever is installed; `why=rc=-1`: the worker has no rules;
+  - `judge`: the engine's judge fell over on a request, which had the strongest action of what hit it (rule 614, `WAF_UNREAD:JUDGE`). A bug:
+    `panicked` in the edge's error log names it;
   - `rules`: rules it did not report: the body facts are off (`cfm edge body on`; without them the
     rules on uploaded files and form fields do not run: `docs/edge-body-facts.md` "In the WAF"), or a rule
     failed three times and the worker gave it up (`panicked` in the edge's error log). Counted
     from engine 18 on: an older one cannot tell these from what the request brought about;
-  - `gave_up`: a worker that asks no more after three errors, or never could, until the edge's
-    reload;
   - `request`, `body` (from 20 on; a few come with a reload, and are named in the `ok`): a call,
     or a body, without an answer; `request` also a login or an XML-RPC call that could not be
-    counted (`why=count=<501|502|512>,rc=…`).
+    counted (`why=count=<501|502|512>`).
 
-  There the request passes without the rule. The counts
+  With the last three the request passes without the rule. The counts
   outlive a reload, so the warning stays for up to two hours after its cause is gone. What the
   request itself brings about, and a rule's first two faults, are rule 614's hits, not this. An
   edge whose Lua does not count yet: `no_answer: not reported`;
 - one missing: `warn` (the load line's `not_loaded=` says why);
-- none loaded: the workers hold another version of the file, or none. `ok`
-  with `measured: false` within 15 min of the file's install
-  (`edgeHealthReloadGrace`), then `warn` (a reload pending or failed, or a
-  file the engine refused);
-- the file missing, unreadable as rules or empty, no rule in it for this
-  engine, or a running cfm-edge without the engine: `warn`;
-- no `cfm_waf_rules` in the drop-in: `warn` (`measured: false`), the engine is
+- none loaded: `ok` with `measured: false` within 15 min of the file's install
+  (`edgeHealthReloadGrace`). Then `warn` where the workers still decide by another version of the
+  file (`waf_other=<how many>`: a reload pending or failed), and `critical` where they have none (the engine refused it);
+- an empty file, no rule in it for this engine, or a running cfm-edge without the engine: `critical`;
+- the file missing or unreadable as rules: `warn` (the workers still hold what they loaded);
+- no `cfm_waf_rules` in the drop-in: `critical` (`measured: false`), the engine is
   off, and no WAF rule runs;
 - the drop-in or the edge unreadable, a drop-in that only includes another
   file, or an edge config or Lua that does not
@@ -774,27 +775,6 @@ was stopped while they waited); `failed` (could not be made: a bug); `away_at`, 
   Not said in the daemon's first 30 s: it takes no line until cfm-web's policies are there, 10 s at most, so that a client that a policy
   holds is not counted as a visitor.
 - `warn`: lines were lost in the last day. `grep cfm_log /var/log/cfm-edge/error.log` says when the daemon was away and when it came back.
-
-### U. What the WAF's hits do (`native-waf-judge`)
-
-Which hit counts, what it does and who is banned is the edge's Lua's to say (`check()` in `cfm_waf.lua`). cfm-edge has a judge that
-says the same (its `NATIVE-WAF-DECIDE.md`), and since 2026-12-30 the Lua asks it after each request that had a hit and compares
-(`cfm_waf_judge.lua`): every hit's rule, action, time, reason and place, the headline, what is logged of a rule, and whose count was
-needed. By default **the Lua's verdict is the one that counts**, and only the Lua counts logins.
-
-With `[webdetector] WAF_JUDGE = native` cfm-edge decides alone (`by` says who does). The check then counts its verdicts (`decided`), and warns where it had none, or the
-judge fell over (`undecided`: the Lua decided there, or the strongest of the hits did), and where this cfm-edge is too old to decide (`older`: the Lua decides all of them, and
-nothing is compared). `kind=waf_judge_failed` in the edge's error log says why. `WAF_JUDGE = compare` is the way back, in 15
-seconds.
-
-- `verdicts`: `agree`, `differ`, `differ_at`, `failed` (not compared, though this cfm-edge can), `at` (the last count), and `what`: the
-  field and the rule of the last difference (`order:404`, `head:301`).
-- `warn`: they differed in the last day. Nobody was refused or let through by it. `grep 'kind=waf_judge_differs' /var/log/cfm-edge/error.log` has
-  one line a minute for each kind: both sides as ids and actions, the engine's tags, the excludes, and the request's id (`request_id=`), nothing the client
-  sent. `how=` is what those do not show: of a time both numbers, of a text both lengths and the place where they part (`31/28@17`). Just after an upgrade one side can be newer than the other until the edge has reloaded.
-- `unknown`: some of the last day could not be compared; the same log says why (`kind=waf_judge_failed`).
-- `ok` with `measured` false: an older cfm-edge, or fewer than 32 hits of a worker since the edge's start; or nothing is compared any more
-  (`off`): `[webdetector] WAF_JUDGE = lua`, or a node with settings of its own (`cfm_waf_config.lua`). What was counted before is then in `before`.
 
 ### V. The uploads for ClamAV (`native-uploads`)
 

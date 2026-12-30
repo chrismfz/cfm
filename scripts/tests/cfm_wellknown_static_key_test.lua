@@ -22,8 +22,11 @@ end
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
 H.real_waf()
--- 301 has no Lua: a stand-in for cfm-edge
-dofile("scripts/tests/waf_engine_stub.lua").finds({ { "1' or '1'='1", 301, "SQLI" } })
+-- a stand-in for cfm-edge
+dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+  local text = (q.uri .. "?" .. q.query .. "&" .. q.body):gsub("%+", " "):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end):lower()
+  return { text:find("1' or '1'='1", 1, true) and { 301, "" } or nil }
+end)
 local function desc(r)
   return ("ok=%s action=%s up=%s exit=%s rpcs=%s err=%s"):format(tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), r.rpcs, tostring(r.err))

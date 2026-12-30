@@ -6,105 +6,34 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"strconv"
-	"strings"
 	"testing"
 )
 
-// TestWAFRuleIDs_LuaParity asserts the Go-side mirror in waf_rule_ids.go
-// matches the canonical RULE_IDS table in configs/lua/cfm_waf.lua. Drift
-// here would silently break the panel/CLI rule glossary and (in PR B) per-
-// vhost exclusion validation.
-//
-// We parse cfm_waf.lua's RULE_IDS block with a small regex rather than
-// shelling out to luajit — keeps the test self-contained.
-func TestWAFRuleIDs_LuaParity(t *testing.T) {
-	luaPath := findCFMRoot(t) + "/configs/lua/cfm_waf.lua"
-	src, err := os.ReadFile(luaPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", luaPath, err)
+// TestWAFRuleIDs_AreTheRulesFiles: the registry (waf_rule_ids.go) and configs/cfm-waf.rules have the same rules
+// under the same names. A drift would break the panel's and the CLI's glossary and the check of a vhost's
+// excludes. 311 is reserved: no rule has it.
+func TestWAFRuleIDs_AreTheRulesFiles(t *testing.T) {
+	inFile := map[string]int{"rule_cmd_payload": 311}
+	for _, r := range readWAFModes(t) {
+		inFile[r.Name] = r.ID
 	}
-
-	// Extract the table body between `local RULE_IDS = {` and the matching `}`.
-	start := strings.Index(string(src), "local RULE_IDS = {")
-	if start < 0 {
-		t.Fatalf("RULE_IDS table not found in %s", luaPath)
-	}
-	tail := string(src[start:])
-	// First closing brace ends the table (no nested braces inside).
-	end := strings.Index(tail, "\n}")
-	if end < 0 {
-		t.Fatalf("RULE_IDS table close not found")
-	}
-	block := tail[:end]
-
-	// Lines look like:  rule_traversal               = 101,
-	// Comment lines start with `--` and are skipped.
-	entryRe := regexp.MustCompile(`^\s*(rule_[a-z0-9_]+)\s*=\s*(\d+)\s*,?\s*(?:--.*)?$`)
-
-	luaIDs := map[string]int{}
-	for _, line := range strings.Split(block, "\n") {
-		if m := entryRe.FindStringSubmatch(line); m != nil {
-			id, _ := strconv.Atoi(m[2])
-			if _, dup := luaIDs[m[1]]; dup {
-				t.Errorf("duplicate Lua RULE_IDS key: %s", m[1])
-			}
-			luaIDs[m[1]] = id
-		}
-	}
-	if len(luaIDs) == 0 {
-		t.Fatalf("no entries parsed from RULE_IDS block")
-	}
-
-	// Build a map from the Go side for comparison.
-	goIDs := map[string]int{}
+	inGo := map[string]int{}
 	for _, r := range wafRuleIDs {
-		if _, dup := goIDs[r.Name]; dup {
-			t.Errorf("duplicate Go wafRuleIDs entry: %s", r.Name)
+		if _, dup := inGo[r.Name]; dup {
+			t.Errorf("duplicate wafRuleIDs entry: %s", r.Name)
 		}
-		goIDs[r.Name] = r.ID
+		inGo[r.Name] = r.ID
 	}
-
-	// Symmetric diff.
-	for name, luaID := range luaIDs {
-		goID, ok := goIDs[name]
-		if !ok {
-			t.Errorf("Lua has %s=%d but Go mirror is missing it", name, luaID)
-			continue
-		}
-		if goID != luaID {
-			t.Errorf("ID drift on %s: Lua=%d Go=%d", name, luaID, goID)
+	for name, id := range inFile {
+		if inGo[name] != id {
+			t.Errorf("%s: configs/cfm-waf.rules=%d, waf_rule_ids.go=%d", name, id, inGo[name])
 		}
 	}
-	for name, goID := range goIDs {
-		if _, ok := luaIDs[name]; !ok {
-			t.Errorf("Go mirror has %s=%d but Lua RULE_IDS is missing it", name, goID)
+	for name, id := range inGo {
+		if inFile[name] != id {
+			t.Errorf("%s: waf_rule_ids.go=%d, configs/cfm-waf.rules=%d", name, id, inFile[name])
 		}
-	}
-}
-
-// TestWAFRuleIDs_NoModeInLua: a rule's mode stands in configs/cfm-waf.rules alone
-// (waf_modes_test.go). A default left or written in cfm_waf.lua would be a second place
-// that says it, and the file's would win in silence. 311 is the one rule the file has not.
-func TestWAFRuleIDs_NoModeInLua(t *testing.T) {
-	luaPath := findCFMRoot(t) + "/configs/lua/cfm_waf.lua"
-	src, err := os.ReadFile(luaPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", luaPath, err)
-	}
-	r311, _ := WAFRuleByID(311)
-	found := false
-	for _, m := range regexp.MustCompile(`(?m)^\s*(rule_[a-z0-9_]+)\s*=\s*"([a-z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
-		if m[1] != r311.Name {
-			t.Errorf("cfm_waf.lua sets %s = %q: its mode is configs/cfm-waf.rules' to say", m[1], m[2])
-		} else if found = true; m[2] != r311.DefaultMode {
-			t.Errorf("%s: Lua=%q Go=%q", m[1], m[2], r311.DefaultMode)
-		}
-	}
-	if !found {
-		t.Errorf("no default for %s (311) in cfm_waf.lua", r311.Name)
 	}
 }
 

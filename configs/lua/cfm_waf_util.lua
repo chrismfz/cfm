@@ -1,16 +1,12 @@
 -- /var/lib/cfm/lua/cfm_waf_util.lua (CFM-managed canonical location)
 --
--- Generic helpers shared by cfm_waf.lua, cfm_waf_detectors.lua and
--- cfm_waf_native_request.lua. Pure code: no CFG mutation, no global state besides the CFG
--- reference captured by init().
---
--- Public surface: every function below is exported via _M.<name> at the
--- bottom of the file. Internal references between helpers stay as `local`s
--- for hot-path performance (every WAF request hits has/lower).
+-- What the edge's Lua reads of a request around the WAF: its headers, how much of a body the
+-- engine is given to read, whether cfm.lua reads a body at all, a query without one of its
+-- fields. Pure code: no CFG mutation, no global state besides the CFG reference captured by init().
 
 local _M = {}
 
--- CFG is set by the engine via _M.init(cfg) at module load.
+-- cfm_waf.lua's settings, via _M.init(cfg) at its load.
 -- body_budget() (body_scan_budget, max_scan_len) and waf_request_headers() (max_header_lines) read it.
 local CFG
 
@@ -62,121 +58,11 @@ local function lower(s)
   return string.lower(s)
 end
 
-local function cap(s, n)
-  if not s then return "" end
-  if #s <= n then return s end
-  return string.sub(s, 1, n)
-end
-
--- is_known_legit_php_upload_endpoint reports whether the request targets an
--- endpoint that legitimately receives PHP-bearing uploads, so the upload
--- malware / webshell-content scanners (which would otherwise flag the PHP
--- that is the upload's whole point) must stand down. Takes args because the
--- WordPress plugin/theme installer is keyed on the query action; the REST
--- code-editor endpoints (Code Snippets, String Locator) are keyed on a fixed
--- request path instead — the property that makes them safe to allowlist in
--- code, unlike a body-overridable admin-ajax action (see docs/waf.md FP 6/7).
-local function is_known_legit_php_upload_endpoint(uri, args)
-  local u = lower(uri or "")
-  if u == "" then return false end
-
-  -- Code Snippets plugin REST API import/parse flow.
-  if u:match("^/wp%-json/code%-snippets/") then
-    return true
-  end
-
-  -- String Locator plugin REST API — an in-browser theme/plugin FILE EDITOR.
-  -- Its search + save flow POSTs the raw PHP file being edited (and lets you
-  -- search *for* PHP tokens like `<?php` / `$_POST`), so rule 402's byte scan
-  -- fires on exactly the content that is the tool's purpose. Same "code editor"
-  -- class as Code Snippets above and safe to allowlist for the SAME reason:
-  -- keyed on a fixed REST *path* (not a body-overridable admin-ajax action),
-  -- and the endpoint carries its own capability check downstream. Like every
-  -- entry here, returning true stands down the whole body-PHP scanner set
-  -- (401/402/403 upload + the 431, 434, 436 and 439 WAF_BACKDOOR body rules) — the
-  -- right call for a code editor, whose saved file is arbitrary PHP that trips
-  -- more than a bare `<?php`; all URI-based rules (traversal, XSS, SQLi, CVE …)
-  -- still run. See docs/waf.md FP case 7 (and case 6 for why the WMW migration
-  -- endpoint, which IS action-keyed + pre-auth-reachable, stays
-  -- operator-exclude-only).
-  if u:match("^/wp%-json/string%-locator/") then
-    return true
-  end
-  -- Not the `?rest_route=` form a site without pretty permalinks uses
-  -- (`/index.php?rest_route=/code-snippets/...`): WP's front controller is
-  -- also any other app's (`/index.php`), which can route on its own query or
-  -- body fields, so keying on the field would let that app's upload skip the
-  -- body-PHP rules (tried and removed 2026-11-24, docs/waf.md FP case 7).
-  -- Such a site gets a rule-scoped exclude.
-
-  -- WordPress plugin/theme installer. The uploaded .zip legitimately
-  -- contains PHP source — a plugin/theme *is* PHP code, frequently
-  -- obfuscated in commercial products — and the POST is behind WP's admin
-  -- cookie-auth. update.php?action=upload-plugin / upload-theme is the only
-  -- path where uploading a PHP-bearing archive is the intended function.
-  -- (A plugin named e.g. "foo-block.php.zip" also trips the double-extension
-  -- filename rule.) Media uploads (async-upload.php) are deliberately NOT
-  -- exempted: a PHP opener inside a claimed image there is still a polyglot.
-  if u == "/wp-admin/update.php" then
-    local a = lower(args or "")
-    -- Match action=upload-plugin / upload-theme as a *whole query parameter*
-    -- (at the start or right after '&', value terminated by '&' or end), not
-    -- as a loose substring of some other param's name or value (so
-    -- `upload-plugins`, `xaction=...`, `foo=action=upload-plugin` don't slip
-    -- through). The endpoint is already exempt to anyone who sends the exact
-    -- canonical action, so this is precision/clarity, not a security gate.
-    for _, act in ipairs({ "upload%-plugin", "upload%-theme" }) do
-      if a:match("^action=" .. act .. "%f[%W]")
-         or a:match("&action=" .. act .. "%f[%W]") then
-        return true
-      end
-    end
-  end
-
-  return false
-end
-
--- Upload endpoints whose declared purpose is a MEDIA ASSET (icon / image /
--- font) — a PHP-bearing archive is NEVER a legitimate payload here. Rule 414
--- (php-inside-an-uploaded-zip) fires ONLY on these. This is a deliberate
--- POSITIVE allowlist, not a global scan: the entire plugin / theme / extension
--- / backup / migration ecosystem ships `.zip` archives that legitimately
--- contain PHP, and those go to installer or plugin-specific endpoints — none of
--- which match here, so a legit plugin/backup upload is never touched. A webshell
--- zip is only unambiguously malicious when it lands on a media-asset endpoint.
---
--- SCOPED TO JOOMLA on purpose, and provably so: a match REQUIRES both
--- `option=com_<component>` AND `task=asset.upload*`, each anchored to a real
--- query-param boundary. `option=com_` is a Joomla-only routing param —
--- WordPress (`action=`), OpenCart (`route=`), Magento (path-based / `key=`),
--- PrestaShop (`controller=`) and Drupal (path / `q=`) never emit it — so this
--- rule cannot fire on those platforms, which is what lets it run at `block`
--- without risking cross-platform false positives. Extend (a second, separately
--- scoped clause) as new non-Joomla asset-upload vectors are confirmed.
-local function is_php_hostile_asset_upload(uri, args)
-  local a = lower(args or "")
-  local u = lower(uri or "")
-  -- Leading separator so the FIRST query param is also boundary-anchored.
-  local hay = "&" .. a .. "&" .. u
-
-  -- Joomla SP Page Builder asset.uploadCustomIcon / uploadImage / uploadFont
-  -- (the confirmed 2026-07 ANTONKILL vector) and any Joomla component using the
-  -- same media-asset upload task. Both params required + boundary-anchored so a
-  -- coincidental substring in some other value can't trip it.
-  if hay:match("[?&]option=com_[%w_]") and hay:match("[?&]task=asset%.upload") then
-    return true
-  end
-
-  return false
-end
-
-
 -- HEX_BYTE["2e"] = "." for every %XX pair, either hex case: a gsub with a
 -- table replacement decodes without a Lua call per escape (the function form
 -- did string.char(tonumber(h, 16)) for each). Every pair %x%x can match is a
--- key, so nothing falls through to the literal match. The detectors (the PHP
--- form decoder, the filename*= check) call url_decode_once; the table itself
--- stays private. scripts/tests/cfm_waf_hex_decode_test.lua pins it to the
+-- key, so nothing falls through to the literal match.
+-- scripts/tests/cfm_waf_hex_decode_test.lua pins it to the
 -- function form over all byte pairs.
 local HEX_BYTE = {}
 do
@@ -194,21 +80,7 @@ end
 local function url_decode_once(s)
   return (s:gsub("%%(%x%x)", HEX_BYTE))
 end
-
-local function normalize(s)
-  if not s or s == "" then return "" end
-  -- Fast path: a string with no "%" cannot contain any %xx escape, so both
-  -- url_decode_once gsubs would walk the whole string and return it
-  -- unchanged. Skip them and just lowercase. JSON / multipart bodies are
-  -- the common case here — they almost never carry %xx — and at the new
-  -- 32K JSON budget the gsub passes were the dominant per-request cost.
-  if not string.find(s, "%", 1, true) then
-    return string.lower(s)
-  end
-  s = url_decode_once(s)
-  s = url_decode_once(s)
-  return string.lower(s)
-end
+_M.url_decode_once = url_decode_once -- tests
 
 -- Pick the body-scan byte budget for a request based on its Content-Type.
 -- Falls back to body_scan_budget.other when the header is missing/empty/
@@ -219,8 +91,8 @@ end
 --
 -- Defensive: every step type-checks its inputs. A misconfigured override
 -- (body_scan_budget = nil / non-table / partial table / non-positive
--- numbers) must never bubble a nil or bad value into cap(), since cap's
--- numeric comparison would error and crash the worker on every request.
+-- numbers) must never bubble a nil or bad value to the caller, whose
+-- numeric comparison would raise on every request.
 local function body_budget(headers)
   local fallback = 2048
   if CFG and type(CFG.max_scan_len) == "number" and CFG.max_scan_len > 0 then
@@ -261,27 +133,6 @@ local function body_budget(headers)
   if ct:find("[/+]json") then take("json") end
   if ct:find("[/+]xml")  then take("xml") end
   return best or pick_or("other")
-end
-
--- ─────────────────────────────────────────────────────────────────────────────
--- HOST HELPERS
--- ─────────────────────────────────────────────────────────────────────────────
-
-local function strip_host_port(host)
-  if not host or host == "" then return "" end
-  host = (host:match("^%s*(%S.*)$") or ""):match("^.*%S") or ""
-
-  -- Bracketed IPv6 with or without port
-  local b = host:match("^%[([^%]]+)%]:%d+$") or host:match("^%[([^%]]+)%]$")
-  if b then return b end
-
-  -- Hostname / IPv4 with :port
-  if host:match("^[^:]+:%d+$") then
-    return host:match("^([^:]+):%d+$") or host
-  end
-
-  -- Bare hostname or bare IPv6
-  return host
 end
 
 -- Content-Types whose request body the body-aware WAF rules can meaningfully
@@ -339,16 +190,9 @@ end
 
 _M.ct_is_inspectable                  = ct_is_inspectable
 _M.waf_body_gate                      = waf_body_gate
-_M.has                                = has
 _M.header_string                      = header_string
 _M.lower                              = lower
-_M.cap                                = cap
-_M.is_known_legit_php_upload_endpoint = is_known_legit_php_upload_endpoint
-_M.is_php_hostile_asset_upload = is_php_hostile_asset_upload
-_M.url_decode_once                    = url_decode_once
-_M.normalize                          = normalize
 _M.body_budget                        = body_budget
-_M.strip_host_port                    = strip_host_port
 
 -- s without the spaces and tabs around it (HTTP's optional white space). Byte
 -- loops, not a pattern: on tens of KB of tabs find() costs seven times more.
@@ -418,6 +262,63 @@ function _M.waf_request_headers(req)
   return h, too_many, too_many and CFG ~= nil and CFG.max_header_lines_mode == "block"
 end
 
+-- The name PHP registers a decoded request variable under, as
+-- php_register_variable_ex() (PHP 8) builds it: the name ends at a NUL,
+-- leading SPACES (only) go, ` ` and `.` become `_`, and an array name ends at
+-- its first `[`. A `[` with no `]` after it becomes `_` instead, and from there
+-- on every ` `, `.` and `[` becomes `_` too. Callers that compare case-
+-- insensitively lowercase first.
+local function php_var_name(k)
+  local z = k:find("\0", 1, true)
+  if z then k = k:sub(1, z - 1) end
+  k = k:gsub("^ +", "")
+  local b = k:find("[", 1, true)
+  if not b then return (k:gsub("[ %.]", "_")) end
+  local base = k:sub(1, b - 1):gsub("[ %.]", "_")
+  if k:find("]", b + 1, true) then return base end
+  return base .. "_" .. k:sub(b + 1):gsub("[ %.%[]", "_")
+end
+
+-- application/x-www-form-urlencoded decode (php_url_decode): `+` is a space,
+-- %XX a byte (cfm_waf_util's url_decode_once), a malformed % stays literal.
+local function _form_unescape(s)
+  return url_decode_once((s:gsub("%+", " ")))
+end
+
+-- The query string without every field PHP registers as `name` (decoded,
+-- php_var_name: `add.to.cart` is not `add-to-cart`, `add-to-cart[]` is). The
+-- kept pairs stay as the client sent them, in order. Returns the new query
+-- and how many pairs were dropped. Rule 530's redirect (cfm.lua) strips
+-- `add-to-cart` with it, through the same reader the rule detected it with.
+function _M.query_without_field(args, name)
+  if not args or args == "" then return "", 0 end
+  local kept, dropped = {}, 0
+  for part in args:gmatch("[^&]+") do
+    local eq = part:find("=", 1, true)
+    local k = eq and part:sub(1, eq - 1) or part
+    if k:find("[%%+]") then k = _form_unescape(k) end
+    if k:find("[%z %.%[]") then k = php_var_name(k) end
+    if k == name then dropped = dropped + 1 else kept[#kept + 1] = part end
+  end
+  return table.concat(kept, "&"), dropped
+end
+
+-- A Magento SOAP call: a …/soap[/<store>] path (its SOAP front name, which can sit in a
+-- subdirectory; the controller handles the body whatever follows the store) whose query names
+-- its `services` (every SOAP client sends them there). A shop's own
+-- page can be called soap, but Magento refuses a SOAP call without them. cfm.lua reads such a
+-- body whatever its Content-Type, as SoapServer does, so that the engine has it for rules 10027
+-- and 10028. The word anywhere in the query is enough: a body read for nothing costs little, and
+-- which field it is in is the engine's to read.
+function _M.magento_soap_call(uri, args)
+  if not args or args == "" or not uri or not uri:find("[Ss][Oo][Aa][Pp]") then return false end
+  local p = lower(uri):gsub("/+", "/")
+  if not (p:find("/soap/?$") or p:find("/soap/", 1, true)) then return false end
+  return has(lower(_form_unescape(args)), "services")
+end
+
+-- How much of a body cfm.lua reads (waf_body_max_len, cfm_cfg.lua): cfm-edge's engine is told,
+-- for the rules that ask whether it saw the whole body.
+_M.BODY_CUT = tonumber(os.getenv("CFM_WAF_BODY_MAX_LEN") or "") or 32768
+
 return _M
-
-

@@ -292,9 +292,6 @@ end
 -- for the pure ct_is_inspectable() classifier used by the body-read gate (F07).
 -- If it fails to load, the F07 Content-Type branch fails closed (skips the read).
 local wutil_ok, wutil = pcall(require, "cfm_waf_util")
--- cfm_waf_detectors (a dependency of cfm_waf): its Magento SOAP matcher
--- decides which SOAP bodies waf_should_read_body_or_soap reads.
-local wdet_ok, wdet = pcall(require, "cfm_waf_detectors")
 
 -- HTTP/3 Alt-Svc emission is intentionally NOT hooked here. It lives in a
 -- server-level header_filter_by_lua_block (see cfm-edge.conf)
@@ -580,8 +577,8 @@ local function waf_should_read_body_or_soap(uri, method)
   if waf_should_read_body(uri, method) then return true end
   local m = lower(method or "")
   if m ~= "post" and m ~= "put" and m ~= "patch" then return false end
-  if not (waf_ok and wdet_ok) then return false end
-  local ok, soap = pcall(wdet.magento_soap_call, lower(uri or ""), ngx.var.args)
+  if not (waf_ok and wutil_ok) then return false end
+  local ok, soap = pcall(wutil.magento_soap_call, lower(uri or ""), ngx.var.args)
   if not (ok and soap == true) then return false end
   local cl = tonumber(ngx.var.http_content_length or "")
   local buffered = m == "post" and ngx.var.cfm_body_buffered == "1"
@@ -1666,7 +1663,7 @@ if CFG.debug_headers then ngx.header["X-CFM-Clearance"] = clearance_status end
 -- A resumed POST (challenge replay) holding valid clearance is treated EXACTLY
 -- like any cleared client: the WAF still runs unconditionally in Step 2 (a solved
 -- challenge never authorises an exploit — a block-tier hit blocks, and
--- post_clearance_action risk-downgrades a challenge-tier hit: high-risk → block,
+-- a challenge-tier hit is risk-downgraded (cfm-edge says how): high-risk → block,
 -- low-risk → logonly), then a clean request takes the Step 2b clearance fast-path
 -- so the stashed save lands at origin. Keying on clearance_ok (NOT the former
 -- `and not ngx.ctx.cfm_resumed_post`) is the fix: that exclusion pushed a cleared
@@ -1679,7 +1676,7 @@ local clearance_allow = clearance_ok
 -- Steps 2b-4 like a clean request (it used to route to the origin there and
 -- then, so an IP block, a vhost challenge, a traffic rule, a throttle and the
 -- fingerprint floor never ran for it), and by a WAF that raised under
--- fail_open. The value ("logonly" / "logonly_pc" / "waf_error") is the
+-- fail_open or had no verdict. The value ("logonly" / "logonly_pc" / "waf_error" / "waf_no_verdict") is the
 -- X-CFM-Action reported when the request ends allowed.
 local waf_allow_action
 
@@ -1778,12 +1775,12 @@ if waf_runs then
     -- the WAF as well (IP block, challenges, traffic rules). Under fail_open
     -- the request now goes on without the WAF; under fail_closed the check
     -- runs unwrapped, so a raise still reaches that handler (500), as before.
-    local waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id
+    local waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id, waf_cleared
     if CFG.fail_open then
-      waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id = xpcall(waf.check, debug.traceback, waf_ctx)
+      waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id, waf_cleared = xpcall(waf.check, debug.traceback, waf_ctx)
     else
       waf_ran = true
-      hit, reason, ttl, waf_action, waf_hits, waf_rule_id = waf.check(waf_ctx)
+      hit, reason, ttl, waf_action, waf_hits, waf_rule_id, waf_cleared = waf.check(waf_ctx)
     end
     if not waf_ran then
       -- `hit` is the error with the rule's stack (debug.traceback). Logged
@@ -1793,6 +1790,12 @@ if waf_runs then
       waf_allow_action = "waf_error"
       ngx.ctx.cfm_no_micro = true  -- uninspected: never micro-cached
       hit = false
+    elseif hit == nil then
+      -- cfm-edge gave no verdict: the request passes, and cfm_waf counts and logs it
+      -- (edge_health `waf-native-rules`). Under fail_closed too: that is for an error.
+      waf_allow_action = "waf_no_verdict"
+      ngx.ctx.cfm_no_micro = true
+      waf_ran = false
     else
       -- Hit-rate denominator: every WAF inspection counts, regardless of
       -- whether a rule fired (one that raised inspected nothing).
@@ -1814,16 +1817,14 @@ if waf_runs then
       local p_meth = method
 
       -- Post-clearance challenge-loop prevention: if the request already
-      -- holds a valid cfm_clearance, re-challenging is pointless. Delegate
-      -- the conversion to cfm_waf so the high-risk reason classifier stays
-      -- next to the WAF code that emits the reason strings.
+      -- holds a valid cfm_clearance, re-challenging is pointless. What the
+      -- verdict is then, cfm-edge has said with it: which hit heads it, and what a
+      -- challenge becomes (after_challenge / after_high_risk above; docs/waf.md
+      -- "High-risk reasons").
       local converted_from_challenge = false
-      if clearance_allow and waf and waf.after_clearance then
-        local converted, did_convert
-        converted, reason, ttl, waf_rule_id, did_convert = waf.after_clearance(
-          waf_hits, waf_action, reason, ttl, waf_rule_id,
-          CFG.waf_after_clearance_challenge,
-          CFG.waf_after_clearance_high_risk)
+      if clearance_allow and waf_cleared then
+        local headline, converted, did_convert = waf_cleared[1], waf_cleared[2], waf_cleared[3]
+        reason, ttl, waf_rule_id = headline.reason, headline.ttl, headline.waf_rule_id
         if did_convert then
           log_route(ngx.INFO, "waf_post_clearance_convert ip=" .. ip ..
             " reason=" .. tostring(reason) ..
@@ -1846,8 +1847,8 @@ if waf_runs then
       -- rung) is force-blocked below (block_replayed) while waf_action is still
       -- challenge/challenge_v2, so exclude that combination too — otherwise
       -- we'd scan a payload we're about to 403. (A CLEARED resumed POST never
-      -- keeps a challenge-tier waf_action here: post_clearance_action converts
-      -- it to logonly/block above.) The exclusion must stay challenge-tier-only:
+      -- keeps a challenge-tier waf_action here: it is
+      -- logonly/block above.) The exclusion must stay challenge-tier-only:
       -- a resumed POST whose hit degraded to logonly on replay — the
       -- post-clearance downgrade, or a burst-window rule that is quiet now
       -- while a logonly rule still matches — can reach origin and must still
