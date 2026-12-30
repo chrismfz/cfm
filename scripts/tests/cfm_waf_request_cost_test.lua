@@ -6,8 +6,6 @@
 -- the test holds whichever detector here does the reading (the rules without a Lua are read in
 -- cfm-edge, which has a budget of its own). (The scans rewritten
 -- before that: cfm_waf_linear_scan_test.lua.)
---
--- The rewritten matches must also still answer: the cases at the end.
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -100,14 +98,6 @@ do
   check(post("/a/files/b.phpx").reads == 1, "a POST below /files/ that names .php: read")
   check(post("/a/files/b.txt").reads == 0, "a POST below /files/ that does not: streamed")
   check(post("/a.phpx/files/b").reads == 0, "a POST with .php before /files/ only: streamed")
-end
-
--- ── The rewritten matches answer as they did ────────────────────────────────
-local function fname(cd) return { ct = MP, body = part(cd) } end
-local det = require("cfm_waf_detectors")
-for _, cd in ipairs({ "name=f; filename * = a.php", "name=f; filename = a.php" }) do
-  local tag = det.upload_hit_words({ tag = "UPLOAD_FNAME_PHP" }, fname(cd).body, { ["content-type"] = MP })
-  check(tag == "UPLOAD_FNAME:php:a.php", cd .. ": " .. tostring(tag))
 end
 
 if fails > 0 then

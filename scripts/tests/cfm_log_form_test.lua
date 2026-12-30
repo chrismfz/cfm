@@ -62,6 +62,10 @@ local fp_seen = {}
 package.loaded.cfm_native = { fp_count = function(var, j, q)
   fp_seen[#fp_seen + 1] = tostring(j) .. "," .. tostring(q) .. "," .. tostring(var == ngx.var)
 end }
+-- cfm-edge's reader of a form
+local engine = require("cfm_waf_native_request")
+local read = dofile("scripts/tests/form_fields_stub.lua")
+engine.fields = function(...) return read(...) end
 local m = require("log-cfm")
 local gate, ff = m._form_gate, m._form_field
 
@@ -156,6 +160,15 @@ check(v == "b=1;ac=0;aj=1;j=0;f=your-email,your-message", "a CF7 REST submit (mu
 v = run("POST", "/register", '{"email":"a@b.c"}', { ["content-type"] = "application/json" }, {})
 check(v == "b=1;ac=0;aj=1;j=1;f=", "a JSON body: j=1, aj=1, no form fields: " .. tostring(v))
 
+-- No reader (an older cfm-edge), or one that raises: unknown, never "no fields".
+for what, f in pairs({ none = function() return nil end, raises = function() error("boom") end }) do
+  local real = read
+  read = f
+  v = run("POST", "/register", "email=a%40b.c", FORM, {})
+  check(v == "b=0;ac=0;aj=0;j=0;f=", what .. ": b=0 (" .. tostring(v) .. ")")
+  check(run("POST", "/wp-admin/admin-ajax.php", "action=wpforms_submit", FORM, {}) == nil, what .. ": no action, the line as it was")
+  read = real
+end
 -- A header read cut at 1000 lines is an unknown, never "no fields".
 do
   local saved = ngx.req.get_headers

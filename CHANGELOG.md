@@ -33,6 +33,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `logonly`: nothing is refused. The log says the folder (`WAF_PHP_DIR:UPLOADS`). Autoptimize's and WebP Converter's scripts and two of
   WordPress's own are left out
   (`docs/waf.md`, "A PHP file in a folder of data").
+- **WAF rule 418 also logs PHP that cfm-edge found in an uploaded file and the other rules let through** (`FACTS_EARLY_…_FILE`; needs the new cfm-edge).
+  It refuses nothing.
 
 ### Fixed
 
@@ -51,6 +53,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Removed
 
+- **The edge's Lua reads no form any more: cfm-edge does, for every rule and for the log** (`edge-native/0017-php-field-reader`). Two readers that had to
+  agree with PHP and with each other are one. The reasons of upload rules, WordPress's and WP All Import's exceptions and the form column of the log are
+  as before. **Needs the cfm-edge released with it: upgrade cfm-edge first.** On an older one a photo in WordPress's library may be refused by chance,
+  WP All Import's upload is refused, and form abuse is not counted.
 - **The edge's Lua no longer scans a long body a second time.** What a body over 32 KB holds is said by cfm-edge, for every body and whole, in
   `body_facts.log`; the Lua's own scan cost as much as the WAF's check of such a body and in a week on the 8 nodes named nothing more than `<?=` by chance and words inside zip files (ClamAV reads those, where it is on). The
   `kind=markers`, `kind=parts` and `kind=prof` lines are gone from the edge's error log (`kind=bodies` and `kind=timing` stay); `body_prof` and

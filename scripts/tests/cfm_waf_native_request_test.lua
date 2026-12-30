@@ -692,7 +692,7 @@ do
     "701, an ftp:// address")
   check(address("/wp-admin/a.php", "SSRF_GOPHER") and address("/a/wp-admin/a.php", "SSRF_FTP"), "701, another one, another place")
 
-  -- 333: never stronger than 329, silenced with it, and not a shop's product export
+  -- 333: never stronger than 329, silenced with it
   set_only({ 329, 333 })
   local cookie = { hits = { { 333, "BASE64", "" } } }
   for _, t in ipairs({ { "block", "block", "block" }, { "logonly", "block", "logonly" }, { "block", "logonly", "logonly" },
@@ -704,10 +704,6 @@ do
   end
   waf.set_rule(NAME[333], "block")
   check(not ask({ uri = "/x", skip_rule_ids = { [329] = true } }, cookie), "329 excluded: 333 with it")
-  local real = det.is_wp_all_import_upload
-  det.is_wp_all_import_upload = function(uri) return uri == "/wp-admin/admin.php" end
-  check(not ask({ uri = "/wp-admin/admin.php" }, cookie) and ask({ uri = "/x" }, cookie), "333, WP All Import's upload")
-  det.is_wp_all_import_upload = real
 
   -- 104: cPanel's web disk is known by its host, here only; and only as cPanel routes it
   set_only({ 104 })

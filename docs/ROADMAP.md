@@ -140,7 +140,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   1. Log WHICH field matched (arg / body field / header name) on every hit,
      then allow an exclude scoped to that field (`rule X on field Y on
      path Z`) instead of a whole rule on a path. The field must be read
-     through `php_request_fields`, as for any field-keyed rule. Never for
+     by cfm-edge's `fields.rs`, as for any field-keyed rule. Never for
      `WAF_CVE` / `WAF_WEBSHELL` on a scoped (tenant) token.
   2. Count, and sample in the log, the hits an exclude swallowed:
      `record()` in `cfm_waf.lua` drops them silently today, so an exclude
@@ -854,15 +854,8 @@ carries it, then removed with its `edge-native/` record:
    cfm-edge's side of them (its `NATIVE-CERTS.md`).
 2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. Done: rules 418 and 419 block on the facts since 2026-12-19 and 18, the Lua scan
    gone on 2026-12-30 (`edge-native/0016-body-scan`). Its counts of read, cut and unread bodies and the WAF's time stay in Lua.
-3. **Request reading and decoding**: `php_request_fields`
-   (`cfm_waf_detectors.lua`) and `cfm_waf_util.lua`'s decoders and strips
-   (`url_decode_once`, the SQL comment strips; §1's "Decoding /
-   normalization transforms" is the same work). A field the edge reads
-   differently from PHP is a bypass (CLAUDE.md §6), so one reader, fuzzed
-   and run against `scripts/tests/php_request_fields_oracle.py` (a real
-   PHP), handed to the Lua as facts. [reopen] The body item's step 2 lists
-   `php_request_fields` among what stays in Lua; it is a reader, not a
-   decision, and moves only with the operator's yes.
+3. **Request reading and decoding**: the reader of fields and files as PHP has them is cfm-edge's alone since 2026-12-30
+   (`edge-native/0017-php-field-reader`). Left: `cfm_waf_util.lua`'s decoders and strips, for what the Lua around the engine still reads.
 4. **Fingerprints**: the JA4, `ja4n` and `qtp` (done), the `tls_fp` tuple (done), the
    header order in `log-cfm.lua` (done): computed once per connection natively.
    **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a

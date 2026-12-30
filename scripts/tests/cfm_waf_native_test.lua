@@ -306,119 +306,60 @@ do
     local c = roundcube(form(one)); f(c)
     check(hits(CHANCE, c) ~= "", "Roundcube, " .. what)
   end
-  -- WordPress's media upload: every file of it has a media extension
-  local function media(names, f)
-    local p = { { 'name="_wpnonce"', "1" } }
-    for i, n in ipairs(names) do p[#p + 1] = { 'name="' .. (f == "g" and i == 2 and f or "async-upload") .. '"; filename="' .. n .. '"', "x" } end
-    local c = form(p)
-    c.uri, c.raw_uri = "/wp-admin/async-upload.php", "/wp-admin/async-upload.php"
-    c.headers["cookie"] = "wordpress_logged_in_x=1"
-    if type(f) == "function" then f(c) end
-    return c
-  end
-  check(hits(CHANCE, media({ "a.jpg" })) == "" and hits(CHANCE, media({ "a.jpg", "b.WEBP" })) == "", "media files")
-  check(hits(CHANCE, media({ "a.jpg" }, function(c) c.raw_uri = "/blog/wp-admin/async-upload.php?x" end)) == "", "in a directory")
-  check(hits(DEEP, media({ "a.jpg" })) ~= "", "media files with code")
-  local AU = "/wp-admin/async-upload.php"
-  for _, u in ipairs({ AU .. "?rest_route=/x/v1/up", "/blog" .. AU .. "?a=b&rest.route=x", AU .. "/x.php", AU .. "x", "/a/b/c" .. AU, "/a~b" .. AU }) do
-    check(hits(CHANCE, media({ "a.jpg" }, function(c) c.raw_uri = u end)) ~= "", "not WordPress's page: " .. u)
-  end
-  local function field(c, from, to) c.body = c.body:gsub('name="' .. from .. '"; filename', 'name="' .. to .. '"; filename'); return c end
-  check(hits(CHANCE, field(media({ "a.jpg" }), "async%-upload", "file")) ~= "", "the other page's field")
-  check(hits(CHANCE, field(media({ "a.jpg" }), "async%-upload", "async-upload[]")) ~= "", "an array of files")
-  check(hits(CHANCE, media({ "a.jpg" }, function(c) c.body = c.body:gsub("%-%-b%-%-", '--b\r\nContent-Disposition: form-data; name="rest_route"\r\n\r\n/x\r\n--b--') end)) ~= "", "another route in the form")
-  check(hits(CHANCE, media({ "a.jpg" }, function(c) c.body = c.body:gsub('name="async%-upload"; ', "") end)) ~= "", "a file with no field")
-  for what, c in pairs({
-    ["another extension"] = media({ "a.php" }), ["a file in another field"] = media({ "a.jpg", "b.jpg" }, "g"), ["none"] = media({ "a" }), ["one of two"] = media({ "a.jpg", "b.xyz" }), ["no file"] = media({}),
-    ["no login"] = media({ "a.jpg" }, function(c) c.headers["cookie"] = nil end),
-    ["another page"] = media({ "a.jpg" }, function(c) c.raw_uri = "/wp-admin/admin-ajax.php" end),
-    ["no nonce"] = media({ "a.jpg" }, function(c) c.body = c.body:gsub("_wpnonce", "nonce") end),
-  }) do check(hits(CHANCE, c) ~= "", "WordPress, " .. what) end
-  -- WordPress's REST route, and the one that takes the small sizes the browser made of an image (7.1):
-  -- the file first, then its fields, as the block editor and the media library send them
-  local function rest(path, f, names, fields)
-    local p = {}
-    for i, n in ipairs(names or { "a.webp" }) do p[#p + 1] = { 'name="' .. (f == "g" and i == 2 and f or "file") .. '"; filename="' .. n .. '"', "x" } end
-    for _, n in ipairs(fields or { "image_size", "convert_format" }) do p[#p + 1] = { 'name="' .. n .. '"', "medium" } end
-    local c = form(p)
-    c.uri, c.raw_uri = path:match("^[^?]*"), path
-    c.headers["cookie"], c.headers["x-wp-nonce"] = "wordpress_logged_in_x=1", "0a1b2c3d4e"
-    if type(f) == "function" then f(c) end
-    return c
-  end
-  local SIDE, DIRS = "/wp-json/wp/v2/media/2059/sideload", "/one/two_wp"
-  for _, u in ipairs({ SIDE, SIDE .. "?_locale=user", DIRS .. SIDE .. "?_locale=user", "/wp-json/wp/v2/media", "/a/c-d/wp-json/wp/v2/media?_locale=user&_fields=id,link" }) do
-    check(hits(CHANCE, rest(u)) == "", "WordPress REST, " .. u)
-    check(hits(DEEP, rest(u)) ~= "", "WordPress REST with code, " .. u)
-  end
-  check(hits(CHANCE, media({ "a.jpg" }, function(c) c.raw_uri = DIRS .. "/wp-admin/async-upload.php" end)) == "", "two directories down")
-  check(hits(CHANCE, rest(SIDE, nil, nil, { "image_size[0]", "image_size[1]" })) == "", "several sizes")
-  check(hits(CHANCE, rest(SIDE, function(c) c.body = c.body:gsub("\r\n%-%-.*$", ("y"):rep(40)) end)) == "", "a file longer than what is read")
-  for _, u in ipairs({ "/wp-json/wp/v2/media/2059", "/wp-json/wp/v2/media/2059/sideload/", "/wp-json/wp/v2/media/2059/finalize", "/wp-json/wp/v2/media/2059/edit", "/wp-json/wp/v2/media/", "/wp-json/wp/v2/media//sideload", "/wp-json/wp/v2/media/a/sideload", "/wp-json/wp/v2/mediax",
-    "/wp-json/x/v1/media", "/x.php" .. SIDE, "/index.php" .. SIDE, "/a/b/c" .. SIDE, "/wp-x/y.php" .. SIDE, "/wp-x" .. SIDE .. "x", "/" .. SIDE, "/a/.." .. SIDE, "/%61" .. SIDE, "/wp-json/wp/v2/media/%32/sideload",
-    SIDE .. "?rest_route=/x/v1/up", SIDE .. "?_locale=user&rest_route=x", SIDE .. "?rest.route=x", SIDE .. "?rest+route=x", SIDE .. "?rest%5Froute=x",
-    SIDE .. "?rest[route=x", SIDE .. "?rest_route[]=x", SIDE .. "?REST_ROUTE=x", SIDE .. "?a=b&%72est.route=x" }) do
-    check(hits(CHANCE, rest(u)) ~= "", "not WordPress's REST route: " .. u)
-  end
-  for _, n in ipairs({ "rest_route", "rest.route", "rest route", "rest[route", "rest_route[]", " rest_route" }) do
-    check(hits(CHANCE, rest(SIDE, nil, nil, { "image_size", n })) ~= "", "another route in the body: " .. n)
-  end
-  for what, c in pairs({
-    ["another extension"] = rest(SIDE, nil, { "a.php" }), ["one of two"] = rest(SIDE, nil, { "a.webp", "b.phtml" }), ["no file"] = rest(SIDE, nil, {}),
-    ["no login"] = rest(SIDE, function(c) c.headers["cookie"] = "wordpress_test_cookie=1" end),
-    ["a file in another field"] = rest(SIDE, "g", { "a.webp", "b.webp" }),
-    ["a text field of that name"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="up"') end, nil, { "file" }),
-    ["the other page's field"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="async-upload"') end),
-    ["an array of files"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="file[]"') end),
-    ["first a file elsewhere"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="up"', 1) end, { "a.webp", "b.webp" }),
-    ["another case"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="FILE"') end),
-    ["a nonce and more"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = "0a1b2c3d4e, x" end),
-    ["more and a nonce"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = "x 0a1b2c3d4e" end), ["no nonce"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = nil end),
-    ["no such nonce"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = "x y" end),
-    ["another field"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="files"') end),
-  }) do check(hits(CHANCE, c) ~= "", "WordPress REST, " .. what) end
+  -- WordPress's media upload is the engine's to know (cfm-edge modules/cfm_waf/tests/files.rs has the cases)
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  local asked = {}
+  engine.file(function(id, o) asked[#asked + 1] = id .. "@" .. o; return "a.webp", true end)
+  check(hits(CHANCE, form(one)) == "" and table.concat(asked, " ") == "415@0", "not in WordPress's: " .. table.concat(asked, " "))
+  check(hits(DEEP, form(one)) == BLOCK .. "webp block" and hits(at(415, "UPLOAD_JSP_TAG_DEEP"), form(one)) ~= "", "code does: " .. hits(DEEP, form(one)))
+  engine.file(function() return "a.webp", false end)
+  check(hits(CHANCE, form(one)) == BLOCK .. "webp block", "nor elsewhere: " .. hits(CHANCE, form(one)))
+  -- an engine that raises, and one that has no such call: it counts
+  local n = #logged
+  engine.file(function() error("boom") end)
+  for _ = 1, 5 do check(hits(CHANCE, form(one)) == BLOCK .. "- block", "no answer: " .. hits(CHANCE, form(one))) end
+  local said = {}
+  for k = n + 1, #logged do if logged[k]:find("kind=waf_upload_error", 1, true) then said[#said + 1] = logged[k] end end
+  check(#said == 3 and said[3]:find("off=1", 1, true) and said[1]:find("boom", 1, true), "three lines, and no more: " .. #said)
+  engine.says({ { 104, "ENV" } })
+  set_only({ rule_upload_content_deep = "block", [MODES[104].name] = "logonly" })
+  check(hits("", form(one)):find("^104 "), "the engine's other answers go on: " .. hits("", form(one)))
+  set_only({ rule_upload_content_deep = "block" })
+  engine.gone()
+  waf._native_set_loaded(every)
+  check(hits(CHANCE, form(one)) == BLOCK .. "- block", "an older cfm-edge")
 end
 
 -- ── What a reason names of the upload, which the engine's tag does not ────────
 do
-  local words = require("cfm_waf_detectors").upload_hit_words
-  local function name(tag, parts, h) local c = type(parts) == "string" and upload(MP, parts) or form(parts); return words({ tag = tag, o = h or 0 }, c.body, c.headers) end
-  local function file(n) return { { 'name="f"; filename="' .. n .. '"', "x" } } end
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  local function words(tag, name)
+    engine.file(function() return name, false end)
+    local c = form({})
+    native_req.ask(c) -- as check() does first
+    return native_req.upload_words(c, tag:find("^ZIP") and 414 or tag:find("_TAG_") and 415 or 401, { tag = tag, o = 7 })
+  end
   for _, t in ipairs({
-    { "UPLOAD_FNAME_PHP", file("shell.php"), "UPLOAD_FNAME:php:shell.php" },
-    { "UPLOAD_FNAME_PHP", file("a.PHP5.jpg"), "UPLOAD_FNAME:php:a.PHP5.jpg" },
-    { "UPLOAD_FNAME_PHTML", file("a.phtm"), "UPLOAD_FNAME:phtml:a.phtm" },
-    { "UPLOAD_FNAME_ASP", file("a.aspx"), "UPLOAD_FNAME:asp:a.aspx" },
-    { "UPLOAD_FNAME_HTACCESS", file("x/.htaccess"), "UPLOAD_FNAME:.htaccess:x/.htaccess" },
-    { "UPLOAD_FNAME_USER_INI", file(".user.ini"), "UPLOAD_FNAME:user.ini:.user.ini" },
-    { "UPLOAD_FNAME_WEB_CONFIG", file("web.config"), "UPLOAD_FNAME:web.config:web.config" },
-    { "UPLOAD_FNAME_ENV", file("%2eenv"), "UPLOAD_FNAME:.env:%2eenv" },
-    { "UPLOAD_FNAME_PHP", { { 'name="a"; filename="photo.phpinfo.jpg"', "x" }, { "name='b'; FileName='b.php'", "x" } }, "UPLOAD_FNAME:php:b.php" },
-    { "UPLOAD_FNAME_PHP", { { "name=b; filename=b.php", "x" } }, "UPLOAD_FNAME:php:b.php" },
-    { "UPLOAD_FNAME_PHP", { { "name=\"b\"; filename*=UTF-8''b%2ephp", "x" } }, "UPLOAD_FNAME:php:UTF-8''b%2ephp" },
-    { "UPLOAD_FNAME_PHP", { { 'name="b"; filename="b.p\r\nhp"', "x" } }, "UPLOAD_FNAME:php:b.php" },
-    { "UPLOAD_FNAME_PHP", file(("x"):rep(80) .. ".php"), "UPLOAD_FNAME:php:" .. ("x"):rep(64) },
-    { "UPLOAD_FNAME_PHP", file("a.jpg"), "UPLOAD_FNAME:php" },
-    { "ZIP_PHP", file("a.zip"), "ZIP_PHP" },
-    { "ZIP_PHP", "PK\1\2" .. ("\0"):rep(24) .. "\9\0" .. ("\0"):rep(16) .. "a/B.php56", "ZIP_PHP:a/b.php56" },
-    { "ZIP_USERINI", "PK\3\4" .. ("\0"):rep(22) .. "\5\0\0\0a.phpPK\3\4" .. ("\0"):rep(22) .. "\9\0\0\0.user.ini", "ZIP_USERINI:.user.ini" },
-    { "ZIP_PHP", "PK\3\4" .. ("\0"):rep(22) .. "\255\255\0\0a.php", "ZIP_PHP" },
+    { "UPLOAD_FNAME_PHP", "a.PHP5.jpg", "UPLOAD_FNAME:php:a.PHP5.jpg" },
+    { "UPLOAD_FNAME_HTACCESS", "x/.htaccess", "UPLOAD_FNAME:.htaccess:x/.htaccess" },
+    { "UPLOAD_FNAME_USER_INI", ".user.ini", "UPLOAD_FNAME:user.ini:.user.ini" },
+    { "UPLOAD_FNAME_WEB_CONFIG", "web.config", "UPLOAD_FNAME:web.config:web.config" },
+    { "UPLOAD_FNAME_ENV", "%2eenv", "UPLOAD_FNAME:.env:%2eenv" },
+    { "UPLOAD_FNAME_PHP", ("x"):rep(80) .. ".php", "UPLOAD_FNAME:php:" .. ("x"):rep(64) },
+    { "UPLOAD_FNAME_PHP", "a\r\n\t.php", "UPLOAD_FNAME:php:a....php" },
+    { "UPLOAD_FNAME_PHP", nil, "UPLOAD_FNAME:php" },
+    { "ZIP_PHP", "a/B.php56", "ZIP_PHP:a/b.php56" },
+    { "ZIP_PHP", nil, "ZIP_PHP" },
+    { "UPLOAD_PHP_TAG_CHANCE", "a.PNG", "UPLOAD_PHP_TAG_DEEP:png" },
+    { "UPLOAD_PHP_TAG_DEEP", "b.longextension", "UPLOAD_PHP_TAG_DEEP:longexte" },
+    { "UPLOAD_JSP_TAG_DEEP", "c", "UPLOAD_JSP_TAG_DEEP:none" },
+    { "UPLOAD_PHP_TAG_DEEP", nil, "UPLOAD_PHP_TAG_DEEP:-" },
   }) do
-    local got = name(t[1], t[2])
+    local got = words(t[1], t[2])
     check(got == t[3], t[1] .. ": " .. got .. ", not " .. t[3])
   end
-  -- 415: the extension of the file that the offset is in
-  local two = { { 'name="a"; filename="a.PNG"', "xx" }, { 'name="t"', "yy" }, { 'name="b"; filename="b.longextension"', "zz" }, { 'name="c"; filename="c"', "qq" } }
-  local b = form(two).body
-  local function ext(what) return name("UPLOAD_PHP_TAG_CHANCE", two, b:find(what, 1, true) - 1) end
-  check(ext("xx") == "UPLOAD_PHP_TAG_DEEP:png" and ext("zz") == "UPLOAD_PHP_TAG_DEEP:longexte" and ext("qq") == "UPLOAD_PHP_TAG_DEEP:none", "415: " .. ext("zz"))
-  check(ext("yy") == "UPLOAD_PHP_TAG_DEEP:-", "415: not in a file: " .. ext("yy"))
-  -- on a hit only, and never long: many headers, many names
-  local t0 = os.clock()
-  name("ZIP_PHP", ("PK\3\4" .. ("\0"):rep(22) .. "\0\2\0\0"):rep(1000))
-  name("UPLOAD_FNAME_PHP", ('filename="a.jpg"\r\n'):rep(1700))
-  name("UPLOAD_FNAME_PHP", "filename" .. (" "):rep(32000))
-  check(os.clock() - t0 < 0.1, ("the names took %.0f ms"):format((os.clock() - t0) * 1000))
+  engine.gone()
+  waf._native_set_loaded(every)
 end
 
 -- ── Rule 426: an uploaded file read whole ────────────────────────────────────
@@ -429,6 +370,8 @@ do
   local at_o = c.body:find("hello", 1, true)
   local IN = " 426:WHOLE_JSP_TAG;t=file;k=f;o=" .. at_o .. ";past=0"
   local PAST = " 426:WHOLE_IMAGEMAGICK_MVG;t=file;k=f;o=40020;past=1"
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  engine.file(function(id, o) return id == 426 and o == at_o and "a.PNG" or nil, false end)
   ngx.now = function() return 1500 end -- one line of evidence a minute
   local h, seen = ask(PAST, c)
   check(h == "426 WAF_UPLOAD_CONTENT:WHOLE_IMAGEMAGICK_MVG_PAST logonly" and seen:find('value="o=40020 part=f"', 1, true), "426, past: " .. h .. " " .. seen)
@@ -442,6 +385,8 @@ do
   check(h == "" and seen == "", "426, excluded: no evidence")
   c.skip_rule_ids = nil
   check(ask(PAST .. at(402, "UPLOAD_PHP_TAG"), c) == "402 WAF_UPLOAD_CONTENT:UPLOAD_PHP_TAG block", "402 ends the check before it")
+  engine.gone()
+  waf._native_set_loaded(every)
 end
 
 -- ── 418 to 420, on cfm_body's facts (the engine's call) ──────────────────────
@@ -458,7 +403,7 @@ do
   for _, tag in ipairs({ "PAST_PHP_TAG_FILE", "PAST_WS_C99_FILE" }) do
     check(facts(418, tag) == "418 WAF_PHP_WEBSHELL_BODY:FACTS_" .. tag .. " block", "418: " .. facts(418, tag))
   end
-  for _, tag in ipairs({ "PAST_PHP_TAG_FIELD", "PAST_EVAL_SG_FILE", "PAST_EVAL_SG_FIELD", "HIDDEN" }) do
+  for _, tag in ipairs({ "PAST_PHP_TAG_FIELD", "PAST_EVAL_SG_FILE", "PAST_EVAL_SG_FIELD", "HIDDEN", "EARLY_PHP_TAG_FILE" }) do
     check(facts(418, tag) == "418 WAF_PHP_WEBSHELL_BODY:FACTS_" .. tag .. " logonly", "418 only logs " .. tag .. ": " .. facts(418, tag))
   end
   waf.set_rule("rule_body_facts_past", "challenge")

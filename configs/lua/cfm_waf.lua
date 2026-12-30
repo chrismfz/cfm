@@ -1921,7 +1921,7 @@ local function check_impl(ctx, st)
   if in_body[401] and body_inspect_ok and not legit_archive_upload then
     local mode = rule_mode(CFG.rule_upload_filename, "logonly")
     local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-    if mode ~= "disabled" and record("WAF_UPLOAD_FNAME:" .. det.upload_hit_words(in_body[401], body, headers), ttl, mode,
+    if mode ~= "disabled" and record("WAF_UPLOAD_FNAME:" .. native_req.upload_words(ctx, 401, in_body[401]), ttl, mode,
          RULE_IDS.rule_upload_filename) then goto done end
   end
 
@@ -1938,7 +1938,7 @@ local function check_impl(ctx, st)
   if in_body[414] and body_inspect_ok and php_hostile_asset_upload then
     local mode = rule_mode(CFG.rule_upload_archive_php, "logonly")
     local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-    if mode ~= "disabled" and record("WAF_UPLOAD_FNAME:" .. det.upload_hit_words(in_body[414], body, headers), ttl, mode,
+    if mode ~= "disabled" and record("WAF_UPLOAD_FNAME:" .. native_req.upload_words(ctx, 414, in_body[414]), ttl, mode,
          RULE_IDS.rule_upload_archive_php) then goto done end
   end
 
@@ -2878,10 +2878,10 @@ local function check_impl(ctx, st)
   -- chance put into a binary file and no code in any other, is let go on Roundcube's and WordPress's upload pages.)
   if in_body[415] and body_inspect_ok and not legit_archive_upload
      and not (in_body[415].tag == "UPLOAD_PHP_TAG_CHANCE"
-              and det.upload_chance_let_go(body, headers, raw_uri, args, ctx.host)) then
+              and (det.roundcube_upload(raw_uri, args, ctx.host) or native_req.wordpress_media(ctx))) then
     local mode = rule_mode(CFG.rule_upload_content_deep, "logonly")
     local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-    if mode ~= "disabled" and record("WAF_UPLOAD_CONTENT:" .. det.upload_hit_words(in_body[415], body, headers), ttl, mode,
+    if mode ~= "disabled" and record("WAF_UPLOAD_CONTENT:" .. native_req.upload_words(ctx, 415, in_body[415]), ttl, mode,
          RULE_IDS.rule_upload_content_deep) then goto done end
   end
 
@@ -2923,7 +2923,7 @@ local function check_impl(ctx, st)
       local h = in_body[426] or behind[426]
       -- which file, for reading the hits: the body is logged nowhere
       if not (critical_only or skip_rule_ids and skip_rule_ids[rid]) then
-        log_evidence(rid, ctx.host, ip, in_body[426] and "ext=" .. (det.upload_file_ext(h.o, body, headers) or "-")
+        log_evidence(rid, ctx.host, ip, in_body[426] and "ext=" .. (native_req.upload_ext(ctx, 426, h.o) or "-")
           or "o=" .. tostring(h.o) .. " part=" .. (h.k or "-"))
       end
       local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
