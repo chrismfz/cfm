@@ -785,12 +785,14 @@ compares cfm-edge's answer with its own on each request the WAF runs for (`cfm_w
 
 - `critical`: the daemon cannot read its own list (`webdetector_waf_excludes.json`: damaged, empty). Then what is excluded is not
   known, nothing is written over the file, and no new exclude is taken. Repair the file (a copy, or `[]` for none) and restart the daemon.
-- `warn`: the last change could not be saved (a full disk), so a restart undoes it; the edge's config has no `cfm_waf_excludes`; cfm-edge has no list,
-  cannot read an entry, is behind the daemon for more than 10 seconds or fell over on a question; the daemon has not written the file for 3 minutes.
-- `warn`: the two differed within the last day. A difference counts when the same request still has it 25 seconds later, for the Lua is up to
-  10 seconds behind; `kind=waf_excludes_differ` in the edge's error log says what each made of which request.
-- `ok` with counts: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`; `once`: a difference
-  that did not stand). A cfm-edge that does not read them: `measured: false`.
+- `warn`: the last change could not be saved (a full disk; tried again every 10 seconds, lost if the daemon ends first); the edge's config has no
+  `cfm_waf_excludes`; cfm-edge has no list, refuses the file, has not read it for 3 minutes, cannot read an entry, is behind a change for more than 10 seconds
+  or fell over on a question; the daemon has not written the file for 3 minutes, or left entries out of it (`file.left_out`; the daemon's log names them).
+- `warn`: the two differed within the last day. They are compared only while both have the same list (the daemon tells the Lua which content number its list
+  has in the file), so any difference is a real one; `kind=waf_excludes_differ` in the edge's error log says what each made of which request, one line per 5
+  minutes. Also: the comparison raised an error (`failed`), or the two never had the same list.
+- `ok` with counts: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`; `behind`: not compared, the Lua's list
+  was another one for some seconds), or "nothing is compared yet". A cfm-edge that does not read them: `measured: false`.
 
 ### V. The uploads for ClamAV (`native-uploads`)
 

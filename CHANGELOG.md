@@ -34,7 +34,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   to `/var/lib/cfm/waf-excludes.policy`. Nothing changes yet: the edge's Lua decides as before. Needs the next cfm-edge.
 - **One reading of a WAF exclude's value**: case does not count, in Greek either; `[`, `]` and `\` are plain text (the edge reads Greek capitals so once cfm-edge decides); an entry whose rule ids are all unknown is
   left out instead of switching the whole WAF off. No entry on the fleet changes its meaning.
-- **WAF excludes have limits** (2,000 on a server, 1,024 bytes in a value, 256 sites in one), and a change that cannot be saved says so.
+- **WAF excludes have limits** (2,000 on a server, of them 1,500 by site owners; 1,024 bytes in a value, 1,000 sites in one). A change that cannot be saved says so
+  and is tried again every 10 seconds.
 - **The WAF's verdict is cfm-edge's alone** (it has decided on the nodes since 2026-12-30): which hits count, their order, the headline, held bans, the logins'
   counts, and what a visitor who has solved a challenge gets. What is refused, challenged, logged and banned is as before. The Lua that did it (3,900 lines) is gone; the
   way back is the previous package (`edge-native/0021-waf-verdict`).
