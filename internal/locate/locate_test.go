@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"cfm/internal/ipquery"
 )
@@ -221,5 +222,25 @@ func TestParseImunifyList(t *testing.T) {
 
 	if items := parseImunifyList([]byte("not json")); items != nil {
 		t.Errorf("junk should yield nil, got %+v", items)
+	}
+}
+
+// A cfm.deny line whose until= has passed blocks nothing: it is no finding.
+func TestSearchCFMDeny_SkipsExpired(t *testing.T) {
+	past := " until=" + time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	future := " until=" + time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	dir := t.TempDir()
+	body := "192.0.2.1" + past + " # old\n198.51.100.0/28" + past + "\n192.0.2.2" + future + " # new\n192.0.2.3\tttl=1h\n192.0.2.4 # until=2020-01-01T00:00:00Z\n"
+	if err := os.WriteFile(filepath.Join(dir, "cfm.deny"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for ip, want := range map[string]int{"192.0.2.1": 0, "198.51.100.5": 0, "192.0.2.2": 1, "192.0.2.3": 1, "192.0.2.4": 1} {
+		all, err := searchCFMDeny(dir, []*query{mustQuery(t, ip)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all[0]) != want {
+			t.Errorf("%s: %v, want %d findings", ip, all[0], want)
+		}
 	}
 }

@@ -250,6 +250,13 @@ func (e Entry) Over(now time.Time) bool {
 	return e.Until != nil && !now.Before(*e.Until)
 }
 
+// FieldsOver is Entry.Over for a reader that splits the lines itself: fields
+// is what follows the address, comment cut.
+func FieldsOver(fields []string, now time.Time) bool {
+	_, until := parseTTLUntil(fields)
+	return Entry{Until: until}.Over(now)
+}
+
 // minEntryTTL is the shortest time an entry is applied for. The backends drop
 // what is under their unit (a second for nft, a millisecond for netlink), and
 // a timeout of 0 is a permanent element.
