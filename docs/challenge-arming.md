@@ -1031,8 +1031,9 @@ products alike.
   and what is no page (as G3's).
 - **Where "loads nothing" proves nothing it stands down** (`no_visitors`). On a
   site with its files on a CDN every visitor reads as the crowd does. The clean
-  ASNs' clients say which it is: of those served a page here in 24 h, 5 and a
-  quarter must have loaded 3 files. Read 2026-12-30 over the client ledger: 27 to
+  ASNs' clients say which it is: of those served a page here in 24 h (no admin
+  page, no challenge), 5 and a quarter must have loaded 3 files, half while they
+  are under 20. Read 2026-12-30 over the client ledger: 27 to
   93 % on nearly every shop with a crowd, 0 to 13 % on the CDN, news and
   redirecting names. So it also stands down on www.arkoudis-service.gr (4 of 245),
   www.charakidas-store.gr (82 of 394) and where no clean ASN's client comes.
@@ -1050,8 +1051,9 @@ products alike.
   the crowd (the reading's bars are shares of requests). A visitor with the
   crowd's browser from a network the node does not know meets one challenge at the
   first page. An iframe, or a script endpoint no list names, reads as a page.
-  Faking a crowd in a visitor's browser takes 30 clients in 10 networks and
-  outweighing that browser's real visitors.
+  Real visitors with the crowd's browser count among its clients and networks, so
+  faking a crowd in a visitor's browser takes outweighing them. One line on a clean
+  ASN can stand it down on a vhost by asking pages from many addresses.
 - **Exit contract (the bar proposed):** 2 days on one node. People = strong-input
   solves whose only source is `crowd`, and GR/CY home ISP clients with a
   `crowd_challenge=` line and no solve: under 1 % of the outcomes, and the

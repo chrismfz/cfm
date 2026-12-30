@@ -4,6 +4,7 @@ import (
 	"hash/fnv"
 	"hash/maphash"
 	"math/bits"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,8 +38,9 @@ import (
 //     visitor loads nothing either: a site whose files live on another name (a
 //     CDN), a name that only redirects, a page shown inside other sites. Who is a
 //     visitor is asked of the clean ASNs: of their clients that were served a
-//     page here in the last crowdVisitorMemory, crowdMinVisitors and
-//     crowdMinShare must have loaded files. Measured 2026-12-30, share of them
+//     page here (no admin one, crowdAdminPath: staff load files anywhere) in the
+//     last crowdVisitorMemory, crowdMinVisitors and crowdMinShare must have
+//     loaded files, half of them while they are under crowdFewPeople. Measured 2026-12-30, share of them
 //     per vhost: 27 to 93 % on nearly every shop a crowd was read on, 0 to 13 %
 //     on the news sites and the CDN ones. A restart forgets them, so the
 //     challenge starts on a vhost once its visitors are seen again.
@@ -66,7 +68,11 @@ import (
 // uniqIP, so a crowd over the bar arms the whole vhost as before.
 //
 // Known limits. A client on an unknown network with the crowd's browser and no
-// file loaded yet meets one challenge. An iframe or a script endpoint of an app
+// file loaded yet meets one challenge. The networks and the clients of a crowd
+// include real visitors wearing its browser, so faking a crowd in a visitor's
+// browser takes outweighing them, not ten networks. A line on a clean ASN can
+// stand the challenge down on a vhost by asking pages from many addresses.
+// An iframe or a script endpoint of an app
 // no list names reads as a page. A farm escapes with a UA of its own per
 // address or three files from each, and one address that loads many files (or
 // asks many pages) with the crowd's UA hides the crowd: the reading's bars are
@@ -88,6 +94,7 @@ const (
 	crowdMinFiles      = 3
 	crowdMinVisitors   = 5
 	crowdMinShare      = 0.25
+	crowdFewPeople     = 20
 	crowdMinNets       = 10
 	crowdMemory        = time.Hour
 	crowdVisitorMemory = 24 * time.Hour
@@ -97,6 +104,7 @@ const (
 	crowdMaxClients = 8192   // clients kept per vhost
 	crowdBudget     = 200000 // clients kept node-wide
 	crowdSweepEvery = 10 * time.Second
+	crowdDropEvery  = 2 // seconds between two scans for passers
 )
 
 var crowdArmOn atomic.Bool
@@ -106,11 +114,11 @@ var crowdArmOn atomic.Bool
 func ConfigureChallengeCrowdArm(on bool) { crowdArmOn.Store(on) }
 
 type crowdClient struct {
-	mask uint16 // the files loaded, a bit by each one's hash
+	mask uint64 // the files loaded, a bit by each one's hash
 	at   int64
 }
 
-func (c crowdClient) browses() bool { return bits.OnesCount16(c.mask) >= crowdMinFiles }
+func (c crowdClient) browses() bool { return bits.OnesCount64(c.mask) >= crowdMinFiles }
 
 // crowdPerson is a clean ASN's client that was served a page.
 type crowdPerson struct {
@@ -122,18 +130,20 @@ type crowdHost struct {
 	clients map[uint64]crowdClient
 	people  map[uint64]crowdPerson
 	full    int64 // the last time a client found no room
+	dropped int64 // the last dropPassers
 	seen    int64
 }
 
 // crowdFilesT remembers which clients loaded files of which vhost. It runs
 // with the crowd's reading, so it knows the visitors when the switch goes on.
 type crowdFilesT struct {
-	mu    sync.Mutex
-	seed  maphash.Seed
-	hosts map[string]*crowdHost
-	kept  int   // clients of every vhost
-	full  int64 // the last time crowdBudget refused one
-	swept int64
+	mu                    sync.Mutex
+	seed                  maphash.Seed
+	hosts                 map[string]*crowdHost
+	kept                  int   // clients of every vhost
+	full                  int64 // the last time crowdBudget refused one
+	swept                 int64
+	dropped, namesDropped int64 // the last dropPassers of every vhost, the last scan for names nobody browses
 }
 
 var crowdFiles = newCrowdFiles()
@@ -142,6 +152,10 @@ func newCrowdFiles() *crowdFilesT {
 	return &crowdFilesT{seed: maphash.MakeSeed(), hosts: map[string]*crowdHost{}}
 }
 
+// crowdAdminPath: an application's back office, whose files its staff load from
+// the site itself even where the pages' files live elsewhere.
+var crowdAdminPath = regexp.MustCompile(`^/([^/]+/)?(wp-admin|administrator|admin[a-z0-9_-]*|backend|dashboard)(/|$)`)
+
 // crowdFile reports a static file; .avif is one isStaticAssetPath does not name.
 func crowdFile(path string) bool { return groupStaticFile(path) || strings.HasSuffix(path, ".avif") }
 
@@ -149,17 +163,21 @@ func crowdFile(path string) bool { return groupStaticFile(path) || strings.HasSu
 // page to a client of a clean ASN (clean, asked only when it matters).
 func (s *crowdFilesT) observe(rec LogRec, host string, browser bool, at time.Time, clean func(ip string) bool) {
 	if !browser || !distributedVhostOn.Load() || rec.IP == "" || host == "" || len(host) > dvMaxHostLen || at.Unix() <= 0 ||
-		rec.Pixel || rec.Proxied || rec.Bypass || isBotUA(rec.UA) || !strings.EqualFold(rec.Method, "get") ||
-		rec.Status != 200 && rec.Status != 206 && rec.Status != 304 || isEdgeOwnEndpoint(rec.URI) {
-		return
-	}
-	path, qs, _ := strings.Cut(rec.URI, "?")
-	file := crowdFile(path)
-	if !file && !groupArmPage("GET", path, qs) {
+		rec.Pixel || rec.Proxied || rec.Bypass || isBotUA(rec.UA) || isEdgeOwnEndpoint(rec.URI) {
 		return
 	}
 	now := min(at.Unix(), time.Now().Unix()) // a clock ahead must not hold a client longer
 	client := maphash.String(s.seed, ipkey.Client(rec.IP))
+	path, qs, _ := strings.Cut(rec.URI, "?")
+	file := crowdFile(path)
+	if !strings.EqualFold(rec.Method, "get") || rec.Status != 200 && rec.Status != 206 && rec.Status != 304 ||
+		strings.HasPrefix(rec.UpstreamName, "cfm_challenge") || crowdAdminPath.MatchString(path) ||
+		!file && !groupArmPage("GET", path, qs) {
+		s.mu.Lock()
+		s.stillHere(host, client, now)
+		s.mu.Unlock()
+		return
+	}
 	if file {
 		s.mu.Lock()
 		s.file(host, client, maphash.String(s.seed, path), now)
@@ -167,13 +185,10 @@ func (s *crowdFilesT) observe(rec LogRec, host string, browser bool, at time.Tim
 		return
 	}
 	s.mu.Lock()
+	s.stillHere(host, client, now)
 	h := s.hosts[host]
 	known := false
 	if h != nil {
-		if c, ok := h.clients[client]; ok && c.browses() && now-c.at < int64(crowdMemory/time.Second) {
-			c.at = max(c.at, now) // still here, its files cached
-			h.clients[client] = c
-		}
 		var p crowdPerson
 		if p, known = h.people[client]; known {
 			p.at = max(p.at, now)
@@ -196,6 +211,18 @@ func (s *crowdFilesT) observe(rec LogRec, host string, browser bool, at time.Tim
 	h.people[client] = crowdPerson{files: h.clients[client].browses(), at: now}
 }
 
+// stillHere keeps a client that browses: whatever it asks for (a page with its
+// files cached, an XHR, a POST) renews it, and earns nothing for another.
+// Caller holds mu.
+func (s *crowdFilesT) stillHere(host string, client uint64, now int64) {
+	if h := s.hosts[host]; h != nil {
+		if c, ok := h.clients[client]; ok && c.browses() && now-c.at < int64(crowdMemory/time.Second) {
+			c.at = max(c.at, now)
+			h.clients[client] = c
+		}
+	}
+}
+
 // file books a file loaded. Caller holds mu.
 func (s *crowdFilesT) file(host string, client, file uint64, now int64) {
 	h := s.host(host, now)
@@ -207,8 +234,15 @@ func (s *crowdFilesT) file(host string, client, file uint64, now int64) {
 		if len(h.clients) >= crowdMaxClients || s.kept >= crowdBudget {
 			s.sweep(now)
 		}
-		if len(h.clients) >= crowdMaxClients {
+		if len(h.clients) >= crowdMaxClients && now-h.dropped >= crowdDropEvery {
+			h.dropped = now
 			s.dropPassers(h)
+		}
+		if s.kept >= crowdBudget && now-s.dropped >= crowdDropEvery {
+			s.dropped = now
+			for _, v := range s.hosts {
+				s.dropPassers(v)
+			}
 		}
 		if len(h.clients) >= crowdMaxClients {
 			h.full = now
@@ -223,7 +257,7 @@ func (s *crowdFilesT) file(host string, client, file uint64, now int64) {
 		c.mask = 0
 	}
 	c.at = max(c.at, now)
-	c.mask |= 1 << (file % 16)
+	c.mask |= 1 << (file % 64)
 	h.clients[client] = c
 	if p, ok := h.people[client]; ok && !p.files && c.browses() {
 		p.files = true
@@ -239,7 +273,8 @@ func (s *crowdFilesT) host(name string, now int64) *crowdHost {
 		if len(s.hosts) >= crowdMaxHosts {
 			s.sweep(now)
 		}
-		if len(s.hosts) >= crowdMaxHosts {
+		if len(s.hosts) >= crowdMaxHosts && now-s.namesDropped >= crowdDropEvery {
+			s.namesDropped = now
 			n := 0
 			for k, v := range s.hosts {
 				if len(v.people) == 0 && len(v.clients) <= 1 {
@@ -261,7 +296,7 @@ func (s *crowdFilesT) host(name string, now int64) *crowdHost {
 	return h
 }
 
-// dropPassers makes room in a full vhost: the clients that never loaded
+// dropPassers makes room in a vhost: the clients that never loaded
 // crowdMinFiles. Caller holds mu.
 func (s *crowdFilesT) dropPassers(h *crowdHost) {
 	for c, v := range h.clients {
@@ -341,7 +376,11 @@ func (s *crowdFilesT) spares(host, ip string, at time.Time) string {
 			}
 		}
 	}
-	if files < crowdMinVisitors || float64(files) < crowdMinShare*float64(people) {
+	share := crowdMinShare
+	if people < crowdFewPeople {
+		share = 0.5
+	}
+	if files < crowdMinVisitors || float64(files) < share*float64(people) {
 		return "no_visitors"
 	}
 	return ""
@@ -350,7 +389,7 @@ func (s *crowdFilesT) spares(host, ip string, at time.Time) string {
 func (s *crowdFilesT) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.hosts, s.kept, s.full, s.swept = map[string]*crowdHost{}, 0, 0, 0
+	s.hosts, s.kept, s.full, s.swept, s.dropped, s.namesDropped = map[string]*crowdHost{}, 0, 0, 0, 0, 0
 }
 
 // observeCrowdFiles is the ingest's call.
