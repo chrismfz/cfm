@@ -1071,12 +1071,10 @@ cfm-edge's side: its `ROADMAP.md` §4 (`nginx-acme`).
     never a panel or CFM port (2082–2096, 2222, the challenge server, the
     admin API): a route to `127.0.0.1:2087` would put WHM behind none of
     the panel gates.
-  - WebSockets / SSE: the 80/443 servers hide the origin's `Upgrade`
-    (`proxy_hide_header Upgrade`) and nothing in `cfm-edge.conf` passes
-    `$http_upgrade`, so a WebSocket through the edge most likely fails today.
-    Measure it on a node first; it may concern existing sites too. A proxied
-    host needs HTTP/1.1 upstream, the upgrade headers, no buffering and long
-    timeouts.
+  - WebSockets go through the 80/443 servers since 2026-12-30
+    (`$cfm_ws_upgrade` in `cfm-edge.conf`; before, every one failed). One with
+    no traffic for 600 s is closed (`proxy_read_timeout`). SSE: a proxied
+    host needs no buffering.
   - When the edge is out of the path (`cfm edge off`, an out-of-path
     restart), the host falls through to the panel's vhost (an empty
     docroot). The operator's fallback is a panel-side `ProxyPass` include.

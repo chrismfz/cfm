@@ -65,6 +65,15 @@ do
     check(not bypassed(r) and (r.rpcs:find("decision", 1, true) or r.rpcs:find("waf_excludes", 1, true)),
           t.uri .. " with " .. t.why .. ": takes the normal pipeline: " .. desc(r))
   end
+  -- A WebSocket is a tunnel, not a fetch: a blocked client gets none here
+  -- either. An `h2c` offer on a plain GET changes nothing.
+  local blocked = { ip_action = "block", vhost_action = "allow" }
+  for _, up in ipairs({ "websocket", "WebSocket", "h2c, websocket" }) do
+    local r = H.run{ uri = "/.well-known/x", vars = { http_upgrade = up }, verdict = blocked }
+    check(not bypassed(r) and r.exited == 403, "Upgrade: " .. up .. " under /.well-known/ from a blocked client: " .. desc(r))
+  end
+  local h2c = H.run{ uri = "/.well-known/acme-challenge/x", vars = { http_upgrade = "h2c, HTTP2-Settings" }, verdict = blocked }
+  check(bypassed(h2c), "Upgrade: h2c on a plain fetch still bypasses: " .. desc(h2c))
   -- And the WAF sees it: a SQLi in the query is blocked.
   local r = H.run{ uri = "/.well-known/x", args = "id=1'%20OR%20'1'='1" }
   check(r.exited == 403 or r.action == "block", "a SQLi under /.well-known/ is blocked: " .. desc(r))

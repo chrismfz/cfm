@@ -310,6 +310,9 @@ end
 -- visitor, nor a visitor's page a crawler.
 local function micro_cache_target()
   if ngx.ctx.cfm_no_micro then micro_skip("waf"); return nil end
+  -- A WebSocket handshake stays in its location: the @cfm_micro_<n>s ones do
+  -- not carry it to the origin ($cfm_ws_upgrade; nil on an older conf).
+  if ngx.var.cfm_ws_upgrade == "websocket" then micro_skip("websocket"); return nil end
   if not cache_ok or not cfm_cache or not cfm_cache.micro_gate then return nil end
   local ok, target = pcall(cfm_cache.micro_gate, ngx.ctx.cfm_micro_class)
   if ok and type(target) == "string" then return target end
@@ -1331,7 +1334,13 @@ local function origin_pass_for(s_in)
   -- proxy conf + reload); without this guard, arming the knob against an
   -- older live conf would proxy_pass to a nonexistent upstream and 502
   -- every allowed request. With the guard it degrades to direct proxying.
-  if CFG.origin_keepalive and ngx.var.cfm_origin_ka_conf == "1" then
+  --
+  -- Never a WebSocket: a pooled connection that turned out closed is tried
+  -- again, and $cfm_ws_accepted knows a single 101, not "502, 101"; and a
+  -- connection that may have become a tunnel must not go back to a pool the
+  -- vhosts share.
+  if CFG.origin_keepalive and ngx.var.cfm_origin_ka_conf == "1"
+     and ngx.var.cfm_ws_upgrade ~= "websocket" then
     return (s_in == "https") and "https://cfm_origin_https" or "http://cfm_origin_http"
   end
   -- An IPv6 destination goes in brackets: nginx parses "https://2001:db8::1:443"
@@ -1578,9 +1587,16 @@ end
 -- The panel ports (cfm_panel.lua) still exempt the whole prefix: cpsrvd is
 -- not a front controller. The log-driven engine mirrors this test
 -- (isWellKnownChallengeExempt).
+-- Nor is a WebSocket handshake a fetch: an app that takes one at any path
+-- would be open here to a blocked or challenged client. Any other Upgrade
+-- stays exempted (HTTP clients offer h2c on a plain GET; it never reaches the
+-- origin). Read from the header: $cfm_ws_upgrade keeps the value of its first
+-- read, which must come after the POST resume below. The log has no Upgrade,
+-- so the engine's test does not know this one.
 do
   if lower(uri):find("/.well-known/", 1, true) == 1
-     and well_known_plain(method, uri, ngx.var.args, ngx.var.request_uri) then
+     and well_known_plain(method, uri, ngx.var.args, ngx.var.request_uri)
+     and not lower(ngx.var.http_upgrade):find("websocket", 1, true) then
     ngx.header["X-CFM-Bypass"] = "well-known"
     log_route(ngx.INFO, "bypass=well-known host=" .. host .. " uri=" .. uri)
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
