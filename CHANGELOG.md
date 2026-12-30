@@ -37,6 +37,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The edge's error log no longer fills with `using uninitialized "cfm_micro_why" variable`**, thousands a day since 2026-12-29, most
   from the panel ports. It had no other effect.
 
+### Security
+- **CVE-2026-157840 ("ConfusedTCP") is closed off without a reboot.** A forged ICMP error that quotes 127.0.0.6 can panic an unpatched
+  kernel remotely (code execution was shown in a lab). CFM's input chain already dropped such packets, except from an address on an allow list,
+  and an ICMP source is easily spoofed. A new guard, in its own table (`ip cfm_icmp_err_guard`), drops them from anyone. It arms itself on
+  upgrade, on both firewall engines, with no change to `cfm.conf`; `ICMP_ERR_GUARD = 0` removes it. Path MTU discovery and ping are
+  untouched. `cfm firewall status` and the `firewall_selftest` MCP tool show it and count what it dropped. It does not cover L2TP over
+  UDP/IPv6, nor containers and VMs with their own address: those need the fixed kernel (`docs/icmp-err-guard.md`).
+
 ### Removed
 - **The edge's Lua reads no form any more: cfm-edge does, for every rule and for the log** (`edge-native/0017-php-field-reader`). Two readers that had to
   agree with PHP and with each other are one. The reasons of upload rules, WordPress's and WP All Import's exceptions and the form column of the log are

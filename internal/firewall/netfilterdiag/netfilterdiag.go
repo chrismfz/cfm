@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"cfm/internal/firewall/frag6guard"
+	"cfm/internal/firewall/icmperrguard"
 )
 
 const Schema = "firewall.netfilter_path.v1"
@@ -827,9 +828,12 @@ func evaluate(chains []Chain, rules []NATRule, expected Expected) ([]Finding, bo
 			want, applies = expected.DNATPriority, true
 		case c.Family == "inet" && c.Table == "cfm_panel_redirect" && c.Name == "prerouting":
 			want, applies = expected.PanelDNATPriority, true
-		case c.Family == frag6guard.Family && c.Table == frag6guard.Table && c.Name == frag6guard.Chain:
+		case c.Family == frag6guard.Guard.Family && c.Table == frag6guard.Guard.Table && c.Name == frag6guard.Guard.Chain:
 			// Fixed: it must run before nf_defrag_ipv6 (-400).
 			want, applies = frag6guard.Priority, true
+		case c.Family == icmperrguard.Guard.Family && c.Table == icmperrguard.Guard.Table && c.Name == icmperrguard.Guard.Chain:
+			// Fixed: ahead of inet cfm input, which accepts the allow sets.
+			want, applies = icmperrguard.Priority, true
 		}
 		if applies && c.Priority != want {
 			out = append(out, Finding{Level: "warning", Code: "cfm_priority_drift", Message: fmt.Sprintf("%s runtime priority %d differs from configured priority %d", chainLabel(c), c.Priority, want), Chains: []string{chainLabel(c)}, Hook: c.Hook, Families: []string{c.Family}})

@@ -1,4 +1,4 @@
-package frag6guard
+package guardtable
 
 import (
 	"context"
@@ -18,10 +18,11 @@ const ConfigWait = 2 * time.Minute
 // errRepeat is how often the same failure line is logged again.
 const errRepeat = time.Hour
 
-// Manager keeps the kernel in step with cfm.conf's FRAG6_GUARD: installed and
+// Manager keeps the kernel in step with its cfm.conf key: installed and
 // current while it is on, absent while it is off. One goroutine (Run) does
 // every write; SetEnabled only records the wanted state and wakes it.
 type Manager struct {
+	g    *Guard
 	ops  Ops
 	logf func(format string, args ...any)
 	now  func() time.Time
@@ -66,9 +67,9 @@ type Snapshot struct {
 	LastError string    `json:"last_error,omitempty"`
 }
 
-// NewManager returns a Manager that writes with ops and logs with logf.
-func NewManager(ops Ops, logf func(format string, args ...any)) *Manager {
-	return &Manager{ops: ops, logf: logf, now: time.Now, wake: make(chan struct{}, 1)}
+// NewManager returns a Manager for g that writes with ops and logs with logf.
+func (g *Guard) NewManager(ops Ops, logf func(format string, args ...any)) *Manager {
+	return &Manager{g: g, ops: ops, logf: logf, now: time.Now, wake: make(chan struct{}, 1)}
 }
 
 // SetEnabled records the wanted state (each config load calls it) and asks Run
@@ -114,7 +115,7 @@ func (m *Manager) Run(ctx context.Context, interval time.Duration) {
 }
 
 // Check does one pass: install or repair (on), remove (off), and logs what
-// changed and how many fragments the guard has dropped since the last pass.
+// changed and how many packets the guard has dropped since the last pass.
 func (m *Manager) Check(ctx context.Context) {
 	var logs []string
 	logf := func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
@@ -137,7 +138,7 @@ func (m *Manager) Check(ctx context.Context) {
 		on = true
 		if !m.usingDefault {
 			m.usingDefault = true
-			logf("[frag6guard] no cfm.conf loaded %s after start: acting on FRAG6_GUARD's default (on)", ConfigWait)
+			logf("[%s] no cfm.conf loaded %s after start: acting on %s's default (on)", m.g.Tag, ConfigWait, m.g.Key)
 		}
 	}
 	wanted := "off"
@@ -157,17 +158,17 @@ func (m *Manager) Check(ctx context.Context) {
 }
 
 func (m *Manager) checkOff(ctx context.Context, logf func(string, ...any)) {
-	act, err := Remove(ctx, m.ops)
+	act, err := m.g.Remove(ctx, m.ops)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.snap.Wanted, m.snap.LastCheck = "off", m.now()
 	if err != nil {
 		m.snap.State, m.snap.LastError = "unread", err.Error()
-		m.errLocked(logf, "[frag6guard] FRAG6_GUARD=0 but the guard could not be removed: %v", err)
+		m.errLocked(logf, "[%s] %s=0 but the guard could not be removed: %v", m.g.Tag, m.g.Key, err)
 		return
 	}
 	if act == ActionRemoved {
-		logf("[frag6guard] removed %s %s (FRAG6_GUARD=0): IPv6 fragments behind extension headers reach conntrack reassembly again (CVE-2026-139281 on an unpatched kernel)", Family, Table)
+		logf("[%s] removed %s %s (%s=0): %s", m.g.Tag, m.g.Family, m.g.Table, m.g.Key, m.g.Removed)
 	}
 	m.snap = Snapshot{Wanted: "off", State: "absent", LastCheck: m.now()}
 	m.lastErr, m.haveDrops, m.confirmed, m.wroteLast, m.stuck = "", false, false, false, nil
@@ -186,7 +187,7 @@ func (m *Manager) checkOn(ctx context.Context, wanted string, logf func(string, 
 		m.snap.State, m.snap.LastError = "unread", rerr.Error()
 		m.mu.Unlock()
 		if confirmed {
-			m.errMsg(logf, "[frag6guard] state unread, nothing changed: %v", rerr)
+			m.errMsg(logf, "[%s] state unread, nothing changed: %v", m.g.Tag, rerr)
 			return
 		}
 		// Never confirmed in this process and the state is unreadable (a
@@ -195,11 +196,11 @@ func (m *Manager) checkOn(ctx context.Context, wanted string, logf func(string, 
 		// own table in one transaction, so a blind write cannot duplicate or
 		// damage anything, and a node must not stay exposed because a READ
 		// failed. Once confirmed, an unread state writes nothing.
-		if err := m.ops.Run(ctx, Script()); err != nil {
-			m.errMsg(logf, "[frag6guard] state unread (%v) and installing it blind failed: %v", rerr, err)
+		if err := m.ops.Run(ctx, m.g.Script()); err != nil {
+			m.errMsg(logf, "[%s] state unread (%v) and installing it blind failed: %v", m.g.Tag, rerr, err)
 			return
 		}
-		logf("[frag6guard] installed %s %s without a readable state (%v): IPv6 fragments behind extension headers are dropped before conntrack reassembly (CVE-2026-139281 mitigation)", Family, Table, rerr)
+		logf("[%s] installed %s %s without a readable state (%v): %s", m.g.Tag, m.g.Family, m.g.Table, rerr, m.g.Installed)
 		m.mu.Lock()
 		m.lastErr, m.confirmed, m.wroteLast, m.lastDrops, m.haveDrops = "", true, true, 0, true
 		m.mu.Unlock()
@@ -216,13 +217,13 @@ func (m *Manager) checkOn(ctx context.Context, wanted string, logf func(string, 
 			s := st
 			m.stuck, m.wroteLast, m.snap.State = &s, false, "stuck"
 			// Logged when it gets stuck, then once an hour while it stays.
-			m.errLocked(logf, "[frag6guard] the guard is not current right after it was written (chain_ok=%t rules=%d tagged=%d counter=%t): not rewriting it until that changes; check `nft list table %s %s`", st.ChainOK, st.Rules, st.TaggedRules, st.CounterPresent, Family, Table)
+			m.errLocked(logf, "[%s] the guard is not current right after it was written (chain_ok=%t rules=%d tagged=%d counter=%t): not rewriting it until that changes; check `nft list table %s %s`", m.g.Tag, st.ChainOK, st.Rules, st.TaggedRules, st.CounterPresent, m.g.Family, m.g.Table)
 			m.mu.Unlock()
 			return
 		}
 	}
 
-	act, err := Apply(ctx, m.ops, st)
+	act, err := m.g.Apply(ctx, m.ops, st)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err != nil {
@@ -230,7 +231,7 @@ func (m *Manager) checkOn(ctx context.Context, wanted string, logf func(string, 
 		if !st.TablePresent {
 			m.snap.State = "absent"
 		}
-		m.errLocked(logf, "[frag6guard] %v", err)
+		m.errLocked(logf, "[%s] %v", m.g.Tag, err)
 		return
 	}
 	m.lastErr, m.stuck, m.confirmed = "", nil, true
@@ -238,9 +239,9 @@ func (m *Manager) checkOn(ctx context.Context, wanted string, logf func(string, 
 	m.snap.State = "current"
 	switch act {
 	case ActionInstalled:
-		logf("[frag6guard] installed %s %s (prerouting priority %d): IPv6 fragments behind extension headers are dropped before conntrack reassembly (CVE-2026-139281 mitigation)", Family, Table, Priority)
+		logf("[%s] installed %s %s (%s priority %d): %s", m.g.Tag, m.g.Family, m.g.Table, m.g.Hook, m.g.Priority, m.g.Installed)
 	case ActionReplaced:
-		logf("[frag6guard] replaced %s %s: it was not the current guard (chain_ok=%t rules=%d tagged=%d counter=%t)", Family, Table, st.ChainOK, st.Rules, st.TaggedRules, st.CounterPresent)
+		logf("[%s] replaced %s %s: it was not the current guard (chain_ok=%t rules=%d tagged=%d counter=%t)", m.g.Tag, m.g.Family, m.g.Table, st.ChainOK, st.Rules, st.TaggedRules, st.CounterPresent)
 	}
 	if act != ActionNone {
 		// A fresh table starts its counter at 0.
@@ -248,9 +249,9 @@ func (m *Manager) checkOn(ctx context.Context, wanted string, logf func(string, 
 		return
 	}
 	if m.haveDrops && st.Drops > m.lastDrops {
-		logf("[frag6guard] dropped %d IPv6 fragment(s) behind extension headers since the last check (%d since the guard was installed)", st.Drops-m.lastDrops, st.Drops)
+		logf("[%s] dropped %d %s since the last check (%d since the guard was installed)", m.g.Tag, st.Drops-m.lastDrops, m.g.Dropped, st.Drops)
 	} else if !m.haveDrops && st.Drops > 0 {
-		logf("[frag6guard] the guard has dropped %d IPv6 fragment(s) behind extension headers since it was installed", st.Drops)
+		logf("[%s] the guard has dropped %d %s since it was installed", m.g.Tag, st.Drops, m.g.Dropped)
 	}
 	m.lastDrops, m.haveDrops = st.Drops, true
 }
@@ -271,24 +272,26 @@ func (m *Manager) errLocked(logf func(string, ...any), format string, args ...an
 	logf("%s", msg)
 }
 
-var (
-	defaultMu  sync.Mutex
-	defaultMgr *Manager
-)
-
-// SetDefault registers the daemon's Manager for status surfaces.
-func SetDefault(m *Manager) {
-	defaultMu.Lock()
-	defaultMgr = m
-	defaultMu.Unlock()
+// Default holds the Manager the daemon runs for one guard, for the status
+// surfaces of the same process.
+type Default struct {
+	mu  sync.Mutex
+	mgr *Manager
 }
 
-// DefaultSnapshot returns the registered Manager's snapshot, ok=false when no
+// Set registers m (nil: none).
+func (d *Default) Set(m *Manager) {
+	d.mu.Lock()
+	d.mgr = m
+	d.mu.Unlock()
+}
+
+// Snapshot returns the registered Manager's snapshot, ok=false when no
 // Manager runs in this process (the one-shot CLI).
-func DefaultSnapshot() (Snapshot, bool) {
-	defaultMu.Lock()
-	m := defaultMgr
-	defaultMu.Unlock()
+func (d *Default) Snapshot() (Snapshot, bool) {
+	d.mu.Lock()
+	m := d.mgr
+	d.mu.Unlock()
 	if m == nil {
 		return Snapshot{}, false
 	}

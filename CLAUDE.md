@@ -246,6 +246,15 @@ The history behind each rule below is in the code comments it names.
   left ("stuck") until its state changes, never rewritten every minute. Live:
   `-run LiveNFTFrag6Guard` (its packet half needs a kernel with IPv6;
   `docs/frag6-guard.md`).
+- **The ICMP error guard is its own table too, on the input hook.**
+  `ip cfm_icmp_err_guard` (`internal/firewall/icmperrguard`, `ICMP_ERR_GUARD`,
+  default on) drops ICMP errors that quote 127.0.0.6: the CVE-2026-157840
+  ("ConfusedTCP") mitigation. `ct state invalid drop` in `inet cfm input`
+  takes them already, but below the allow sets, whose addresses can be
+  spoofed. Never move it to prerouting before defrag: a fragmented error
+  passed there. Both guards are a `guardtable.Guard` (install, repair,
+  "stuck", removal); a third one is a new `Guard` value, never a copy of that
+  code. Live: `-run LiveNFTICMPErrGuard` (`docs/icmp-err-guard.md`).
 - **SMTP_BLOCK is one shared plan, one transaction** (`firewall.SMTPBlockScript`,
   both engines): off removes what it owns, and the nftlib engine's old bare
   `drop` (every outgoing packet) is gone. Its SMTP_ALLOWLOCAL accept reads
@@ -1164,6 +1173,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Proxied-client IP filter (fleet feeds, local bans and allows for clients behind Cloudflare) | `docs/proxied-ipfilter.md` |
 | NOBAN feeds (never banned or challenged per IP automatically, no port opened; `internal/proxyipfilter`) | `docs/noban-feeds.md` |
 | IPv6 fragment guard (CVE-2026-139281 mitigation without a reboot: `ip6 cfm_frag6_guard`, `FRAG6_GUARD`) | `docs/frag6-guard.md` |
+| ICMP error guard (CVE-2026-157840 "ConfusedTCP" mitigation without a reboot: `ip cfm_icmp_err_guard`, `ICMP_ERR_GUARD`) | `docs/icmp-err-guard.md` |
 | Imunify360 vs CFM: what Imunify catches that CFM does not (measured on earth; status of each gap) | `docs/imunify360-gap-analysis.md` (WebShield included) |
 | PHP runtime defense (CFM-managed Snuffleupagus; CFM writes no PHP extension of its own) | `docs/roadmaps/php-runtime-defense.md` |
 
