@@ -315,7 +315,8 @@ type bucketSW struct {
 	cHEAD  int
 	cOTHER int
 
-	sumRT    float64
+	sumRT    float64 // of the timed requests
+	timed    int     // every request but the WebSockets (101)
 	sumBytes int64
 
 	ips map[string]int
@@ -2762,7 +2763,12 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 	}
 
-	b.sumRT += rec.RT
+	// A 101's time is how long the WebSocket stayed open (hours), not how long
+	// the site took to answer: one would swamp the vhost's average.
+	if rec.Status != 101 {
+		b.sumRT += rec.RT
+		b.timed++
+	}
 	b.sumBytes += rec.Bytes
 
 }
@@ -3320,13 +3326,13 @@ func (e *Engine) TopShort(limit int) []ShortRow {
 		procAvg := 0.0
 		if hs := e.hosts[host]; hs != nil && len(hs.buckets) > 0 {
 			var sumRT float64
-			var tot int
+			var timed int
 			for i := range hs.buckets {
 				sumRT += hs.buckets[i].sumRT
-				tot += hs.buckets[i].total
+				timed += hs.buckets[i].timed
 			}
-			if tot > 0 {
-				procAvg = sumRT / float64(tot)
+			if timed > 0 {
+				procAvg = sumRT / float64(timed)
 			}
 		}
 
@@ -3394,6 +3400,7 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 	rfc := map[string]int{}
 	ptc := map[string]int{}
 	var sumRT float64
+	var timed int
 	var postCount int
 
 	first := hs.buckets[0].from
@@ -3410,6 +3417,7 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 		b := &hs.buckets[i]
 		tot += b.total
 		sumRT += b.sumRT
+		timed += b.timed
 		sumBytes += b.sumBytes
 
 		c2 += b.c2xx
@@ -3601,8 +3609,8 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 		TopPaths:     top(ptc),
 	}
 
-	if tot > 0 {
-		props.ProcAvgSec = sumRT / float64(tot)
+	if timed > 0 {
+		props.ProcAvgSec = sumRT / float64(timed)
 	}
 
 	// Bot% σε μορφή % για CLI
@@ -4932,9 +4940,10 @@ func pathHasScriptExt(lp string) bool {
 // (UpstreamName "cfm_apache*", or empty on an edge whose log has no such
 // column), 0 when the edge answered it itself or sent it to CFM's challenge
 // server. URT is the origin's own time (every try summed, parseUpstreamTime);
-// the request time is never used, as it adds the client's own transfer.
+// the request time is never used, as it adds the client's own transfer. 0 for
+// a 101 too: its upstream time is how long the WebSocket stayed open.
 func originSeconds(rec LogRec) float64 {
-	if !rec.Upstream {
+	if !rec.Upstream || rec.Status == 101 {
 		return 0
 	}
 	if rec.UpstreamName != "" && !strings.HasPrefix(rec.UpstreamName, "cfm_apache") {

@@ -78,6 +78,7 @@ func (e *Engine) emitAbuseShadowCostPressure(now time.Time) {
 		total int
 		c5xx  int
 		sumRT float64
+		timed int
 	}
 
 	snap := make(map[string]*costAgg)
@@ -92,6 +93,7 @@ func (e *Engine) emitAbuseShadowCostPressure(now time.Time) {
 			a.total += b.total
 			a.c5xx += b.c5xx
 			a.sumRT += b.sumRT
+			a.timed += b.timed
 		}
 		if a.total > 0 && a.c5xx > 0 {
 			cp := a
@@ -135,7 +137,9 @@ func (e *Engine) emitAbuseShadowCostPressure(now time.Time) {
 		// rt_avg is over ALL requests, not 5xx-only — like frac it is diluted by fast
 		// static 200s, so treat it as a coarse whole-vhost latency hint, not an
 		// origin-slowness proxy. Logged for correlation, never a gate.
-		rtAvg := a.sumRT / float64(a.total)
+		// (a WebSocket is not in it: bucketSW.timed). A vhost here has a timed
+		// request, its 5xx.
+		rtAvg := a.sumRT / float64(a.timed)
 		if !e.shouldLogVhostSuppress("abuseshadowcost:"+host, now) {
 			continue
 		}

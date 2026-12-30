@@ -71,7 +71,7 @@ for _, t in ipairs({
   { { 338, "NESTED_SHELL_FETCH_TO_EXEC" }, "logonly WAF_B64_INJECT:NESTED_SHELL_FETCH_TO_EXEC" },
   { { 440, "DOWNLOAD" }, "block WAF_BACKDOOR:PLUGIN_CMD:DOWNLOAD" }, { { 601, "CTRL_CHARS" }, "block WAF_CTRL_CHARS" },
   { { 605, "CRLF_URL_ENCODED" }, "challenge_v2 WAF_CRLF:CRLF_URL_ENCODED" }, { { 605, "CRLF_PATH" }, "logonly WAF_CRLF:CRLF_PATH" },
-  { { 445, "EXPR" }, "logonly WAF_SSTI:EXPR" }, { { 606, "SMUG_GET" }, "challenge_v2 WAF_HTTP_SMUGGLING:SMUG_GET" },
+  { { 445, "EXPR" }, "logonly WAF_SSTI:EXPR" }, { { 447, "UPLOADS" }, "logonly WAF_PHP_DIR:UPLOADS" }, { { 606, "SMUG_GET" }, "challenge_v2 WAF_HTTP_SMUGGLING:SMUG_GET" },
   { { 701, "SSRF_GOPHER" }, "challenge_v2 WAF_SSRF:SSRF_GOPHER" }, { { 702, "NGROK" }, "challenge_v2 WAF_C2:TUNNEL:NGROK" },
   { { 702, "RENTRY" }, "block WAF_C2:TUNNEL:RENTRY" }, { { 702, "RENTRY_BODY" }, "challenge_v2 WAF_C2:TUNNEL:RENTRY_BODY" },
   { { 607, "TRACE" }, "block WAF_EXPLOIT_METHOD:TRACE" }, { { 608, "MULTI_CL" }, "challenge_v2 WAF_HTTP_SMUGGLING:MULTI_CL" },
@@ -131,6 +131,12 @@ do
   is({ X, P, { 302, "XSS" } }, "302 challenge_v2 WAF_XSS", "beside a challenge", nil, "302:challenge_v2 605:logonly 445:logonly")
   is({ X, P, { 104, "GIT" } }, "104 block WAF_SECRET_FILE:GIT", "beside a block", nil, "104:block 605:logonly 445:logonly")
   is({ X, P }, "605 logonly WAF_CRLF:CRLF_PATH", "by themselves", nil, "605:logonly 445:logonly")
+  -- 447, behind them all
+  local F = { 447, "UPLOADS" }
+  is({ F, X, { 104, "GIT" } }, "104 block WAF_SECRET_FILE:GIT", "447 beside a block", nil, "104:block 445:logonly 447:logonly")
+  is({ F, { 413, "PATH" } }, "413 block WAF_WEBSHELL:PATH:", "447 beside a webshell's name", nil, "413:block 447:logonly")
+  is({ F }, "-", "447 excluded", { skip_rule_ids = { [447] = true } })
+  is({ F }, "-", "447: the site's owner switched the WAF off", { critical_only = true })
   is({ X, P }, "-", "excluded", { skip_rule_ids = { [445] = true, [605] = true } })
   is({ X, P }, "-", "the site's owner switched the WAF off", { critical_only = true })
   waf.set_rule("rule_crlf_injection", "block")
