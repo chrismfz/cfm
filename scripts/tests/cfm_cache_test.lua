@@ -8,7 +8,7 @@ pcall(ffi.cdef, "typedef struct { int64_t version; int64_t ttl; uint32_t trackin
 local switch = { site_cache = true, micro_cache_enforce = true }
 package.loaded["cfm_bridge_cfg"] = { get = function() return switch end }
 local own = true
-package.loaded["cfm_selfip"] = { is_self_origin = function() return own end }
+package.loaded["cfm_tables"] = { addr = function() return own end }
 
 local function dict()
   local d = { data = {} }

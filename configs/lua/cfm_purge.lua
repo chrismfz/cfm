@@ -145,8 +145,8 @@ function _M.purge_ip(ip)
   local scanned = #keys
   local client = ip
   do
-    local ok, ik = pcall(require, "cfm_ipkey")
-    if ok and type(ik) == "table" and ik.client then client = ik.client(ip) end
+    local ok, ik = pcall(require, "cfm_tables")
+    if ok and type(ik) == "table" and ik.client then client = ik.client(ip) or ip end
   end
 
   for _, k in ipairs(keys) do

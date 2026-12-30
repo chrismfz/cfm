@@ -213,13 +213,12 @@ end
 
 -- true: an armed deny covers this client. nil: ask the daemon. It lets
 -- IGNORE_IPS / IGNORE_NETS and the WAF test addresses through before it looks
--- at a policy, so does this; where the self check fails, it refuses nobody. (A
--- missing ignore file reads as an empty list, as on the web: cfm_selfip.lua.)
+-- at a policy, so does this; where that is not known, it refuses nobody.
 local function panel_client_deny(ip, country)
     if not tables or panel_bridge_cfg.fp_policy == false then return nil end
     if (panel_bridge_cfg.waf_test_ips or {})[ip] then return nil end
-    local oks, self = pcall(function() return require("cfm_selfip").is_self_origin(ip) end)
-    if not oks or self ~= false then return nil end
+    local oks, alone = pcall(tables.addr, ip)
+    if not oks or alone ~= false then return nil end
     local okd, v = pcall(tables.deny, ip, country, native and native.asn or nil)
     return okd and v == true or nil
 end
@@ -292,10 +291,9 @@ end
 --     /cgi/transfer//cgi/live_tail_log/websocket allowlist (is_panel_api_or_sso)
 --     is already hard-skipped upstream, so those paths never reach this probe.
 --   * Self / self-IP / IGNORE_NETS traffic is skipped (panel_is_self) using the
---     SAME cfm_selfip.is_self_origin the web edge uses — so an operator-ignored
+--     same answer as the web edge (cfm_tables.addr), so an operator-ignored
 --     network (cfm.cfg [global] IGNORE_IPS/IGNORE_NETS) and the box's own IPs
---     bypass the panel WAF exactly as they bypass the web WAF, no drift. Falls
---     back to a loopback-only check only if cfm_selfip is missing on upgrade lag.
+--     bypass the panel WAF exactly as they bypass the web WAF.
 --   * Per-(ip,rule) log throttle so a noisy scanner can't flood the error log.
 --
 -- Mode is resolved per request by resolve_panel_mode("CFM_PANEL_WAF",
@@ -320,34 +318,13 @@ do
     if ok_u and type(u) == "table" and u.waf_request_headers then panel_wutil = u end
 end
 
--- Shared self-origin predicate (self-IP set + [global] IGNORE_IPS/IGNORE_NETS +
--- loopback), identical to the web edge — single source, no drift (§5). pcall'd
--- so an upgrade-lag copy without cfm_selfip degrades to loopback-only rather
--- than erroring the panel path.
-local ok_selfip, selfip = pcall(require, "cfm_selfip")
-if not ok_selfip then selfip = nil end
-
--- Fallback loopback / IPv4 link-local check for when cfm_selfip is absent
--- (upgrade lag). IPv6 link-local is never self (cfm_selfip.lua is_v6_linklocal).
-local function panel_is_loopback(ip)
-    local s = tostring(ip or ""):lower()
-    if s == "" then return false end
-    if s:sub(1, 1) == "[" and s:sub(-1) == "]" then s = s:sub(2, -2) end
-    if s == "::1" then return true end
-    if s:sub(1, 4) == "127." then return true end
-    if s:sub(1, 8) == "169.254." then return true end
-    return false
-end
-
--- panel_is_self prefers the shared cfm_selfip.is_self_origin (full parity with
--- the web edge); pcall-guarded, falling back to loopback-only if the module is
--- absent or errors, so a self-check hiccup can never break the probe.
+-- A client CFM leaves alone, as on the web edge: loopback, the node's own addresses,
+-- [global] IGNORE_IPS / IGNORE_NETS. cfm-edge answers from the daemon's list; without it only
+-- loopback is.
 local function panel_is_self(ip)
-    if selfip and selfip.is_self_origin then
-        local ok, res = pcall(selfip.is_self_origin, ip)
-        if ok then return res end
-    end
-    return panel_is_loopback(ip)
+    if not tables then return false end
+    local ok, alone = pcall(tables.addr, ip)
+    return ok and alone == true
 end
 
 -- panel_waf_probe runs the reduced panel WAF. On a hit it returns

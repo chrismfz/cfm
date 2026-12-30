@@ -33,7 +33,7 @@ const (
 
 var noteName = regexp.MustCompile(`^(\d{14}-\d{1,10}-\d{1,10})\.note$`)
 
-// uploadNote is what cfm-edge says of an upload: the keys of the bridge's /nginx/upload.
+// uploadNote is what cfm-edge says of an upload (its modules/ngx_cfm/src/uploads.rs).
 type uploadNote struct {
 	IP        string `json:"ip"`
 	Host      string `json:"host"`

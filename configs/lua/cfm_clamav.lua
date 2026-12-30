@@ -1,56 +1,22 @@
 -- cfm_clamav.lua
--- Async upload scanner: intercepts multipart POSTs, copies the body to a
--- temp file, and notifies the cfm bridge which enqueues it for ClamAV scanning.
--- All results go to cfm.clam.log via the Go side.
--- cfm.lua calls: require("cfm_clamav").notify(ip, waf_tag)
+-- Uploads and their ClamAV scan. cfm.lua calls notify(ip, waf_tag, waf_action, waf_rule) once the WAF is done with a request.
+--
+-- cfm-edge hands an upload over to the daemon itself (cfm_upload_v1, its modules/ngx_cfm/src/uploads.rs), under
+-- the daemon's policy file (internal/webdetector/edge_uploads.go), and nobody waits. The one way left here is the
+-- wait of a site in inline mode (CLAM_SCAN_MODE, and its overrides), which moves with cfm.lua. What
+-- this file did before: edge-native/0019-addresses-uploads.
+-- Results go to cfm.clam.log via the Go side.
 
 local _M = {}
 
--- ─────────────────────────────────────────────────────────────────────────────
--- CONFIG
--- ─────────────────────────────────────────────────────────────────────────────
-
 local CFG = {
-    enabled     = true,
-
-    -- Global scanning POLICY (CLAM_SCAN_DEFAULT), overwritten by init() from the
-    -- rendered cfm_clamav_config.lua. The deploy default is ON (set in the Go
-    -- config); a per-vhost override then opts a vhost OUT. This module-level
-    -- value stays false as the conservative fallback if init() never runs / the
-    -- rendered config is unreadable (unknown state → do not scan).
-    scan_default = false,
-
-    -- Global scan MODE (CLAM_SCAN_MODE): "async" (notify-only, never waits)
-    -- or "inline" (block on the bridge verdict, bounded by inline_timeout_ms,
-    -- FAIL-OPEN on any failure). The fallback here is async — blocking must
-    -- never arm through a missing/corrupt rendered config. Per-vhost flips
-    -- come from /nginx/clam/mode_overrides (XOR, like the scan override).
-    scan_mode         = "async",
+    enabled           = true,
+    -- The longest wait for a verdict; then the upload passes.
     inline_timeout_ms = 3000,
-
-    -- URIs that must NEVER wait on an inline verdict (panel/account-transfer
-    -- endpoints — the /acctxfer* hang class from the cPanel transfer
-    -- incidents). Matched by prefix; these degrade to the async path.
-    inline_bypass_uri_prefixes = { "/acctxfer" },
-
-    methods     = { POST = true, PUT = true },
-
-    exclude_hosts = {
-        -- ["internal.example.gr"] = true,
-    },
-
-    exclude_uri_prefixes = {
-        -- "/wp-admin/",
-    },
-
-    timeout_ms  = 300,
-    pending_dir = "/var/lib/cfm/scanner/pending",
-    token       = "",   -- overwritten by init()
+    sock_path         = "",
+    token             = "",
 }
-
--- ─────────────────────────────────────────────────────────────────────────────
--- INIT  (call once from cfm.lua after CFM_TOKEN is known)
--- ─────────────────────────────────────────────────────────────────────────────
+local PENDING_DIR = "/var/lib/cfm/scanner/pending"
 
 function _M.init(overrides)
     if type(overrides) ~= "table" then return end
@@ -59,133 +25,12 @@ function _M.init(overrides)
     end
 end
 
--- ─────────────────────────────────────────────────────────────────────────────
--- INTERNAL HELPERS
--- ─────────────────────────────────────────────────────────────────────────────
-
-local function is_excluded(host, uri)
-    if CFG.exclude_hosts[host] then return true end
-    for _, prefix in ipairs(CFG.exclude_uri_prefixes) do
-        if uri:sub(1, #prefix) == prefix then return true end
-    end
-    return false
-end
-
--- Per-vhost scan override set, fetched from the bridge (/nginx/clam/overrides)
--- and cached per-worker with a short TTL. A host in this set is FLIPPED from the
--- global scan_default: with scan_default=false it is opted IN, with
--- scan_default=true it is opted OUT. (v1 matches exact hostnames — the same set
--- the vhost-controls UI toggles; wildcard admin overrides can mirror
--- cfm_waf_excl.lua later if needed.)
---
--- REFRESH MODEL (mirrors cfm_h3_config.lua): a request that finds the cache
--- stale schedules an ASYNC ngx.timer refresh and proceeds with the cached set
--- (even if empty) — the bridge fetch never blocks the upload request path. A
--- per-worker flag dedupes in-flight refreshes; on fetch failure the worker
--- keeps the last known set and retries next interval. Cold start serves the
--- empty set until the first refresh lands: with scan_default=true an opted-out
--- vhost may get one early scan (harmless), with scan_default=false an opted-in
--- vhost may miss one — the same fail-quiet direction as an unreachable bridge.
-local _ovr  = { path = "/nginx/clam/overrides", hosts = {}, ts = 0, refreshing = false }
-local _movr = { path = "/nginx/clam/mode_overrides", hosts = {}, ts = 0, refreshing = false }
-local _OVR_TTL = 10
-
-local function fetch_override_set(path)
-    local sock = ngx.socket.tcp()
-    sock:settimeout(CFG.timeout_ms)
-    local ok = sock:connect("unix:" .. (CFG.sock_path or ""))
-    if not ok then return nil end
-    local req = table.concat({
-        "GET " .. path .. " HTTP/1.1\r\n",
-        "Host: cfm\r\n",
-        "X-CFM-Token: " .. (CFG.token or "") .. "\r\n",
-        "Connection: close\r\n\r\n",
-    })
-    if not sock:send(req) then sock:close(); return nil end
-    local body = sock:receive("*a")
-    sock:close()
-    if not body then return nil end
-    local json = body:match("\r\n\r\n(.*)$")
-    if not json then return nil end
-    local ok_json, cjson = pcall(require, "cjson")
-    if not ok_json then return nil end
-    local ok_dec, parsed = pcall(cjson.decode, json)
-    if not ok_dec or type(parsed) ~= "table" then return nil end
-    local set = {}
-    if type(parsed.entries) == "table" then
-        for _, e in ipairs(parsed.entries) do
-            if type(e) == "table" and e.type == "host" and type(e.value) == "string" then
-                set[e.value:lower()] = true
-            end
-        end
-    end
-    return set
-end
-
-local function refresh_override_slot(slot)
-    return function(premature)
-        -- The dedupe flag MUST clear even if anything below raises, or this
-        -- worker never refreshes again until restart (cfm_h3_config style).
-        local ok, err = pcall(function()
-            if premature then return end
-            local set = fetch_override_set(slot.path)
-            slot.ts = ngx.now() -- advance even on failure: no hammering a down bridge
-            if set then slot.hosts = set end
-        end)
-        slot.refreshing = false
-        if not ok then
-            ngx.log(ngx.ERR, "[cfm_clamav] override refresh raised: ", tostring(err))
-        end
-    end
-end
-
-local function overrides_get(slot)
-    if not slot.refreshing and (ngx.now() - slot.ts) >= _OVR_TTL then
-        slot.refreshing = true
-        local ok, err = ngx.timer.at(0, refresh_override_slot(slot))
-        if not ok then
-            slot.refreshing = false
-            ngx.log(ngx.WARN, "[cfm_clamav] could not schedule override refresh: ", tostring(err))
-        end
-    end
-    return slot.hosts
-end
-
--- should_scan: global default XOR per-vhost override.
---   scan_default=false → scan ONLY vhosts opted in (in the override set)
---   scan_default=true  → scan ALL vhosts EXCEPT those opted out (in the set)
-local function should_scan(host)
-    local flipped = overrides_get(_ovr)[host] == true
-    if CFG.scan_default then
-        return not flipped
-    end
-    return flipped
-end
-
--- is_inline: global mode XOR per-vhost mode override (same shape, separate
--- set). Only consulted for a vhost that should_scan() already approved.
-local function is_inline(host)
-    local flipped = overrides_get(_movr)[host] == true
-    if CFG.scan_mode == "inline" then
-        return not flipped
-    end
-    return flipped
-end
-
-local function inline_bypassed(uri)
-    for _, prefix in ipairs(CFG.inline_bypass_uri_prefixes) do
-        if uri:sub(1, #prefix) == prefix then return true end
-    end
-    return false
-end
-
--- NATIVE: cfm-edge hands the upload over itself (cfm_upload_v1, its modules/ngx_cfm/src/uploads.rs), under the
--- daemon's policy file (internal/webdetector/edge_uploads.go), and nobody waits. Stage 3: what is
--- below stays for a site in inline mode and for a cfm-edge or a daemon that does not know it.
--- true: it is done with this request.
+-- cfm-edge's word on this upload (cfm_upload_v1). INLINE: the site's visitors wait for the verdict. Anything else: it is
+-- done with, for good or ill (cfm-edge's error log says when one could not be handed over).
+local INLINE, UNREAD = 2, 3
 local NATIVE, NATIVE_ARG
 local function native(ip, tag, action, rule)
-    if NATIVE == false then return false end
+    if NATIVE == false then return nil end
     local ffi = require("ffi")
     if not NATIVE then
         pcall(ffi.cdef, [[
@@ -195,7 +40,7 @@ local function native(ip, tag, action, rule)
         ]])
         local ok, f = pcall(function() return ffi.C.cfm_upload_v1 end)
         NATIVE = ok and f or false
-        if not ok then return false end
+        if not ok then return nil end
         NATIVE_ARG = ffi.new("cfm_upload_t")
         NATIVE_ARG.size = ffi.sizeof(NATIVE_ARG)
     end
@@ -213,17 +58,17 @@ local function native(ip, tag, action, rule)
         return NATIVE(r, a)
     end
     local rc = ask()
-    if rc == 3 then
+    if rc == UNREAD then
         ngx.req.read_body()
         rc = ask()
     end
-    return rc == 0 or rc == 1
+    return rc
 end
 
 local function write_temp(body_data, ip)
     local tmppath = string.format(
         "%s/upload_%d_%s_%s",
-        CFG.pending_dir,
+        PENDING_DIR,
         math.floor(ngx.now() * 1000),
         ip:gsub("[^%w]", "_"),
         (ngx.var.request_id or "x"):sub(1, 8)
@@ -289,45 +134,7 @@ local function wants_scan(body_file)
     return data:find(FN_CLASS .. "%s*=") ~= nil
 end
 
-local function send_to_bridge(payload, scan_path, already_copied)
-    local sock = ngx.socket.tcp()
-    sock:settimeout(CFG.timeout_ms)
-
-    local ok, err = sock:connect("unix:" .. CFG.sock_path)
-    if not ok then
-        ngx.log(ngx.DEBUG, "[cfm_clamav] bridge unavailable: ", err)
-        if already_copied then os.remove(scan_path) end
-        return
-    end
-
-    local req = table.concat({
-        "POST /nginx/upload HTTP/1.1\r\n",
-        "Host: cfm\r\n",
-        "Content-Type: application/json\r\n",
-        "X-CFM-Token: " .. CFG.token .. "\r\n",
-        "Content-Length: " .. #payload .. "\r\n",
-        "Connection: close\r\n\r\n",
-        payload,
-    })
-
-    local _, send_err = sock:send(req)
-    if send_err then
-        if already_copied then os.remove(scan_path) end
-        sock:close()
-        return
-    end
-
-    -- Block until bridge responds so nginx spool stays alive long enough
-    -- for the bridge to copy it, and Lua-written temps are confirmed received.
-    local line = sock:receive("*l")
-    sock:close()
-
-    if already_copied and line and not line:find("200") then
-        os.remove(scan_path)
-    end
-end
-
--- send_to_bridge_sync: the INLINE scan call. Blocks up to inline_timeout_ms
+-- send_to_bridge_sync: the scan call. Blocks up to inline_timeout_ms
 -- for the bridge's verdict and returns the decoded verdict table, or nil on
 -- ANY failure — connect/send/timeout/bad status/bad JSON — which the caller
 -- treats as allow (FAIL-OPEN, non-negotiable). Temp ownership: once the
@@ -379,15 +186,10 @@ local function send_to_bridge_sync(payload, scan_path, already_copied)
     return parsed
 end
 
--- ─────────────────────────────────────────────────────────────────────────────
--- PUBLIC API
--- ─────────────────────────────────────────────────────────────────────────────
-
--- notify scans a qualifying multipart upload. Returns nil in every case
--- EXCEPT an inline-mode block decision, where it returns
+-- notify: this upload is to be scanned, if its site's are. Returns nil in every case
+-- EXCEPT a block decision of inline mode, where it returns
 -- { block = true, signature = "<sig>" } and the caller (cfm.lua) serves the
--- 403. Async mode never returns a value; every inline failure is fail-open
--- (nil).
+-- 403. Every failure is fail-open (nil).
 --
 -- waf_action / waf_rule: what the WAF did with this upload, for the report
 -- only (docs/clamav.md "What the WAF did"): "none" (it ran, no rule matched),
@@ -396,43 +198,20 @@ end
 -- not inspect the request). A block never gets here.
 local function notify_impl(ip, waf_tag, waf_action, waf_rule)
     if not CFG.enabled then return nil end
-
     local method = ngx.req.get_method()
-    if not CFG.methods[method] then return nil end
-    if native(ip, waf_tag, waf_action, waf_rule) then return nil end
-
-    local host = (ngx.var.host or ""):lower()
-    -- The decoded, dot-segment-normalised path (what nginx routes and the
-    -- origin runs), not the raw request_uri: `/acctxfer/../real/upload.php`
-    -- matched the /acctxfer inline bypass as written and reached
-    -- /real/upload.php unscanned inline (where WAF rule 103, which blocks
-    -- that request line by default, is off, excluded or failed open).
-    local uri  = ngx.var.uri or ""
-    if is_excluded(host, uri) then return nil end
-
-    local ct = (ngx.var.content_type or ""):lower()
-    if not ct:find("multipart/form-data", 1, true) then return nil end
-
-    -- Per-vhost scan decision (scan_default XOR override). Cheap-exits a
-    -- non-scanned vhost here, BEFORE any body read/spool/bridge-post — so an
-    -- opted-out vhost (or scan-off server) costs nothing on the upload path.
-    if not should_scan(host) then return nil end
+    if method ~= "POST" and method ~= "PUT" then return nil end
+    if native(ip, waf_tag, waf_action, waf_rule) ~= INLINE then return nil end
 
     if not ngx.ctx.waf_body then
         ngx.req.read_body()
     end
 
-    -- ClamAV lane: only real multipart file uploads (or a body large enough
-    -- that a file part could hide beyond the WAF's inspected view — see
-    -- wants_scan). Generic small FormData/admin-ajax without filename= stays
-    -- in the WAF lane only.
+    -- Only real multipart file uploads (or a body large enough that a file part could hide beyond the
+    -- WAF's inspected view: wants_scan).
     local body_file = ngx.req.get_body_file()
-    if not wants_scan(body_file) then
-        return nil
-    end
+    if not wants_scan(body_file) then return nil end
 
     local scan_path, already_copied
-
     if body_file and body_file ~= "" then
         scan_path      = body_file
         already_copied = false
@@ -452,8 +231,8 @@ local function notify_impl(ip, waf_tag, waf_action, waf_rule)
 
     local payload = cjson.encode({
         ip             = ip,
-        host           = host,
-        uri            = ngx.var.request_uri or uri,  -- reported as sent
+        host           = (ngx.var.host or ""):lower(),
+        uri            = ngx.var.request_uri,  -- as sent
         method         = method,
         filename       = extract_filename(),
         body_file      = scan_path,
@@ -463,18 +242,12 @@ local function notify_impl(ip, waf_tag, waf_action, waf_rule)
         already_copied = already_copied,
     })
 
-    -- Inline mode: wait (bounded) for the verdict and obey ONLY its block
-    -- flag — all policy (breaker/scope/sig-ignore/dry-run) already ran in the
-    -- daemon. Panel/transfer endpoints and every failure use the async lane.
-    if is_inline(host) and not inline_bypassed(uri) then
-        local verdict = send_to_bridge_sync(payload, scan_path, already_copied)
-        if verdict and verdict.block == true then
-            return { block = true, signature = tostring(verdict.signature or "") }
-        end
-        return nil
+    -- Obey ONLY its block flag: all policy (breaker/scope/sig-ignore/dry-run) already ran in the
+    -- daemon.
+    local verdict = send_to_bridge_sync(payload, scan_path, already_copied)
+    if verdict and verdict.block == true then
+        return { block = true, signature = tostring(verdict.signature or "") }
     end
-
-    send_to_bridge(payload, scan_path, already_copied)
     return nil
 end
 

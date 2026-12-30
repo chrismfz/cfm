@@ -20,11 +20,9 @@ package webdetector
 // the time it was last confirmed: a daemon's restart empties nothing.
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -74,64 +72,6 @@ var edgeTablesWanted = func() bool {
 	return err == nil
 }
 
-// edgeTablesAddrs: whether cfm-edge knows the lists of addresses, the installed one and
-// the running one, which may be older (an upgrade that did not restart it). One from
-// before them refuses a file that has them: its workers keep the last, and a new worker has
-// no list at all. (A seam for tests.)
-var edgeTablesAddrs = func() bool {
-	if !edgeHasAddrs(edgegeo.EdgeBin) {
-		return false
-	}
-	pid, err := os.ReadFile(edgePidFile)
-	n, _ := strconv.Atoi(strings.TrimSpace(string(pid)))
-	if errors.Is(err, os.ErrNotExist) || err == nil && n <= 0 {
-		return true // it does not run
-	}
-	exe := fmt.Sprintf("%s/%d/exe", edgeProcRoot, n)
-	if _, serr := os.Stat(exe); err == nil && errors.Is(serr, os.ErrNotExist) {
-		return true // nor does it with an old pid file
-	}
-	return err == nil && edgeHasAddrs(exe)
-}
-
-// Where the running cfm-edge says who it is (vars for tests).
-var (
-	edgePidFile  = "/run/cfm-edge/cfm-edge.pid"
-	edgeProcRoot = "/proc"
-)
-
-// edgeHasAddrs looks for the function in a binary, again only when it is another file.
-func edgeHasAddrs(path string) bool {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return false
-	}
-	edgeAddrsMu.Lock()
-	defer edgeAddrsMu.Unlock()
-	for _, s := range edgeAddrsSeen {
-		if s.fi != nil && os.SameFile(fi, s.fi) && fi.ModTime().Equal(s.fi.ModTime()) && fi.Size() == s.fi.Size() {
-			return s.has
-		}
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	has := bytes.Contains(b, []byte("cfm_tables_addr_v1"))
-	edgeAddrsSeen[0], edgeAddrsSeen[1] = edgeAddrs{fi, has}, edgeAddrsSeen[0]
-	return has
-}
-
-type edgeAddrs struct {
-	fi  os.FileInfo
-	has bool
-}
-
-var (
-	edgeAddrsMu   sync.Mutex
-	edgeAddrsSeen [2]edgeAddrs // the installed binary and the running one, when they are two
-)
-
 // edgeTablesMark names the content without building it: equal marks, equal
 // lists (an extension of a revocation by less than a minute aside, which the
 // next renewal carries).
@@ -148,7 +88,6 @@ type edgeTablesMark struct {
 	lockdown   uint64
 	ua         string
 	alone      uint64
-	addrs      bool
 }
 
 // runEdgeTables keeps the file current while this bridge serves.
@@ -186,7 +125,7 @@ func (b *NginxBridge) runEdgeTables(ctx context.Context) {
 
 // edgeTablesMark reads where every list is now.
 func (b *NginxBridge) edgeTablesMark() edgeTablesMark {
-	m := edgeTablesMark{alone: edgealone.Version(), addrs: edgeTablesAddrs(), denyMode: edgeClientDenyMode(), hostBypass: b.hostBypassFunc != nil, bypass: b.bypassVer.Load()}
+	m := edgeTablesMark{alone: edgealone.Version(), denyMode: edgeClientDenyMode(), hostBypass: b.hostBypassFunc != nil, bypass: b.bypassVer.Load()}
 
 	// The version before the state and, in collectEdgeTables, the list: a ban
 	// made meanwhile moves the next mark.
@@ -237,10 +176,6 @@ func (b *NginxBridge) collectEdgeTables(m edgeTablesMark, prev *edgetables.Table
 	}
 	if v, ok := edgealone.Proxies(); ok {
 		t.Proxies = &edgetables.Nets{Head: head(edgetables.Enforce), Nets: v}
-	}
-
-	if !m.addrs {
-		t.Alone, t.Proxies = nil, nil
 	}
 
 	if m.banOK {

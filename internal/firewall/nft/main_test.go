@@ -1,26 +1,12 @@
 package nft
 
 import (
-	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
-
-	"cfm/internal/firewall"
 )
 
-// TestMain points the self-IPs Lua snapshot at a temp dir for the whole
-// package: EnsureBase rewrites it (refreshSelfSets), so a test driving
-// EnsureBase through a fake runner replaced the live
-// /var/lib/cfm/lua/cfm_self_ips.lua — the list the edge's local-origin bypass
-// trusts — with test data.
+// TestMain turns the reads of the host's own sets off.
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "cfm-nft-test-")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "nft TestMain:", err)
-		os.Exit(1)
-	}
-	firewall.SelfIPsLuaPath = filepath.Join(dir, "lua", "cfm_self_ips.lua")
 	// Off by default, so a unit test that reaches a block batch without the
 	// fake-nft helper (which turns it off itself, integration run or not) never
 	// reads the host's own block sets. The live tests keep it, against the
@@ -29,7 +15,5 @@ func TestMain(m *testing.M) {
 		hostProbe = nil
 		clientNetProbe = nil
 	}
-	code := m.Run()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
+	os.Exit(m.Run())
 }

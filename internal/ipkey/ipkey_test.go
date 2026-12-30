@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// scripts/tests/fixtures/ipkey.txt is shared with cfm_ipkey_test.lua: the edge
+// scripts/tests/fixtures/ipkey.txt is shared with cfm-edge (modules/cfm_tables/tests): the edge
 // and the daemon key a client the same way.
 func TestClientFixture(t *testing.T) {
 	f, err := os.Open("../../scripts/tests/fixtures/ipkey.txt")

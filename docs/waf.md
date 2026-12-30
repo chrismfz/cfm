@@ -1593,7 +1593,7 @@ on every GET, so they are not asked as the rules above:
 - **The rules that count** (501, 512 and a HEAD of 502): the engine says that a request counts and
   as what, and keeps the count (`cfm_waf_rate_v1`), one memory for the node's workers, which a reload
   keeps and a restart or a binary upgrade begins anew. How long a window is and how many are too
-  many is `cfm_waf.lua`'s config, the client's key `cfm_selfip.count_key`. "Rule 501" and "XML-RPC
+  many is `cfm_waf.lua`'s config, the client's key `cfm_tables.count_key`. "Rule 501" and "XML-RPC
   rules" say more. A request that could not be counted passes, and is counted as `request` below.
 - **No answer.** Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
   load a rule or could not answer, the request passes without that rule: `edge_health` check M
@@ -3276,27 +3276,12 @@ A reason in this list, when fired with `challenge` action under valid clearance,
 `cfm.lua`'s `is_self_origin(ip)` short-circuits the WAF (and the rest of `cfm.lua`) before any rule runs. It honours three sources:
 
 1. **Loopback / IPv4 link-local** (`127.0.0.0/8`, `::1`, `169.254.0.0/16`) — hard-coded. IPv6 link-local (`fe80::/10`) is **never** self, not even the node's own `fe80::` addresses: once the edge listens on IPv6 ([edge-ipv6.md](edge-ipv6.md)), a host on the same L2 segment could connect from any `fe80::` address and skip WAF, challenge and edge bans.
-2. **Local interface IPs** of this box, written by `nft.go:writeSelfIPsLua()` to `/var/lib/cfm/lua/cfm_self_ips.lua`.
-3. **`[global] IGNORE_IPS` / `IGNORE_NETS`** from `detectors.conf`, written by `detectors.IPIgnore.WriteLuaCache()` to `/var/lib/cfm/lua/cfm_ignore_nets.lua`. Same allowlist the Go challenge engine uses via `SetBypassFunc(ipIgnore.ShouldIgnore)` — wiring them through to the Lua WAF closes the operator-expectation gap where "WAF runs on traffic from my own subnet."
+2. **Local interface IPs** of this box (both firewall engines, checked every minute).
+3. **`[global] IGNORE_IPS` / `IGNORE_NETS`** from `detectors.conf`, IPv4 and IPv6. The list the Go challenge engine uses via `SetBypassFunc(ipIgnore.ShouldIgnore)`.
 
-File format (precomputed for fast Lua matching, refresh TTL 30s):
-
-```lua
-return {
-  generated_at = "2026-05-19T...",
-  ips = { ["1.2.3.4"] = true, ["::1"] = true },
-  v4_ranges = {
-    { 1412837632, 1412837887 },  -- 84.54.49.0/24 as uint32 [first, last]
-  },
-  v6_ranges = {
-    { "2a144280000100010000000000000000", 64 },  -- 2a14:4280:1:1::/64: network as 32 hex digits + prefix
-  },
-}
-```
-
-**IPv6 CIDRs** land in `v6_ranges`; `cfm_selfip.lua` expands the client address to the same 32 hex digits and compares the leading prefix bits. Until 2026-11 they were skipped (only exact IPv6 addresses in `IGNORE_IPS` reached the edge), so an IPv6 network in `IGNORE_NETS` was honoured by the Go challenge engine but still WAF-checked at the edge — and clients behind Cloudflare reach the edge with their own IPv6 address.
-
-**Trigger:** the file is rewritten on every config reload that touches `[global]` (the same path that rebuilds `IPIgnore`), plus once on engine startup.
+cfm-edge answers (`cfm_tables.addr`), from the edge tables that the daemon writes within seconds of a change (`internal/edgealone`;
+cfm-edge `NATIVE-TABLES.md`, "The addresses left alone"). `cfm edge tables find <address>` says what the edge has of one. Without the file only
+loopback is left alone, and `edge_health` `native-tables` is critical. The Lua that did it, and its two files: `edge-native/0019-addresses-uploads`.
 
 ---
 
@@ -3646,7 +3631,7 @@ dilutes across thousands of them. So the WAF's 403 is what is left, and
   Cloudflare zone running the Worker; never its value in the tag).
 
 The Cloudflare ranges are **the edge's own** `/etc/cfm-edge/trusted_proxies.conf`
-(`set_real_ip_from` lines, `cfm_selfip.is_trusted_proxy`, re-read every 60 s),
+(`set_real_ip_from` lines; the daemon reads it every 2 minutes and cfm-edge has it of the daemon, `cfm_tables.addr`),
 never a second list. An unreadable or empty file is unknown: no hit. A
 direct client sending its own `CF-Connecting-IP` / `CF-Worker` is never a
 hit (realip did not trust its peer).

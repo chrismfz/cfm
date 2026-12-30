@@ -57,7 +57,7 @@ the only clearance model.
 
    The shared modules are `cfm_panel_hosts` (the one panel-prefix list and
    the `is_panel_api_or_sso` matcher), `cfm_decision` (the bridge decision
-   client), `cfm_selfip` (self-IP / `IGNORE_NETS` / loopback), `cfm_tlsfp`
+   client), `cfm_tables` (the daemon's lists, self-IP / `IGNORE_NETS` / loopback among them), `cfm_tlsfp`
    and `cfm_bridge_cfg`. Per-surface policy (origins, skip lists, timeouts)
    stays in each entrypoint.
 3. **Clearance cookies are per scope**: `cfm_clearance` for web,
@@ -175,7 +175,7 @@ the block tier, by default, under the mode ladder in decisions 5 and 7.
   `docs/ROADMAP.md` §2.
 - **Self-origin skip on the panel decision path.** The panel WAF and
   fingerprint policy skip self / `IGNORE_NETS` sources with
-  `cfm_selfip.is_self_origin` (`configs/lua/cfm_panel.lua:303-310, 322, 1297`).
+  `cfm_tables.addr` (`panel_is_self` in `configs/lua/cfm_panel.lua`).
   `panel_decision_probe` does not (`configs/lua/cfm_panel.lua:211-237`). It
   relies on the bridge's own `IGNORE_IPS` bypass
   (`internal/webdetector/nginx_bridge.go:2283-2291`).

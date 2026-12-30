@@ -68,8 +68,8 @@ func isArchiveMagic(head []byte) bool {
 
 // isArchiveFile reports whether the spooled upload at path holds an archive.
 //
-// What the edge spools (cfm_clamav.lua: nginx's body file, or write_temp of
-// the in-memory body) is the RAW multipart/form-data REQUEST BODY, not the
+// What the edge spools (nginx's body file, or a copy of the in-memory
+// body) is the RAW multipart/form-data REQUEST BODY, not the
 // uploaded file: it starts with the boundary line ("--…\r\nContent-
 // Disposition: …"). From 2026-07-21 to 2026-12-02 this gate read only those
 // leading bytes, never saw an archive magic, and skipped every upload on

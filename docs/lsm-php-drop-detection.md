@@ -60,7 +60,7 @@ events. Two of them are high-confidence even if ClamAV knew neither file
 | Layer | Sees | Misses |
 |---|---|---|
 | Edge WAF (`cfm_waf.lua`) | the request | new encodings, bodies past the window, unknown CVEs |
-| ClamAV upload scan (`cfm_clamav.lua` → `internal/clam`) | multipart file parts at the edge (`CLAM_SCAN_SCOPE` = all by default; `archives` scanned nothing until 2026-12-02) | raw bodies, `php://input` droppers, files PHP *generates* |
+| ClamAV upload scan (cfm-edge → `internal/clam`) | multipart file parts at the edge (`CLAM_SCAN_SCOPE` = all by default; `archives` scanned nothing until 2026-12-02) | raw bodies, `php://input` droppers, files PHP *generates* |
 | Imunify PD (Zend extension, where licensed) | PHP calls it has rules for | non-Imunify hosts; calls not in its rules |
 | **This: `CFML-FS-009` + scanner** | **the resulting file on disk, whoever wrote it** | content that never lands as a PHP-executable file (§9) |
 
@@ -381,7 +381,7 @@ would read an empty file. The coalescer therefore:
 **The client.** `internal/clam` holds the daemon-side client
 (`clam.Client`: `SCAN`, `INSTREAM` via `ScanStream`/`ScanFileStream`,
 `Ping`). It also has the `clam.Manager` worker pool behind the edge upload
-scanner (`cfm_clamav.lua` → bridge → `Manager.Enqueue`) and the clamd health
+scanner (cfm-edge → `internal/clam/uploads.go` → `Manager.Enqueue`) and the clamd health
 circuit breaker (`health.go`). The design **reuses the client and the breaker,
 not the Manager's job path**, for two reasons found in the code:
 

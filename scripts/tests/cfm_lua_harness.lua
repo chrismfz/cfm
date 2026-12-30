@@ -3,7 +3,7 @@
 -- `make test-lua` runs *_test.lua only. Usage:
 --   local H = dofile("scripts/tests/cfm_lua_harness.lua")
 --   local r = H.run{ headers = {...}, verdict = {...}, vars = {...}, ... }
--- The bridge, clearance, decision and selfip modules are fakes; cfm_waf is the
+-- The bridge, clearance, decision and tables modules are fakes; cfm_waf is the
 -- real module unless req.waf_fake replaces it. See H.run for every knob.
 
 package.path = "configs/lua/?.lua;" .. package.path
@@ -113,11 +113,6 @@ function H.run(req)
       end,
     } end,
   }
-  package.loaded["cfm_selfip"] = req.selfip or {
-    normalize_ip = function(s) return s end,
-    is_self_origin = function() return false end,
-    count_key = function(s) return require("cfm_ipkey").client(s) end,
-  }
   package.loaded["cfm_clamav"] = nil
   -- req.clamav: a stand-in module ({ init =, notify = }); absent = none.
   package.preload["cfm_clamav"] = function()
@@ -130,7 +125,7 @@ function H.run(req)
   -- "raise"; req.client_deny: function(ip, country, asn) -> true / nil;
   -- req.fp_action; req.ua_rule: { ua =, action = }; req.revoked: function(ip);
   -- req.tables = false: the module fails to load.
-  package.loaded["cfm_tables"] = req.tables ~= false and {
+  package.loaded["cfm_tables"] = req.tables ~= false and dofile("scripts/tests/tables_stub.lua"){
     ban = function() return false end,
     lockdown = function(h)
       if req.lockdown == "raise" then error("boom") end

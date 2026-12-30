@@ -135,8 +135,8 @@ type vhostControlInputs struct {
 	// specific rule IDs, so they must not flip the WAF column).
 	challengeEntries []string
 	wafEntries       []string
-	// ClamAV per-vhost overrides, EXACT hosts: cfm_clamav.lua keys its
-	// override set by exact hostname, so the exclude matcher's subdomain suffix
+	// ClamAV per-vhost overrides, EXACT hosts: cfm-edge's policy is by
+	// exact hostname, so the exclude matcher's subdomain suffix
 	// expansion would lie about runtime behaviour.
 	clamOverride     map[string]struct{}
 	clamModeOverride map[string]struct{}

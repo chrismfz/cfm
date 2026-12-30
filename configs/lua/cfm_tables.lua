@@ -22,6 +22,7 @@
 --                            nil: not known here
 --   client(ip, count)        what the address is counted as (count) or banned as: an IPv6 client's /64,
 --                            else ip itself; nil: not known here
+--   count_key(ip)            client(ip, true), and what is known of it where that is not
 --   throttle(what, who, limit, window)
 --                            one more request of `who` ("": one budget for all) for `what`, of
 --                            which `limit` may come in `window` seconds: false, it may pass; the seconds to
@@ -208,6 +209,11 @@ function _M.client(ip, count_it)
   local ok, key = pcall(client, ip, count_it)
   return ok and key or nil
 end
+
+-- The key of every counter and rate limit of a client. Its /64, unless that has an address in it which
+-- is left alone (no ban would take it). Never an allow, an exact match, a clearance's binding
+-- or a log line: those take the address.
+function _M.count_key(ip) return _M.client(ip, true) or _M.client(ip) or ip end
 
 local function throttle(what, who, limit, window)
   local C = native()

@@ -26,9 +26,6 @@ func TestLiveNFTIgnoreFile(t *testing.T) {
 	if rs, err := exec.Command("nft", "list", "ruleset").CombinedOutput(); err != nil || strings.TrimSpace(string(rs)) != "" {
 		t.Fatalf("refusing to run: not an empty ruleset (%v): use an isolated netns (unshare -rn)", err)
 	}
-	old := firewall.SelfIPsLuaPath
-	firewall.SelfIPsLuaPath = filepath.Join(t.TempDir(), "self.lua")
-	t.Cleanup(func() { firewall.SelfIPsLuaPath = old })
 	for _, engine := range []string{"nft", "nftlib"} {
 		t.Run(engine, func(t *testing.T) {
 			proxyipfilter.ResetForTest()

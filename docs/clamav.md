@@ -38,13 +38,16 @@ cfm-edge does it (`cfm_upload_v1`; its `modules/ngx_cfm/README.md`, "The uploads
 - The daemon looks every second (`internal/clam/uploads.go`), moves both into `uploads.taken`, which is root's alone, and queues
   it. One that finds the queue full waits for up to 5 minutes. A file stays there until its scan is over, so a daemon that
   restarts, or was killed, goes on with it (for 6 hours at most). With the scanner off, what is left there is removed.
-- Of a body over 100 MB only the note goes (`skipped_size`). About 1,000 bodies and 2 GB may wait in `uploads`; past that,
+- Of a body over 100 MB only the note goes (`skipped_size`). About 1,000 bodies may wait in `uploads`, and next to them 500 of over 1 MB, 2 GB
+  together, so that the large ones, whose queue is slow, never take the place of the small; past that,
   and once the policy file is older than 3 minutes (no daemon), cfm-edge puts nothing there.
 - The `[upload]` line ends in `via=cfm-edge`.
 
-**The Lua (`cfm_clamav.lua` → the nginx bridge) is the way for the rest**: a site in inline mode, a cfm-edge that does not know the
-function, a policy file older than 3 minutes, a failed write. It writes a body in memory to `scanner/pending`, and
-the daemon copies a larger one from nginx's `client_body_temp_path`; the visitor waits for its answer, 300 ms at most.
+**What cfm-edge cannot hand over is not scanned**: too much waits already, the disk is full (both are a line in the edge's error log, `an upload
+could not be handed over`), or there has been no daemon for 3 minutes. `edge_health` `native-uploads` says so ([edge-health.md](edge-health.md), check V).
+
+**A site in inline mode** goes another way, for its visitor waits: `cfm_clamav.lua` writes a body in memory to `scanner/pending` (a larger one is nginx's
+own file already) and asks the daemon (`/nginx/upload/scan`). What the Lua did before, for the other sites too: `edge-native/0019-addresses-uploads`.
 
 **Files over 1 MB have a queue of their own** (`internal/clam/queue.go`): 64 of them, 2 GB together, one worker, since a large archive may
 take clamd minutes. The small uploads never wait for them. clamd gets `CLAMD_TIMEOUT` for a file up to 1 MB and 130 s for a larger one; it stops
@@ -52,7 +55,7 @@ by itself at 120 s and says OK, which counts as `result=timeout`, not as clean. 
 
 Every `[upload]` line in `cfm.clam.log` is followed by a line with its `result=`: `clean`, `INFECTED`, `infected_ignored`, `timeout`, `error`,
 `skipped_scope`, `skipped_clamd_down`, or, without a scan, `refused_path`, `skipped` (the scanner is off, an empty body), `skipped_size`,
-`queue_full`, `copy_failed`, `dropped` (a changed `cfm.conf` restarted the scanner before one that the Lua handed over). One without is a bug.
+`queue_full`, `dropped` (a changed `cfm.conf` restarted the scanner). One without is a bug.
 
 **What is spooled is the raw multipart REQUEST BODY**, boundary lines and
 part headers included, not the uploaded file. The `archives` gate
@@ -81,8 +84,8 @@ verdict, up to `CLAM_INLINE_TIMEOUT` (3s), and answers 403 to an infected
 upload. **Fail-open by contract** (`internal/clam/inline.go`): clamd down or
 hung, breaker open, timeout, an oversized stream, any error → the upload is
 allowed and handed to the async queue, so a clamd outage never takes uploads
-down. A missing or corrupt rendered Lua config falls back to async. URIs under
-`/acctxfer` never wait (the cPanel account-transfer hang class). Inline honours
+down. URIs under `/acctxfer` never wait (the cPanel account-transfer hang class): they are handed over as an async
+site's are. Inline honours
 the scope and the signature excludes: an ignored signature never blocks.
 
 Arming inline: `CLAM_INLINE_DRY_RUN = 1` first (scans inline, records what
