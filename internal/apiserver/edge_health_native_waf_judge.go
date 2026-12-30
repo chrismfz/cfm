@@ -6,6 +6,7 @@ package apiserver
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -21,10 +22,20 @@ func nativeWAFJudgeFinding(ctx context.Context, engine string, now time.Time, se
 	}
 	l := st.JudgeSeen
 	if l == nil {
-		return sev.add(check, "ok", "nothing compared: this cfm-edge or its Lua does not, WAF_JUDGE = lua, the node has WAF settings of its own, or there were too few hits since its start", map[string]any{"measured": false}, "")
+		return sev.add(check, "ok", "nothing compared: this cfm-edge or its Lua does not, or there were too few hits since its start", map[string]any{"measured": false}, "")
+	}
+	if l.Off != "" {
+		why := "WAF_JUDGE = lua"
+		if l.Off != "WAF_JUDGE" {
+			why = "this node has WAF settings of its own, and the judge knows those that ship"
+		}
+		return sev.add(check, "ok", "nothing is compared: "+why, map[string]any{"measured": false, "before": l}, "")
 	}
 	ev := map[string]any{"measured": true, "verdicts": l}
 	line := fmt.Sprintf("cfm-edge's verdict on a WAF hit, against the Lua's, which counts: %d the same, %d not", l.Agree, l.Differ)
+	if l.At > 0 && now.Unix()-l.At >= 86400 {
+		line += "; the last count is " + strconv.FormatInt((now.Unix()-l.At)/86400, 10) + " days old"
+	}
 	if l.Differ > 0 && now.Unix()-l.DifferAt < 86400 {
 		return sev.add(check, "warn", line+"; the last one in "+l.What, ev, see)
 	}

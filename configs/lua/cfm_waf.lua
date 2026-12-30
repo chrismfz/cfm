@@ -27,6 +27,10 @@ local shd = require("cfm_shdict")
 -- compares each verdict with cfm-edge's judge; false: not on this node
 local judge = select(2, pcall(require, "cfm_waf_judge"))
 if type(judge) ~= "table" then judge = false end
+local function judge_off() -- it knows what ships
+  if judge then judge.off = "own_settings" end
+  judge = false
+end
 -- What each rule does with a hit: its mode, the modes of some of its tags, and whether its
 -- ban is held. Written from configs/cfm-waf.rules (`make waf-modes`), the one place to
 -- change them; the daemon's registry comes from the same file.
@@ -594,7 +598,7 @@ do
         end
       else
         CFG[k] = v
-        judge = false -- it knows what ships
+        judge_off()
       end
     end
   else
@@ -3698,7 +3702,7 @@ function _M.set_rule(name, mode)
     return false, "invalid mode"
   end
   CFG[name] = mode
-  judge = false -- it knows what ships
+  judge_off()
   return true
 end
 

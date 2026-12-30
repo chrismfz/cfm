@@ -341,13 +341,15 @@ type Stats struct {
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
 	AddrSeen    *AddrSeen   `json:"addr_seen"`   // nil: an older Lua
-	JudgeSeen   *JudgeSeen  `json:"judge_seen"`  // nil: an older Lua or cfm-edge, WAF_JUDGE = lua, own WAF settings, or too few hits yet
+	JudgeSeen   *JudgeSeen  `json:"judge_seen"`  // nil: an older Lua or cfm-edge, or too few hits yet
 }
 
 // JudgeSeen is how the edge's Lua found the verdict of cfm-edge's judge on the WAF's hits next to its own, which counts
 // (cfm_waf_judge.lua). Agree is counted by 32 per worker. What names a field and the rule of the last difference.
 type JudgeSeen struct {
+	Off      string `json:"off,omitempty"` // why it compares nothing now: "WAF_JUDGE", "own_settings"
 	Since    int64  `json:"since"`
+	At       int64  `json:"at"` // the last count
 	Agree    int64  `json:"agree"`
 	Differ   int64  `json:"differ"`
 	DifferAt int64  `json:"differ_at"`

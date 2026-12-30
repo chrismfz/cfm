@@ -81,8 +81,8 @@ eq("the excludes", told[1] .. "," .. told[2] .. "/" .. told.skips, "104,301/2")
 eq("the site owner's switch, and a panel's host", told.flags, 3)
 eq("which it differs on: the judge here says 104 all the same", judged.native_stats().what, "hits:104")
 eq("said once", #logged, 1)
-eq("the line", logged[1]:match("kind=.*"), "kind=waf_judge_differs in=hits:104 lua=- head=- judge=104:block head=104 found=104:ENV"
-  .. " skip=104,301 flags=2+critical method=POST request_id=0a1b")
+eq("the line", logged[1]:match("kind=.*"), "kind=waf_judge_differs in=hits:104 request_id=0a1b how=- lua=- head=- judge=104:block head=104 found=104:ENV"
+  .. " skip=104,301 flags=2+critical method=POST")
 check({ body = "" })
 eq("no body, no line", told.line, nil)
 
@@ -116,12 +116,83 @@ for i = 1, 8 do
 end
 eq("counted once each", engine.counted(), 8)
 
+-- what the line says where the ids and actions are the same
+logged = {}
+engine.says({ { 104, "ENV" } })
+for how, hit in pairs({ ["10/11"] = { 104, BLOCK, 11, ENV[4] }, ["19/22@17"] = { 104, BLOCK, 10, "WAF_SECRET_FILE:NOSUCH" } }) do
+  store, logged = {}, {}
+  say = { hits = { hit }, head = 1, asked = 0 }
+  check()
+  eq("how " .. how, logged[1]:match("how=(%S+)"), how)
+end
+-- the headline by itself: its hit is the same, what check() returns of it is not
+do
+  local native = require("cfm_waf_native_request")
+  local ruling = { waf_rule_id = 104, action = "block", ttl = 10, reason = ENV[4] }
+  for i, x in ipairs({ { 104, "logonly", 10, ENV[4] }, { 104, "block", 9, ENV[4] }, { 104, "block", 10, "X" } }) do
+    store, logged = {}, {}
+    say = { hits = { ENV }, head = 1, asked = 0 }
+    local c = { uri = "/x", raw_uri = "/x", method = "GET", headers = {}, ip = "203.0.113.5", host = "a.example", args = "" }
+    local answer = native.ask(c)
+    judged.after(c, { native = answer, notes = {} }, { ruling }, x)
+    eq("headline " .. i, judged.native_stats().what, "head:104")
+    eq("headline, how " .. i, logged[1]:match("how=(%S+)"), ({ "logonly/block", "9/10", "1/19@1" })[i])
+  end
+end
+
+-- each count by its own bit
+for id, x in pairs({ [502] = { "AUTH_WP_LOGIN_HEAD", 2 }, [512] = { "AUTH_WP_XMLRPC", 4 } }) do
+  engine.forget()
+  engine.says({ { id, x[1] } })
+  say = { hits = {}, head = 0, asked = x[2] + 8 }
+  local over = 0
+  for _ = 1, 60 do
+    check({ peer = "198.51.100.1", body = "", uri = id == 512 and "/xmlrpc.php" or "/wp-login.php", method = id == 502 and "HEAD" or "POST" })
+    if told.over ~= 0 then over = told.over break end
+  end
+  eq("over the limit of " .. id, over, x[2])
+end
+
+-- the second look is told, and only of its own request
+say = { hits = {}, head = 0, asked = 8 }
+engine.says({ { 302, "SCRIPT_TAG" } })
+check({ body = ("x"):rep(20000) })
+eq("a second look", told.flags, 8)
+check()
+eq("the next request had none", told.flags, 0)
+
+-- a web disk's host, on a node where Apache hands them all to the panel
+local ph = require("cfm_panel_hosts")
+local reach = ph.proxy_hosts_reach_panel
+ph.proxy_hosts_reach_panel = function() return true end
+check({ host = "webdisk.example.com" })
+eq("a web disk", told.flags, 4 + (ph.is_proxy_panel_host("webdisk.example.com") and 2 or 0))
+check({ host = "webmail.example.com" })
+eq("webmail", told.flags, 2)
+ph.proxy_hosts_reach_panel = reach
+
+-- every action by its number
+engine.says({ { 104, "ENV" } })
+local native = require("cfm_waf_native_request")
+for n, name in ipairs({ "logonly", "challenge", "challenge_v2", "challenge_click", "block" }) do
+  say = { hits = { { 104, n, 10, "X" } }, head = 1, asked = 0 }
+  local c = { uri = "/x", raw_uri = "/x", method = "GET", headers = {}, ip = "203.0.113.5", host = "a.example", args = "" }
+  mode = "lua"
+  waf.check(c)
+  mode = "compare"
+  eq("action " .. n, native.judge(c, nil, nil, 0).hits[1][2], name)
+  eq("a verdict is asked for once", select(2, native.judge(c, nil, nil, 0)), "not_asked")
+end
+
 -- evidence is compared even where its line in the log is the second of a minute
 engine.says({ { 10036, "MEGA_MENU", "system" } })
 say = { hits = { { 10036, BLOCK, 10, "WAF_CVE:CVE_2026_106125:SNEEIT:MEGA_MENU" } }, head = 1, asked = 0, notes = { { 10036, "callback=system" } } }
 local differ = judged.native_stats().differ
 check(); check()
 eq("evidence, twice in a minute", judged.native_stats().differ, differ)
+say.notes[1][2] = "callback=sYstem"
+check()
+eq("other evidence", judged.native_stats().what, "evidence:10036")
 
 -- the client's bytes are in no line
 logged = {}
@@ -142,6 +213,19 @@ say = nil
 eq("it breaks", check(), "104 block 10 WAF_SECRET_FILE:ENV")
 eq("not compared either", judged.native_stats().failed, 2)
 
+-- one that keeps panicking is not asked for ever, and each hit counts as not compared
+say, broken = { hits = { ENV }, head = 1, asked = 0 }, -4
+engine.judges(judge)
+local asked_it = 0
+for _ = 1, 40 do
+  check()
+  if told then asked_it = asked_it + 1 end
+end
+eq("a panic each time", asked_it < 40 and asked_it > 0, true)
+eq("all counted", judged.native_stats().failed, 42)
+broken = nil
+engine.judges(judge)
+
 -- nothing to judge, or nobody to ask
 engine.says({})
 say = { hits = {}, head = 0, asked = 0 }
@@ -151,9 +235,11 @@ engine.says({ { 104, "ENV" } })
 mode = "lua"
 check()
 eq("WAF_JUDGE = lua", told, nil)
+eq("which the counts say", judged.native_stats().off, "WAF_JUDGE")
 mode = "compare"
 check()
 eq("and compare", told ~= nil, true)
+eq("nothing is off", judged.native_stats().off, nil)
 local st = judged.native_stats()
 engine.judges(nil)
 check()
@@ -164,6 +250,7 @@ eq("a new one again", told ~= nil, true)
 waf.set_rule("rule_sqli", "logonly")
 check()
 eq("a node of its own", told, nil)
+eq("said too", judged.native_stats().off, "own_settings")
 package.loaded.cfm_waf, package.loaded.cfm_waf_config = nil, { rule_sqli = "logonly" }
 waf = require("cfm_waf")
 engine.judges(judge)

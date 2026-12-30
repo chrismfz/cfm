@@ -269,7 +269,7 @@ local NONE = {}
 _M.NONE = NONE          -- no hit
 local started, on = false, false
 local unable = false    -- the engine has rules, and this worker cannot ask it
-local errors, wide_errors, upload_errors = 0, 0, 0
+local errors, wide_errors, upload_errors, judge_errors = 0, 0, 0, 0
 local ready             -- the ctx that `inp` tells of
 -- what the last ask() led to, for judge(): whose it was, whether more of the body was asked
 -- about, and what the counts said
@@ -547,8 +547,10 @@ local ACTION = { "logonly", "challenge", "challenge_v2", "challenge_click", "blo
 local OVER = { [501] = 1, [502] = 2, [512] = 4 }
 local how, verdict, skips
 function _M.judge(ctx, line, skip, flags)
-  if last.ctx ~= ctx then return nil, "not_asked" end
   if not C_judge then return nil, "older" end
+  if last.ctx ~= ctx then return nil, "not_asked" end
+  last.ctx = nil
+  if judge_errors >= MAX_ERRORS then return nil, "gave_up" end
   how, verdict = how or ffi.new("cfm_waf_judge_t"), verdict or ffi.new("cfm_waf_verdict_t")
   how.size, verdict.size = ffi.sizeof(how), ffi.sizeof(verdict)
   local ids = {}
@@ -561,7 +563,11 @@ function _M.judge(ctx, line, skip, flags)
   for id, bit in pairs(OVER) do if last.over[id] then how.over = how.over + bit end end
   tell(ctx)
   local rc = C_judge(get_request(), inp, how, verdict)
-  if rc ~= 0 then return nil, "rc=" .. tonumber(rc) end
+  if rc ~= 0 then
+    -- one that keeps panicking is asked no more in this worker, and each hit then counts as not compared
+    if rc == -4 then judge_errors = judge_errors + 1 end
+    return nil, "rc=" .. tonumber(rc)
+  end
   local v = { hits = {}, notes = {}, head = verdict.head, asked = verdict.asked, counted = 0 }
   for i = 0, verdict.hits - 1 do
     local h = verdict.hit[i]
@@ -587,7 +593,7 @@ end
 function _M._set(ask_fn, loaded_fn, request_fn, rate_fn, upload_fn, judge_fn)
   ffi = require("ffi")
   C_ask, C_loaded, get_request, C_rate, C_upload, C_judge = nil, nil, nil, rate_fn, upload_fn, judge_fn
-  started, on, unable, errors, wide_errors, upload_errors = false, false, false, 0, 0, 0
+  started, on, unable, errors, wide_errors, upload_errors, judge_errors = false, false, false, 0, 0, 0, 0
   if ask_fn then
     C_ask, C_loaded, get_request = ask_fn, loaded_fn, request_fn or function() return nil end
     pcall(ffi.cdef, CDEF)

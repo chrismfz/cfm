@@ -786,14 +786,14 @@ says the same (its `NATIVE-WAF-DECIDE.md`), and since 2026-12-30 the Lua asks it
 (`cfm_waf_judge.lua`): every hit's rule, action, time, reason and place, the headline, what is logged of a rule, and whose count was
 needed. **The Lua's verdict is the one that counts**, and only the Lua counts logins.
 
-- `verdicts`: `agree`, `differ`, `differ_at`, `failed` (not compared, though this cfm-edge can), and `what`: the field and the rule of the
-  last difference (`order:404`, `head:301`).
+- `verdicts`: `agree`, `differ`, `differ_at`, `failed` (not compared, though this cfm-edge can), `at` (the last count), and `what`: the
+  field and the rule of the last difference (`order:404`, `head:301`).
 - `warn`: they differed in the last day. Nobody was refused or let through by it. `grep 'kind=waf_judge_differs' /var/log/cfm-edge/error.log` has
-  one line a minute for each kind: both sides as ids and actions, the engine's tags, the excludes, and the request's id (`request_id=`), never what the client
-  sent. Just after an upgrade one side can be newer than the other until the edge has reloaded.
+  one line a minute for each kind: both sides as ids and actions, the engine's tags, the excludes, and the request's id (`request_id=`), nothing the client
+  sent. `how=` is what those do not show: of a time both numbers, of a text both lengths and the place where they part (`31/28@17`). Just after an upgrade one side can be newer than the other until the edge has reloaded.
 - `unknown`: some of the last day could not be compared; the same log says why (`kind=waf_judge_failed`).
-- `ok` with `measured` false: an older cfm-edge, `[webdetector] WAF_JUDGE = lua`, a node with settings of its own (`cfm_waf_config.lua`), or fewer than
-  32 hits of a worker since the edge's start.
+- `ok` with `measured` false: an older cfm-edge, or fewer than 32 hits of a worker since the edge's start; or nothing is compared any more
+  (`off`): `[webdetector] WAF_JUDGE = lua`, or a node with settings of its own (`cfm_waf_config.lua`). What was counted before is then in `before`.
 
 ## Output
 
