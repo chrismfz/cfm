@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.30
+
 ### Added
 - **A WHM reseller can see CFM for all their accounts on one page** (WHM > Plugins > CFM Security): challenges, WAF hits, traffic, exceptions,
   rules and site cache, as each account sees its own in cPanel. Off by default; on a node: `bash
@@ -75,8 +79,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 - **A damaged list of WAF excludes was read as an empty one, and the next change wrote over it.** Now nothing is written over it, and `cfm edge check` is CRITICAL.
-
-## 2026.12.30
 
 ### Changed
 - **A request of a rule that throttles is counted by cfm-edge alone**, as it has been since 2026-12-30; the Lua's own counters behind it are gone
