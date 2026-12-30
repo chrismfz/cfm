@@ -64,7 +64,7 @@ do
     check = function() calls = calls + 1; return true, "WAF_SQLI:T", 21600, "block", {}, 301 end,
     should_push = function() return true end,
     also_rule_ids = function() return {} end,
-    post_clearance_action = function(a) return a, false end,
+    after_clearance = function(_, a, why, ttl, id) return a, why, ttl, id, false end,
   }
   local r = H.run{ host = "shop.gr", vars = { cfm_bypass_ip = "1" }, lockdown = { ["shop.gr"] = true },
                    verdict = CHAL, waf_fake = fake }

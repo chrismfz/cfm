@@ -20,7 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **cfm-edge can decide on the WAF's hits itself** (`[webdetector] WAF_JUDGE = native`; needs the next cfm-edge, engine 21): what is refused, challenged, logged and banned
+  is by the same rules as before, in one call and without the Lua. Off by default. Where cfm-edge gives no verdict the Lua decides, and `edge_health`
+  `native-waf-judge` warns.
 
 ## 2026.12.30
 

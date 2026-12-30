@@ -784,7 +784,12 @@ was stopped while they waited); `failed` (could not be made: a bug); `away_at`, 
 Which hit counts, what it does and who is banned is the edge's Lua's to say (`check()` in `cfm_waf.lua`). cfm-edge has a judge that
 says the same (its `NATIVE-WAF-DECIDE.md`), and since 2026-12-30 the Lua asks it after each request that had a hit and compares
 (`cfm_waf_judge.lua`): every hit's rule, action, time, reason and place, the headline, what is logged of a rule, and whose count was
-needed. **The Lua's verdict is the one that counts**, and only the Lua counts logins.
+needed. By default **the Lua's verdict is the one that counts**, and only the Lua counts logins.
+
+With `[webdetector] WAF_JUDGE = native` cfm-edge decides alone (`by` says who does). The check then counts its verdicts (`decided`), and warns where it had none, or the
+judge fell over (`undecided`: the Lua decided there, or the strongest of the hits did), and where this cfm-edge is too old to decide (`older`: the Lua decides all of them, and
+nothing is compared). `kind=waf_judge_failed` in the edge's error log says why. `WAF_JUDGE = compare` is the way back, in 15
+seconds.
 
 - `verdicts`: `agree`, `differ`, `differ_at`, `failed` (not compared, though this cfm-edge can), `at` (the last count), and `what`: the
   field and the rule of the last difference (`order:404`, `head:301`).

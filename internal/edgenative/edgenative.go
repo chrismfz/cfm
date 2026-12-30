@@ -348,6 +348,8 @@ type Stats struct {
 // (cfm_waf_judge.lua). Agree is counted by 32 per worker. What names a field and the rule of the last difference.
 type JudgeSeen struct {
 	Off      string `json:"off,omitempty"` // why it compares nothing now: "WAF_JUDGE", "own_settings"
+	By       string `json:"by"`            // who decides: "lua", "native"
+	Decided  int64  `json:"decided"`       // by cfm-edge, counted by 256 per worker
 	Since    int64  `json:"since"`
 	At       int64  `json:"at"` // the last count
 	Agree    int64  `json:"agree"`
@@ -356,6 +358,10 @@ type JudgeSeen struct {
 	Failed   int64  `json:"failed"` // not compared, though this cfm-edge can
 	FailedAt int64  `json:"failed_at"`
 	What     string `json:"what"`
+	// with WAF_JUDGE = native
+	Older       bool  `json:"older,omitempty"` // this cfm-edge cannot decide: the Lua does
+	Undecided   int64 `json:"undecided"`       // it had no verdict, or its judge fell over
+	UndecidedAt int64 `json:"undecided_at"`
 }
 
 // Log is what cfm-edge did with the line of each request it sends the daemon (cfm-edge NATIVE-LOG.md), all workers
