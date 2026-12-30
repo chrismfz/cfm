@@ -92,13 +92,13 @@ local OPTS = {
     if type(val.panel_fp_policy_mode) == "string" then
       out.panel_fp_policy_mode = val.panel_fp_policy_mode
     end
-    -- Post-clearance nav-cadence shadow (cfm_pcw, B2). Default TRUE (nil on an
-    -- older daemon's file → on), off only when explicitly published false — same
-    -- fail-safe idiom as clearance_refresh.
     -- [webdetector] WAF_JUDGE: "lua" compares nothing with cfm-edge's judge (cfm_waf_judge.lua)
     if type(val.waf_judge) == "string" then
       out.waf_judge = val.waf_judge
     end
+    -- Post-clearance nav-cadence shadow (cfm_pcw, B2). Default TRUE (nil on an
+    -- older daemon's file → on), off only when explicitly published false — same
+    -- fail-safe idiom as clearance_refresh.
     out.post_clearance_cadence = (val.post_clearance_cadence ~= false)
     -- Fingerprint-policy edge gate (Step 0c). Fail-safe default TRUE like the
     -- other booleans: an older daemon's file simply lacks the field and the
