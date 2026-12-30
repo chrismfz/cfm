@@ -319,6 +319,15 @@ do
   check(hits(CHANCE, media({ "a.jpg" })) == "" and hits(CHANCE, media({ "a.jpg", "b.WEBP" })) == "", "media files")
   check(hits(CHANCE, media({ "a.jpg" }, function(c) c.raw_uri = "/blog/wp-admin/async-upload.php?x" end)) == "", "in a directory")
   check(hits(DEEP, media({ "a.jpg" })) ~= "", "media files with code")
+  local AU = "/wp-admin/async-upload.php"
+  for _, u in ipairs({ AU .. "?rest_route=/x/v1/up", "/blog" .. AU .. "?a=b&rest.route=x", AU .. "/x.php", AU .. "x", "/a/b/c" .. AU, "/a~b" .. AU }) do
+    check(hits(CHANCE, media({ "a.jpg" }, function(c) c.raw_uri = u end)) ~= "", "not WordPress's page: " .. u)
+  end
+  local function field(c, from, to) c.body = c.body:gsub('name="' .. from .. '"; filename', 'name="' .. to .. '"; filename'); return c end
+  check(hits(CHANCE, field(media({ "a.jpg" }), "async%-upload", "file")) ~= "", "the other page's field")
+  check(hits(CHANCE, field(media({ "a.jpg" }), "async%-upload", "async-upload[]")) ~= "", "an array of files")
+  check(hits(CHANCE, media({ "a.jpg" }, function(c) c.body = c.body:gsub("%-%-b%-%-", '--b\r\nContent-Disposition: form-data; name="rest_route"\r\n\r\n/x\r\n--b--') end)) ~= "", "another route in the form")
+  check(hits(CHANCE, media({ "a.jpg" }, function(c) c.body = c.body:gsub('name="async%-upload"; ', "") end)) ~= "", "a file with no field")
   for what, c in pairs({
     ["another extension"] = media({ "a.php" }), ["a file in another field"] = media({ "a.jpg", "b.jpg" }, "g"), ["none"] = media({ "a" }), ["one of two"] = media({ "a.jpg", "b.xyz" }), ["no file"] = media({}),
     ["no login"] = media({ "a.jpg" }, function(c) c.headers["cookie"] = nil end),
@@ -338,7 +347,7 @@ do
     return c
   end
   local SIDE, DIRS = "/wp-json/wp/v2/media/2059/sideload", "/one/two_wp"
-  for _, u in ipairs({ SIDE, SIDE .. "?_locale=user", DIRS .. SIDE .. "?_locale=user", "/wp-json/wp/v2/media", "/a/b/c-d/wp-json/wp/v2/media?_locale=user&_fields=id,link" }) do
+  for _, u in ipairs({ SIDE, SIDE .. "?_locale=user", DIRS .. SIDE .. "?_locale=user", "/wp-json/wp/v2/media", "/a/c-d/wp-json/wp/v2/media?_locale=user&_fields=id,link" }) do
     check(hits(CHANCE, rest(u)) == "", "WordPress REST, " .. u)
     check(hits(DEEP, rest(u)) ~= "", "WordPress REST with code, " .. u)
   end
@@ -346,7 +355,7 @@ do
   check(hits(CHANCE, rest(SIDE, nil, nil, { "image_size[0]", "image_size[1]" })) == "", "several sizes")
   check(hits(CHANCE, rest(SIDE, function(c) c.body = c.body:gsub("\r\n%-%-.*$", ("y"):rep(40)) end)) == "", "a file longer than what is read")
   for _, u in ipairs({ "/wp-json/wp/v2/media/2059", "/wp-json/wp/v2/media/2059/sideload/", "/wp-json/wp/v2/media/2059/finalize", "/wp-json/wp/v2/media/2059/edit", "/wp-json/wp/v2/media/", "/wp-json/wp/v2/media//sideload", "/wp-json/wp/v2/media/a/sideload", "/wp-json/wp/v2/mediax",
-    "/wp-json/x/v1/media", "/x.php" .. SIDE, "/index.php" .. SIDE, "/a/b/c/d" .. SIDE, "/" .. SIDE, "/a/.." .. SIDE, "/%61" .. SIDE, "/wp-json/wp/v2/media/%32/sideload",
+    "/wp-json/x/v1/media", "/x.php" .. SIDE, "/index.php" .. SIDE, "/a/b/c" .. SIDE, "/wp-x/y.php" .. SIDE, "/wp-x" .. SIDE .. "x", "/" .. SIDE, "/a/.." .. SIDE, "/%61" .. SIDE, "/wp-json/wp/v2/media/%32/sideload",
     SIDE .. "?rest_route=/x/v1/up", SIDE .. "?_locale=user&rest_route=x", SIDE .. "?rest.route=x", SIDE .. "?rest+route=x", SIDE .. "?rest%5Froute=x",
     SIDE .. "?rest[route=x", SIDE .. "?rest_route[]=x", SIDE .. "?REST_ROUTE=x", SIDE .. "?a=b&%72est.route=x" }) do
     check(hits(CHANCE, rest(u)) ~= "", "not WordPress's REST route: " .. u)
@@ -359,6 +368,9 @@ do
     ["no login"] = rest(SIDE, function(c) c.headers["cookie"] = "wordpress_test_cookie=1" end),
     ["a file in another field"] = rest(SIDE, "g", { "a.webp", "b.webp" }),
     ["a text field of that name"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="up"') end, nil, { "file" }),
+    ["the other page's field"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="async-upload"') end),
+    ["an array of files"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="file[]"') end),
+    ["first a file elsewhere"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="up"', 1) end, { "a.webp", "b.webp" }),
     ["another case"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="FILE"') end),
     ["a nonce and more"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = "0a1b2c3d4e, x" end),
     ["more and a nonce"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = "x 0a1b2c3d4e" end), ["no nonce"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = nil end),
