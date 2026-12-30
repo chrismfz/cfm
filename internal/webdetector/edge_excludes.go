@@ -64,10 +64,13 @@ func EdgeWAFExcludesFile() (f EdgeWAFExcludes, err error) {
 	return f, err
 }
 
-// edgeExcludesSeqOf is the content number of the file when it has just this list, else 0.
+// edgeExcludesSeqOf is the content number of the file when it has just this list, else 0. It never waits: the edge's
+// Lua decides by the answer that this goes with, and a write to a slow disk may hold the lock.
 func edgeExcludesSeqOf(entries []excludeEntry) uint64 {
 	rows, _ := edgeExcludesRows(entries)
-	edgeExcludes.mu.Lock()
+	if !edgeExcludes.mu.TryLock() {
+		return 0
+	}
 	defer edgeExcludes.mu.Unlock()
 	if !bytes.Equal(rows, edgeExcludes.rows) {
 		return 0

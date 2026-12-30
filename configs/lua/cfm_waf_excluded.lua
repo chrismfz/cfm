@@ -41,8 +41,9 @@ local function start()
 end
 
 -- What is excluded for a request: skip_all, skip_ids ({ [<id>] = true }, nil: none), critical_only, as
--- cfm_waf_excl.skip_for has them, and the content number of the list it is from. nil: cfm-edge did not say. ours: ip is the request's own client, and
--- cfm-edge's country and network decide here. Nothing of the answer is cfm-edge's memory.
+-- cfm_waf_excl.skip_for has them, and the content number of the list it is from. nil: cfm-edge did not say. ours:
+-- ip is the request's own client, and cfm-edge's country and network decide here. Nothing of the answer is
+-- cfm-edge's memory.
 function _M.ask(host, uri, ours)
   if C == nil then start() end
   if not C or type(host) ~= "string" or type(uri) ~= "string" then return nil end

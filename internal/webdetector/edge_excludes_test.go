@@ -319,6 +319,9 @@ func TestEdgeExcludes_ThroughTheEngine(t *testing.T) {
 		return call(e.nginxBridge.handleWAFExcludes, r)
 	}
 	expect("its number", 200, fmt.Sprintf(`"seq":%d`, seq))(ask())
+	edgeExcludes.mu.Lock() // a write that hangs
+	expect("the list while it is written", 200, `"seq":0`)(ask())
+	edgeExcludes.mu.Unlock()
 	expect("another", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=b.gr")))
 	expect("a list that is not in the file yet", 200, `"seq":0`)(ask())
 	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now())
