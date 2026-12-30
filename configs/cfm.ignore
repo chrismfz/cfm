@@ -1,3 +1,9 @@
+# Addresses and networks this node never bans, and never challenges per IP, on
+# its own. No port is opened to them, and the WAF, the block lists and a manual
+# ban still apply (docs/ignore-list.md). One per line, e.g.
+#   203.0.113.7            # the shop's office
+#   198.51.100.0/24 until=2027-06-30T00:00:00Z
+# Every port open instead: cfm.allow.
 1.1.1.1
 8.8.8.8
 

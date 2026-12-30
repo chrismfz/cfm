@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"net/netip"
 	"testing"
+	"time"
 )
 
-// A NOBAN feed names its addresses, and is neither an allow (it must not
+// An IGNORE feed names its addresses, and is neither an allow (it must not
 // cancel a block, a CHALLENGE list or open anything) nor a block source.
 func TestNoBanFeed(t *testing.T) {
 	ResetForTest()
@@ -23,10 +24,10 @@ func TestNoBanFeed(t *testing.T) {
 		}
 	}
 	if a := Allows("192.0.2.10"); a != nil {
-		t.Errorf("a NOBAN feed is an allow source: %v", a)
+		t.Errorf("an IGNORE feed is an allow source: %v", a)
 	}
 	if v := Check("192.0.2.10"); v.Listed() {
-		t.Errorf("a NOBAN feed is a block source: %+v", v)
+		t.Errorf("an IGNORE feed is a block source: %+v", v)
 	}
 
 	// Another list still applies to it.
@@ -69,5 +70,27 @@ func TestNoBanOverlaps(t *testing.T) {
 		if got := NoBanOverlaps(netip.MustParsePrefix(p)); got != want {
 			t.Errorf("NoBanOverlaps(%s) = %v, want %v", p, got, want)
 		}
+	}
+}
+
+// A cfm.ignore entry leaves when its time ends, without another save.
+func TestIgnoreFileEntryEnds(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	at := time.Unix(1_800_000_000, 0)
+	setClock(func() time.Time { return at })
+	SetIgnoreFile([]IgnoreEntry{{Elem: "192.0.2.1", Until: at.Add(time.Minute)}, {Elem: "192.0.2.2"}})
+	refreshIgnoreFile()
+	if NoBan("192.0.2.1") == nil || NoBan("192.0.2.2") == nil {
+		t.Fatal("not in force")
+	}
+	at = at.Add(time.Minute)
+	refreshIgnoreFile()
+	if NoBan("192.0.2.1") != nil || NoBan("192.0.2.2") == nil {
+		t.Fatalf("after its end: %v %v", NoBan("192.0.2.1"), NoBan("192.0.2.2"))
+	}
+	SetIgnoreFile(nil)
+	if NoBan("192.0.2.2") != nil {
+		t.Fatal("an emptied file still answers")
 	}
 }

@@ -87,7 +87,7 @@ func makeSearchHandler(be firewall.Backend, cfgDir string) http.HandlerFunc {
 			"skipped":     res.Skipped,
 			"duration_ms": time.Since(start).Milliseconds(),
 		}
-		// Not a location: a NOBAN feed blocks nothing and opens nothing. It
+		// Not a location: the ignore list blocks nothing and opens nothing. It
 		// is in this daemon's memory only, so `cfm search` cannot show it.
 		if l := proxyipfilter.NoBan(arg); len(l) > 0 {
 			out["no_ban"] = l

@@ -14,7 +14,8 @@ import (
 // feeds themselves (SetFeed), which also names the list, and the ban sets
 // (banSets) from the edge ban reconcile's read (SetLocalBans). Left out on
 // purpose: self_v4/v6 (the node's own addresses, never a proxied visitor),
-// ignore_v4* (detector state, no rule drops or accepts on it), ps_pairs_*,
+// ignore_v4* (no rule drops or accepts on them; cfm.ignore itself comes through
+// SetIgnoreFile), ps_pairs_*,
 // th_*, throttled_* (rate state, not a verdict on the address).
 var localSets = []struct {
 	set   string
@@ -137,6 +138,7 @@ func StartLocalRefresh(ctx context.Context, list func(set string) ([]string, err
 			setLocal(ls.set, ls.allow, elems)
 		}
 		publishBans()
+		refreshIgnoreFile()
 		pruneForgotten()
 	}
 	go func() {

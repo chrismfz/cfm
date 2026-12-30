@@ -16,8 +16,8 @@ import (
 	"cfm/internal/proxyipfilter"
 )
 
-// The last good copy of each NOBAN feed, on disk. An ALLOW feed's addresses
-// survive a daemon restart in nft; a NOBAN feed lives in memory only, and an
+// The last good copy of each IGNORE feed, on disk. An ALLOW feed's addresses
+// survive a daemon restart in nft; an IGNORE feed lives in memory only, and an
 // empty one protects nobody: with cfm-web unreachable at the restart, the
 // customers and monitors on it could be banned until a later fetch works
 // (the next try is one interval away).
@@ -35,7 +35,7 @@ type noBanCopy struct {
 	V6      []string  `json:"v6"`
 }
 
-// SetNoBanDir sets where the NOBAN feeds' copies are kept. Call before Start.
+// SetNoBanDir sets where the IGNORE feeds' copies are kept. Call before Start.
 func (m *Manager) SetNoBanDir(dir string) {
 	m.mu.Lock()
 	m.noBanDir = dir
@@ -69,7 +69,7 @@ func (m *Manager) saveNoBanLocked(f Feed, res *FetchResult) {
 		}
 	}
 	if err != nil {
-		logging.Logf("[feeds] NOBAN feed=%s: its copy was not saved: %v", f.Name, err)
+		logging.Logf("[feeds] IGNORE feed=%s: its copy was not saved: %v", f.Name, err)
 	}
 }
 
@@ -84,20 +84,20 @@ func readNoBan(dir string, f Feed) (noBanCopy, bool) {
 		err = json.Unmarshal(b, &c)
 	}
 	if err != nil {
-		logging.Logf("[feeds] NOBAN feed=%s: its copy is unreadable: %v", f.Name, err)
+		logging.Logf("[feeds] IGNORE feed=%s: its copy is unreadable: %v", f.Name, err)
 		return c, false
 	}
 	return c, c.Name == f.Name && c.URLHash == sha256Hex(f.URL)
 }
 
-// PreloadNoBan publishes the saved copies of the configured NOBAN feeds, and
+// PreloadNoBan publishes the saved copies of the configured IGNORE feeds, and
 // removes the copies of feeds no longer configured (a line removed while the
 // daemon was down). For the start, before the detectors: the feeds' own first
 // fetch comes after them.
 func PreloadNoBan(dir string, feeds []Feed) {
 	keep := map[string]bool{}
 	for _, f := range feeds {
-		if f.Type != TypeNoBan {
+		if f.Type != TypeIgnore {
 			continue
 		}
 		keep[noBanPath(dir, f.Name)] = true
@@ -131,28 +131,24 @@ func (m *Manager) loadNoBan(ctx context.Context, r *runner) {
 	if cur, ok := m.runs[r.feed.Name]; ok && cur == r && ctx.Err() == nil {
 		prep.Publish()
 		r.noBanN = len(c.V4) + len(c.V6)
-		logging.Logf("[feeds] NOBAN feed=%s: %d addresses from the copy of %s, until the first fetch", r.feed.Name, r.noBanN, c.SavedAt.Format(time.RFC3339))
+		logging.Logf("[feeds] IGNORE feed=%s: %d addresses from the copy of %s, until the first fetch", r.feed.Name, r.noBanN, c.SavedAt.Format(time.RFC3339))
 	}
 }
 
-// The widest network a NOBAN feed may list. A 0.0.0.0/0 line would end every
-// automatic ban on every node that pulls the list.
-const noBanMinBits4, noBanMinBits6 = 8, 16
-
-// dropWide removes the networks wider than that from res, and says so.
+// dropWide removes the networks too wide for the ignore list from res, and says so.
 func dropWide(name string, res *FetchResult) {
-	drop := func(in []string, min int) []string {
+	drop := func(in []string) []string {
 		var out []string
 		for _, s := range in {
-			if p, err := netip.ParsePrefix(s); err == nil && p.Bits() < min {
-				logging.Logf("[feeds] NOBAN feed=%s: %s is wider than /%d: skipped", name, s, min)
+			if p, err := netip.ParsePrefix(s); err == nil && proxyipfilter.IgnoreTooWide(p) {
+				logging.Logf("[feeds] IGNORE feed=%s: %s is wider than /%d (IPv6: /%d): skipped", name, s, proxyipfilter.IgnoreMinBits4, proxyipfilter.IgnoreMinBits6)
 				continue
 			}
 			out = append(out, s)
 		}
 		return out
 	}
-	res.V4, res.V6 = drop(res.V4, noBanMinBits4), drop(res.V6, noBanMinBits6)
+	res.V4, res.V6 = drop(res.V4), drop(res.V6)
 }
 
 // dropNoBanLocked removes the copy of a feed the configuration dropped.

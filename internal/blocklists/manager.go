@@ -39,7 +39,7 @@ type Manager struct {
 	client  *http.Client
 	applier Applier
 	auth    APIAuth // cfm-web credential for feeds on the API_URL origin; guarded by mu
-	// noBanDir holds the NOBAN feeds' last good copies (noban_store.go); ""
+	// noBanDir holds the IGNORE feeds' last good copies (noban_store.go); ""
 	// keeps none. Set before Start.
 	noBanDir  string
 	latePrune func(active []string) error // see SetLatePrune
@@ -82,7 +82,7 @@ type runner struct {
 	// synchronization, as the fetch goroutine writes them lock-free.
 	lastHash  [32]byte
 	haveHash  bool
-	noBanN    int // a NOBAN feed: how many entries are in force
+	noBanN    int // an IGNORE feed: how many entries are in force
 	lastApply time.Time
 }
 
@@ -162,7 +162,7 @@ func (m *Manager) Reload(feeds []Feed) {
 
 	// Stop removed runners, and a runner whose feed changed type to or from
 	// one outside nft (TOR|BLOCK edited to TOR|CHALLENGE, MYALLOW|ALLOW to
-	// MYALLOW|NOBAN, or back): an in-place edit
+	// MYALLOW|IGNORE, or back): an in-place edit
 	// otherwise keeps the running runner, and with it the old type, until a
 	// restart (see feedResyncInterval's NOTE); here that would go on writing
 	// the nft block sets the prune below removes. A fetch of the old runner
@@ -173,7 +173,7 @@ func (m *Manager) Reload(feeds []Feed) {
 		if !ok || nf.Type != r.feed.Type && (!nf.Type.InNFT() || !r.feed.Type.InNFT()) {
 			m.stopOneLocked(name)
 			proxyipfilter.DropFeed(name)
-			if r.feed.Type == TypeNoBan {
+			if r.feed.Type == TypeIgnore {
 				m.dropNoBanLocked(name)
 			}
 		}
@@ -217,10 +217,10 @@ func (m *Manager) startOneLocked(name string) {
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		// A NOBAN feed answers from its last good copy until that fetch: with
+		// An IGNORE feed answers from its last good copy until that fetch: with
 		// cfm-web unreachable at a restart, the listed addresses would
 		// otherwise be bannable until a later fetch works.
-		if r.feed.Type == TypeNoBan {
+		if r.feed.Type == TypeIgnore {
 			m.loadNoBan(ctx, r)
 		}
 		// Immediate fetch στην αρχή
@@ -268,14 +268,14 @@ func (m *Manager) fetchOnce(ctx context.Context, r *runner) {
 		}
 	}
 	err = redactErr(err, r.feed.URL)
-	if err == nil && res != nil && r.feed.Type == TypeNoBan {
+	if err == nil && res != nil && r.feed.Type == TypeIgnore {
 		dropWide(r.feed.Name, res)
 		// An empty answer (a maintenance page, a 204) is no order to forget
 		// everyone: the list in force and its copy stay. To retire the list,
 		// remove its line.
 		if len(res.V4)+len(res.V6) == 0 && r.noBanN > 0 {
 			err = fmt.Errorf("the answer lists no address; the %d of the last good one stay in force", r.noBanN)
-			logging.Logf("[feeds] NOBAN feed=%s: %v", r.feed.Name, err)
+			logging.Logf("[feeds] IGNORE feed=%s: %v", r.feed.Name, err)
 		}
 	}
 	m.mu.Lock()
@@ -308,7 +308,7 @@ func (m *Manager) fetchOnce(ctx context.Context, r *runner) {
 		return
 	}
 
-	// A CHALLENGE or NOBAN feed never reaches nft: it lives only in the
+	// A CHALLENGE or IGNORE feed never reaches nft: it lives only in the
 	// daemon's memory, below.
 	if r.feed.Type.InNFT() {
 		err := m.applier.ApplyFeed(ctx, r.feed, res)
@@ -336,7 +336,7 @@ func (m *Manager) fetchOnce(ctx context.Context, r *runner) {
 	switch r.feed.Type {
 	case TypeChallenge:
 		prep = proxyipfilter.PrepareChallengeFeed(r.feed.Name, res.V4, res.V6)
-	case TypeNoBan:
+	case TypeIgnore:
 		prep = proxyipfilter.PrepareNoBanFeed(r.feed.Name, res.V4, res.V6)
 	default:
 		prep = proxyipfilter.PrepareFeed(r.feed.Name, r.feed.Type == TypeAllow, res.V4, res.V6)
@@ -344,7 +344,7 @@ func (m *Manager) fetchOnce(ctx context.Context, r *runner) {
 	m.mu.Lock()
 	if cur, ok := m.runs[r.feed.Name]; ok && cur == r && ctx.Err() == nil {
 		prep.Publish()
-		if r.feed.Type == TypeNoBan {
+		if r.feed.Type == TypeIgnore {
 			r.noBanN = len(res.V4) + len(res.V6)
 			m.saveNoBanLocked(r.feed, res)
 		}
@@ -364,7 +364,7 @@ func (m *Manager) SetLatePrune(prune func(active []string) error) {
 
 // pruneAfterLateApply undoes an nft write that ended after its runner was
 // stopped (the applier ignores ctx), when Reload's own prune may be over: an
-// ALLOW feed turned into NOBAN would otherwise keep every port open to its
+// ALLOW feed turned into IGNORE would otherwise keep every port open to its
 // addresses until the next reload. Under m.mu, so no feed is added meanwhile.
 func (m *Manager) pruneAfterLateApply() {
 	m.mu.Lock()
@@ -384,7 +384,7 @@ func (m *Manager) pruneAfterLateApply() {
 // NFTFeedNames is the names of the feeds that have nft sets (ListType.InNFT).
 // The nft prune keeps the sets of exactly these, so a feed turned from BLOCK
 // into CHALLENGE loses its old block sets (left in place, they would go on
-// dropping every listed client), and one turned from ALLOW into NOBAN its
+// dropping every listed client), and one turned from ALLOW into IGNORE its
 // allow sets (they would keep every port open to it).
 func NFTFeedNames(feeds []Feed) []string {
 	out := make([]string, 0, len(feeds))

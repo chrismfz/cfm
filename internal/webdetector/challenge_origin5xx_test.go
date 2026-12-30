@@ -573,7 +573,7 @@ func TestChallengePaths_SampleStatusUncounted(t *testing.T) {
 	}
 }
 
-// A NOBAN feed exempts from the per-IP triggers as an allow source does, and a
+// The ignore list exempts from the per-IP triggers as an allow source does, and a
 // lockdown withdraws it the same way.
 func TestChallengeSkipNoBanFeed(t *testing.T) {
 	proxyipfilter.ResetForTest()
