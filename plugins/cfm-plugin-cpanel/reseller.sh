@@ -16,7 +16,7 @@ case "${1:-}" in
     on)
         if ! grep -q "'whm-reseller'" "$LIB" 2>/dev/null; then
             echo "The installed CFM plugin is missing or older than this script." >&2
-            echo "Install it first: $SRC/install.sh (or upgrade cfm, which refreshes it)." >&2
+            echo "Install it first: bash $SRC/install.sh (or upgrade cfm, which refreshes it)." >&2
             exit 1
         fi
         install -m 0755 "$SRC/lib/cfm_whm_reseller.cgi" "$CGI"
@@ -27,6 +27,9 @@ case "${1:-}" in
             exit 1
         fi
         echo "CFM for resellers is on: WHM > Plugins > CFM Security (needs the list-accts privilege)."
+        echo "It opens only where WHM is opened at this server's own name, https://$(hostname -f):2087."
+        echo "Check that https://$(hostname -f)/~ACCOUNT/ serves no account's files: a page there could"
+        echo "use the reseller's open CFM. If it does, turn this off until that is closed."
         ;;
     off)
         if [ -f "$CONF" ]; then

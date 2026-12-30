@@ -133,7 +133,7 @@ export const challengeAccessMixin = {
       const vars = caRecipeVarsDefaults(caRecipe(key), { vhosts: seedVhost });
       // A scoped token can never target "*" (a recipe's static default): force
       // its own vhosts over the default so the create is in-scope, not a 403.
-      if (this.isScoped && this.allowedVhosts.length) vars.vhosts = this.vhostPrefill;
+      if (this.isScoped && this.allowedVhosts.length) vars.vhosts = this.isReseller ? this.caVhostFilter : this.vhostPrefill;
       this.caRecipeVars = vars;
     },
     async createCARecipe() {

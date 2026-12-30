@@ -735,8 +735,8 @@ func (e *Engine) handleChallengeVhostActive(w http.ResponseWriter, r *http.Reque
 	rows := []map[string]interface{}{}
 	for _, h := range scopeMapToHosts(scope) {
 		host := normalizeHost(h)
-		if host == "" || strings.ContainsAny(host, "*?[]") {
-			continue // a glob names no one vhost
+		if host == "" {
+			continue
 		}
 		st := e.vhostChallengeStatus(host)
 		if st["manual_active"] == true || st["auto_active"] == true || st["state"] == "under_attack" {

@@ -225,6 +225,27 @@ func (s *TokenStore) List() []TokenInfo {
 	return out
 }
 
+// trimLabel drops the oldest viewer tokens with this label until keep are left.
+// The caller's Issue saves the file.
+func (s *TokenStore) trimLabel(label string, keep int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var have []*ScopedToken
+	for _, st := range s.tokens {
+		if st.Label == label && st.Role != "admin" {
+			have = append(have, st)
+		}
+	}
+	if len(have) <= keep {
+		return
+	}
+	sort.Slice(have, func(i, j int) bool { return have[i].CreatedAt.After(have[j].CreatedAt) })
+	for _, st := range have[keep:] {
+		delete(s.byID, st.ID)
+		delete(s.tokens, st.Token)
+	}
+}
+
 // PurgeExpired removes all expired tokens from the store.
 func (s *TokenStore) PurgeExpired() int {
 	now := time.Now()
@@ -383,6 +404,9 @@ type tokenIssueRequest struct {
 	Role      string   `json:"role"`
 	TTL       string   `json:"ttl"`   // Go duration string, e.g. "2h", "8760h"
 	Label     string   `json:"label"` // human-readable name
+	// MaxLive > 0 keeps the label's newest MaxLive tokens, this one included,
+	// and drops the older. The panel broker sets it: every page load mints one.
+	MaxLive int `json:"max_live"`
 }
 
 type tokenIssueResponse struct {
@@ -432,6 +456,9 @@ func RegisterTokenEndpoint(m *http.ServeMux, store *TokenStore) {
 			w.Header().Set("Content-Type", "application/json")
 			http.Error(w, `{"error":"vhosts is required"}`, http.StatusBadRequest)
 			return
+		}
+		if req.MaxLive > 0 && req.Label != "" {
+			store.trimLabel(req.Label, req.MaxLive-1)
 		}
 		st := store.Issue(req.Vhosts, req.DBUsers, req.Databases, req.Role, req.Label, ttl)
 		if st == nil {

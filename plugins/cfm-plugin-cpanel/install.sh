@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
 echo "[+] Installing CFM plugin"
 echo "    Requires: local auth broker socket /var/run/cfm-auth.sock"

@@ -49,6 +49,8 @@ var (
 	// resellerAppConfig is there while the reseller page is on: reseller.sh
 	// writes and removes it, in a directory only root can write.
 	resellerAppConfig = "/var/cpanel/apps/cfm_whm_reseller.conf"
+
+	serverHostname = os.Hostname
 )
 
 type issueReq struct {
@@ -75,6 +77,10 @@ type cpanelUserInfo struct {
 	DBUsers   []string `json:"db_users"`
 	Databases []string `json:"databases"`
 }
+
+// maxLiveTokens is how many of a user's 4 h tokens stay valid. Every page load
+// mints one: a reload in a loop would otherwise fill the daemon's memory.
+const maxLiveTokens = 10
 
 var replay sync.Map
 
@@ -276,6 +282,7 @@ func mintScopedViewerToken(userName, label, assertion string) (cpanelUserInfo, s
 		"role":      "viewer",
 		"ttl":       "4h",
 		"label":     label,
+		"max_live":  maxLiveTokens,
 	}
 	var out struct {
 		Token string `json:"token"`
@@ -457,6 +464,12 @@ func validateCpanelRequest(req issueReq, now time.Time) (string, string, map[str
 		if _, err := os.Stat(resellerAppConfig); err != nil {
 			return "", "reseller_off", nil
 		}
+		// The page and its cookie live on the host WHM was opened at. On a
+		// customer's domain that is the customer's own site, whose scripts
+		// could then use a token over every account of the reseller.
+		if name, err := serverHostname(); err != nil || name == "" || sanitizeHost(req.RequestHost) != strings.ToLower(name) {
+			return "", "reseller_host", nil
+		}
 	default:
 		return "", "panel_unsupported", nil
 	}
@@ -564,7 +577,7 @@ func validateSessionFile(userName, sid, cpsess, requireApp string) (bool, map[st
 		entry["parse_mode"] = parseMode
 		rowUserMatched := row.user == "" || strings.EqualFold(row.user, userName)
 		tokenMatched := row.token == cpsess
-		appMatched := requireApp == "" || row.app == requireApp
+		appMatched := requireApp == "" || (row.app == requireApp && !row.unauthed)
 		if tokenMatched {
 			tokenMatches++
 		}
@@ -723,9 +736,10 @@ func buildSessionCandidatePaths(userName string, baseDirs []string, maxFiles int
 
 // sessionRecord is what the broker reads of a cPanel session file.
 type sessionRecord struct {
-	user  string
-	token string // cp_security_token
-	app   string // the service that was logged in to (cpaneld, whostmgrd, …), "" when unclear
+	user     string
+	token    string // cp_security_token
+	unauthed bool   // needs_auth: the login is not finished
+	app      string // the service that was logged in to (cpaneld, whostmgrd, …), "" when unclear
 }
 
 func parseSessionRecord(raw []byte) (sessionRecord, string, error) {
@@ -733,12 +747,15 @@ func parseSessionRecord(raw []byte) (sessionRecord, string, error) {
 		User            string `json:"user"`
 		CPSecurityToken string `json:"cp_security_token"`
 		Origin          string `json:"origin_as_string"`
+		NeedsAuth       any    `json:"needs_auth"`
 	}
 	if err := json.Unmarshal(raw, &row); err == nil {
 		return sessionRecord{
 			user:  strings.TrimSpace(row.User),
 			token: strings.TrimSpace(row.CPSecurityToken),
 			app:   sessionOriginApp(row.Origin),
+
+			unauthed: row.NeedsAuth != nil,
 		}, "json", nil
 	}
 
@@ -760,6 +777,8 @@ func parseSessionRecord(raw []byte) (sessionRecord, string, error) {
 			rec.user = value
 		case "cp_security_token":
 			rec.token = value
+		case "needs_auth":
+			rec.unauthed = true
 		case "origin_as_string":
 			origins++
 			rec.app = sessionOriginApp(value)

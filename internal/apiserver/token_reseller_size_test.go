@@ -28,3 +28,33 @@ func TestTokenIssueTakesAResellersHostList(t *testing.T) {
 		}
 	}
 }
+
+// Every page load mints a token: a reload in a loop must not pile them up. Only
+// the caller's own label is trimmed, and only when max_live asks for it.
+func TestTokenIssueKeepsTheNewestOfALabel(t *testing.T) {
+	_, h := newScopeTestServer(t)
+	mint := func(label string, maxLive int) string {
+		body, _ := json.Marshal(map[string]any{"vhosts": []string{"a.gr"}, "ttl": "4h", "label": label, "max_live": maxLive})
+		var out tokenIssueResponse
+		_ = json.Unmarshal(doAuthReq(h, http.MethodPost, "/api/v1/auth/token", "admin-secret", body, false).Body.Bytes(), &out)
+		return out.Token
+	}
+	alive := func(tok string) bool {
+		return doAuthReq(h, http.MethodGet, "/api/v1/challenge/vhost?host=a.gr", tok, nil, false).Code == http.StatusNotFound
+	}
+	other, manual := mint("whm-reseller:sam", 3), []string{mint("deploy", 0), mint("deploy", 0)}
+	var toks []string
+	for range 5 {
+		toks = append(toks, mint("whm-reseller:rita", 3))
+	}
+	for i, tok := range toks {
+		if got, want := alive(tok), i >= 2; got != want {
+			t.Errorf("token %d of 5: alive=%v, want %v", i+1, got, want)
+		}
+	}
+	for _, tok := range append(manual, other) {
+		if !alive(tok) {
+			t.Error("another label's token was dropped")
+		}
+	}
+}

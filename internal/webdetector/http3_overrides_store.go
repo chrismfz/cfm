@@ -116,7 +116,7 @@ func (s *http3OverrideStore) Add(host string, scope map[string]struct{}) bool {
 	if !ok {
 		return false
 	}
-	scopeHosts := scopeMapToHosts(scope)
+	scopeHosts := scopeHostsForValue(h, scopeMapToHosts(scope))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.entries[h]; exists {

@@ -31,6 +31,22 @@ func TestFormatExcludeChange(t *testing.T) {
 			ok:      false,
 			want:    `[exclude] action=remove kind=waf type=path value="/wp-json/foo" scope=a.gr,b.gr rule_ids=402,305 result=noop`,
 		},
+		{
+			// The sites a path entry names are the record of what it covered.
+			name: "path, every site named",
+			kind: "challenge", action: "remove", typ: "path", value: "/cb",
+			scope: scopeSet("a.gr", "b.gr", "c.gr", "d.gr", "e.gr", "f.gr"),
+			ok:    true,
+			want:  `[exclude] action=remove kind=challenge type=path value="/cb" scope=a.gr,b.gr,c.gr,d.gr,e.gr,f.gr rule_ids=all result=ok`,
+		},
+		{
+			// A host entry is on its value; the scope is the writer's whole token.
+			name: "host, a token over many sites",
+			kind: "waf", action: "add", typ: "host", value: "b.gr",
+			scope: scopeSet("a.gr", "b.gr", "c.gr", "d.gr", "e.gr", "f.gr"),
+			ok:    true,
+			want:  `[exclude] action=add kind=waf type=host value="b.gr" scope=a.gr,b.gr,c.gr,d.gr,e.gr,…(+1) rule_ids=all result=ok`,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

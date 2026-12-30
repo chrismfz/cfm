@@ -93,6 +93,8 @@ As the reseller in WHM, open Plugins > CFM Security:
 - `tokens/me` is `scoped:true`, and its `vhosts` hold a domain of each of their
   accounts, and none of an account of root's or another reseller's;
 - sections 2 and 4 hold as for a cPanel user;
+- at a customer's domain (`https://<customer>:2087`) it refuses and names the
+  server's address; `https://<server>/~<account>/<a file of theirs>` is a 404;
 - the same user's **cPanel** CFM still shows their own account only;
 - root sees the entry too and is sent to the CFM Admin page.
 

@@ -37,7 +37,9 @@ func resellerOn(t *testing.T) {
 	t.Helper()
 	old := resellerAppConfig
 	resellerAppConfig = filepath.Join(t.TempDir(), "cfm_whm_reseller.conf")
-	t.Cleanup(func() { resellerAppConfig = old })
+	oldName := serverHostname
+	serverHostname = func() (string, error) { return "Srv.host.gr", nil }
+	t.Cleanup(func() { resellerAppConfig, serverHostname = old, oldName })
 	if err := os.WriteFile(resellerAppConfig, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ var nonceSeq int
 func issue(panel, user string) issueReq {
 	nonceSeq++
 	return issueReq{Panel: panel, User: user, CPSess: testCPSess, TS: time.Now().Unix(),
-		Nonce: fmt.Sprintf("n-%d-%d", time.Now().UnixNano(), nonceSeq)}
+		Nonce: fmt.Sprintf("n-%d-%d", time.Now().UnixNano(), nonceSeq), RequestHost: "srv.host.gr:2087"}
 }
 
 // A reseller's token covers other people's accounts: only a login to WHM opens
@@ -78,6 +80,8 @@ func TestWHMPanelTakesOnlyAWHMSession(t *testing.T) {
 		{"two apps in one origin", rawSession("rita", testCPSess, "cpaneld,app=whostmgrd"), false, true},
 		{"two origin lines", rawSession("rita", testCPSess, "cpaneld") + "origin_as_string=app=whostmgrd\n", false, true},
 		{"app only in another key", "user=rita\ncp_security_token=" + testCPSess + "\ncreator=app=whostmgrd\n", false, true},
+		{"login not finished, raw", rawSession("rita", testCPSess, "whostmgrd") + "needs_auth=1\n", false, true},
+		{"login not finished, json", strings.TrimSuffix(jsonSession("whostmgrd"), "}") + `,"needs_auth":"1"}`, false, true},
 		{"another security token", rawSession("rita", "/cpsess0000000000", "whostmgrd"), false, false},
 		{"another user's session", rawSession("sam", testCPSess, "whostmgrd"), false, false},
 	} {
@@ -90,6 +94,35 @@ func TestWHMPanelTakesOnlyAWHMSession(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The page lives on the host WHM was opened at: on a customer's domain it would
+// share its origin, and the token, with that customer's own pages.
+func TestWHMPanelOpensOnlyAtTheServersOwnName(t *testing.T) {
+	resellerOn(t)
+	sessionDir(t, map[string]string{"rita:abc": rawSession("rita", testCPSess, "whostmgrd")})
+	ask := func(panel, host string) string {
+		req := issue(panel, "rita")
+		req.RequestHost = host
+		_, reason, _ := validateCpanelRequest(req, time.Now())
+		return reason
+	}
+	for host, want := range map[string]string{
+		"srv.host.gr": "", "SRV.host.gr:2087": "",
+		"bob.gr": "reseller_host", "bob.gr:2087": "reseller_host", "host.gr": "reseller_host",
+		"x.srv.host.gr": "reseller_host", "198.51.100.7:2087": "reseller_host", "": "reseller_host",
+	} {
+		if got := ask("whm", host); got != want {
+			t.Errorf("whm at %q: reason %q, want %q", host, got, want)
+		}
+	}
+	if got := ask("cpanel", "bob.gr"); got != "" {
+		t.Errorf("a customer's cPanel at their own domain: reason %q", got)
+	}
+	serverHostname = func() (string, error) { return "", nil }
+	if got := ask("whm", ""); got != "reseller_host" {
+		t.Errorf("no host name known: reason %q", got)
 	}
 }
 
@@ -168,7 +201,7 @@ func TestIssueSignsTheScopeOfThePanel(t *testing.T) {
 			if s, _ := gotScope.(string); s != tc.scope {
 				t.Errorf("signed scope %v, want %q", gotScope, tc.scope)
 			}
-			if minted["label"] != tc.label || minted["role"] != "viewer" || minted["ttl"] != "4h" {
+			if minted["label"] != tc.label || minted["role"] != "viewer" || minted["ttl"] != "4h" || minted["max_live"] != float64(maxLiveTokens) {
 				t.Errorf("minted %v", minted)
 			}
 		})

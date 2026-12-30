@@ -301,9 +301,13 @@ func (e *Engine) recordTenantWAFExclude(ev TenantPolicyEvent) {
 			if i == 8 {
 				break // an account with many vhosts: the notifier names them all
 			}
+			// Its own site only: the others may be another customer's of the
+			// reseller who wrote it, and this row is shown to h's owner.
+			own := ev
+			own.Hosts = []string{h}
 			e.appendHistory(HistoryEvent{
 				TsUnix: time.Now().Unix(), Type: "waf_exclude_change", Host: h,
-				Mode: excludeByScoped, Reason: ev.Summary(), Payload: payload,
+				Mode: excludeByScoped, Reason: own.Summary(), Payload: payload,
 			})
 		}
 	}

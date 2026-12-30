@@ -208,6 +208,9 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 		return false
 	}
 	scopeHosts := scopeMapToHosts(scope)
+	if t == "host" {
+		scopeHosts = scopeHostsForValue(v, scopeHosts)
+	}
 	ruleIDs = normalizeRuleIDs(ruleIDs)
 	countries, asns, err := normalizeExcludeClient(opt.CountryIn, opt.ASNIn)
 	if err != nil || clientExcludeProblem(t, v, ruleIDs, len(countries)+len(asns) > 0) != nil {
@@ -231,6 +234,25 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	s.rebuildCompiledLocked()
 	_ = s.saveLocked()
 	return true
+}
+
+// scopeHostsForValue keeps the scope hosts a host entry on v can apply to. An
+// entry covers a host its scope takes AND its value matches, so the rest change
+// nothing; with a reseller's token they were every host of every account, in
+// every entry and in the edge's feed. A scope is never emptied: none = global.
+func scopeHostsForValue(v string, scopeHosts []string) []string {
+	m := compileValueMatcher("host", v)
+	var out []string
+	for _, h := range scopeHosts {
+		// "www."+h: a literal scope host also takes its www. alias (scopeTakes).
+		if strings.ContainsAny(h, "*?[") || m.Match(h) || m.Match("www."+h) {
+			out = append(out, h)
+		}
+	}
+	if len(out) == 0 {
+		return scopeHosts
+	}
+	return out
 }
 
 func (s *excludeStore) Remove(t, v string, scope map[string]struct{}) bool {
@@ -260,6 +282,9 @@ func (s *excludeStore) RemoveEntry(t, v string, scope map[string]struct{}, ruleI
 	defer s.mu.Unlock()
 	ck := excludeClientKey(countries, asns)
 	k := s.key(t, v, scopeHosts, ruleIDs) + ck
+	if _, exists := s.entries[k]; !exists && t == "host" {
+		k = s.key(t, v, scopeHostsForValue(v, scopeHosts), ruleIDs) + ck // as AddEntry stores it
+	}
 	if _, exists := s.entries[k]; exists {
 		delete(s.entries, k)
 	} else if ck != "" || !s.removeHostAnyScopeLocked(t, v, scope, ruleIDs) {

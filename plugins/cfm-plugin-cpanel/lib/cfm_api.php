@@ -562,11 +562,15 @@ function cfm_get_user_info(string $user, string $panel = 'cpanel'): array
             $reason = trim((string)($issued['reason'] ?? 'auth_failed'));
             $error = trim((string)($issued['error'] ?? 'authorization required'));
             if ($reason === 'session_not_found') {
-                $hints[] = 'cPanel session not found or expired; open CFM from cPanel again to refresh session context';
+                $hints[] = $panel === 'whm'
+                    ? 'WHM login not found or expired; log in to WHM again and open CFM from there'
+                    : 'cPanel session not found or expired; open CFM from cPanel again to refresh session context';
             } elseif ($reason === 'panel_unsupported') {
                 $hints[] = 'The CFM daemon is older than this plugin; upgrade cfm and restart it';
             } elseif ($reason === 'reseller_off') {
                 $hints[] = 'CFM for resellers is not on for this server';
+            } elseif ($reason === 'reseller_host') {
+                $hints[] = 'Open WHM at the server\'s own name: https://' . (string)gethostname() . ':2087';
             } elseif ($reason === 'secret_missing') {
                 $hints[] = 'CFM daemon assertion secret is not configured';
             } elseif ($reason === 'token_malformed') {

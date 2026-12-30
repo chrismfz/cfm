@@ -38,12 +38,28 @@ no feature list. That file is the switch: without it the broker refuses the
 panel (`reseller_off`), whoever asks. An upgrade refreshes the CGI where it is
 on and never adds it where it is off.
 
+**Before you turn it on**, two things that would hand the reseller's token, over
+all their customers, to someone else on the server:
+
+- `https://<server name>/~ACCOUNT/` must not serve an account's files. The page
+  runs on that same name, so a script a customer puts there could use the CFM
+  the reseller has open (and root's cfm-admin, reseller page or not). In WHM:
+  Security Center > Apache mod_userdir Tweak, protection on, `DefaultHost` not
+  excluded. Then fetch a file of an account that way and expect a 404.
+- No customer's PHP may run as `nobody` (DSO without suEXEC): that user runs the
+  CGI and may ask the broker.
+
+For the first reason the broker gives the token only where WHM was opened at the
+server's own host name (`reseller_host` otherwise; the page says which address).
+On a customer's domain (`https://customer.gr:2087`) the page would share its
+origin with that customer's site.
+
 The transport is the one above. What differs is who gets which token:
 
 | | cPanel page | Reseller page |
 |---|---|---|
 | Asks the broker (`/var/run/cfm-auth.sock`) as panel | `cpanel` | `whm` |
-| Session it must show | any of that user's | a **WHM login** (`app=whostmgrd` in the session file's `origin_as_string`, a login handed over by WHMCS included); their cPanel, webmail or webdav session is refused |
+| Session it must show | any of that user's | a **WHM login** (`app=whostmgrd` in the session file's `origin_as_string`, a login handed over by WHMCS included), finished (no `needs_auth`); their cPanel, webmail or webdav session is refused |
 | Signed assertion | `sub` | `sub` + `scope=reseller` |
 | Token covers | the account | every account the reseller owns in `/etc/trueuserowners`, and their own |
 | Token label | `cpanel:<user>` | `whm-reseller:<user>` |
