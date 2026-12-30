@@ -1,6 +1,7 @@
 // The one-site card: what it asks for, and what it keeps of the answers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { ignoreText } from "./site-cache-model.js";
 import { siteCacheSiteMixin } from "./feature-site-cache-site.js";
 
 function page(answers = {}) {
@@ -38,6 +39,19 @@ test("a wildcard has no candidate row to ask for; a failed read keeps what is th
   q.fetchJSON = async () => { throw new Error("down"); };
   await q.refreshSCSite();
   assert.deepEqual([q.scSiteHistory.rows, q.scSiteError], [[1], "Could not load the numbers of a.gr: down"]);
+});
+
+test("a cause's button: the policy's host, and a cookie CFM does not know asks as such", async () => {
+  const p = page();
+  const sent = [];
+  Object.defineProperty(p, "scReport", { value: { policy: "a.gr" } });
+  Object.assign(p, { ignoreSCViewed: (h) => sent.push(h), ignoreSCCookie: (c) => sent.push(c) });
+  p.ignoreSCCause({ step: "viewed" });
+  p.ignoreSCCause({ step: "ignore", ignore: "_clck", list: "" });
+  p.ignoreSCCause({ step: "cookie", ignore: "", list: "foo_*" });
+  assert.deepEqual(sent, ["a.gr", { host: "a.gr", ignore: "_clck" }, { host: "a.gr", ignore: "foo_*", unknown: true }]);
+  assert.match(ignoreText(sent[2]).ask, /does not know .* ONLY if you are sure[\s\S]*a wishlist[\s\S]*begins with foo_/);
+  assert.doesNotMatch(ignoreText(sent[1]).ask, /does not know/);
 });
 
 test("an answer for a site that was left is dropped", async () => {

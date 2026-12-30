@@ -229,7 +229,7 @@ function causeRows(advice) {
   const twice = (c) => c.cookie && list.filter((x) => x.cookie === c.cookie).length > 1; // sent by some, set by some pages
   return list.map((c) => ({
     key: `${c.why} ${c.cookie || ""} ${c.how || ""} ${c.step || ""}`, name: causeName(String(c.why), String(c.cookie || "")) + ((twice(c) && HOW[c.how]) || ""), cookie: String(c.cookie || ""), pages: num(c.pages),
-    width: share(num(c.pages), all) || 0, pct: pctText(c.pages, all), say: String(c.say || ""), step: String(c.step || ""), ignore: String(c.ignore || ""),
+    width: share(num(c.pages), all) || 0, pct: pctText(c.pages, all), say: String(c.say || ""), step: String(c.step || ""), ignore: String(c.ignore || ""), list: String(c.list || ""),
     blame: c.why !== "anew",
   }));
 }

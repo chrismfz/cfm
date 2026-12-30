@@ -180,7 +180,10 @@ type SiteCacheCause struct {
 	Pages  int    `json:"pages"`
 	Step   string `json:"step,omitempty"` // what can be done about it: ignore, viewed, session, cookie, header
 	Ignore string `json:"ignore,omitempty"`
-	Say    string `json:"say"`
+	// List: the entry for the tracking list of a cookie that CFM does not know. Only the site's owner or the operator can
+	// tell whether it is of ads or statistics: nothing proposes it.
+	List string `json:"list,omitempty"`
+	Say  string `json:"say"`
 }
 
 // siteCacheOpenedRead is a site's numbers since its policy last changed.
@@ -349,6 +352,12 @@ func siteCacheCauses(e SiteCacheEntry, r siteCacheOpenedRead) []SiteCacheCause {
 			a := SiteCacheAdvice{Step: c.step, Pct: 100 * c.pages / all, Cookie: c.cookie}
 			a.say(e, r.purges, r.hours)
 			x.Say = a.Say
+			if c.step == siteCacheStepCookie {
+				if _, err := normalizeTrackingCookieNames(append(slices.Clone(e.TrackingCookies), c.cookie), e.AuthCookies); err == nil {
+					x.List = c.cookie
+					x.Say += " CFM does not know it: only if it is surely of ads or statistics may the site ignore it."
+				}
+			}
 		case c.why == "cookie":
 			x.Say = siteCacheKeptCookie(c.row, e)
 		default:

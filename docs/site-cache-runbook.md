@@ -276,7 +276,8 @@ name in the page's lists opens it too; the address (`?site=<host>`) can be sent 
 - **what it gives:** people served a copy, the site's time and the data saved, hits and misses of people, bots and static files, by the
   hour or the day, over 24 hours to 30 days;
 - **why the other pages were no copy:** every reason with its share, the largest first, and what to do about it (a `Vary` header, a
-  cookie by name, the site's own `private`, copies that ended). These are whole pages that people opened, over 48 hours at most and only since the policy last
+  cookie by name, the site's own `private`, copies that ended). A cookie that CFM does not know has a button too, "It is of statistics: ignore it": press it only
+  when you are sure (§3). A login's, a session's or a cart's never has one. These are whole pages that people opened, over 48 hours at most and only since the policy last
   changed, so the share differs a little from the one above;
 - **for a site without the page cache:** the most it could give, or what its trial says (§7a). The data is "not all measured yet" for a day after
   the upgrade, and for a trial that began before it.

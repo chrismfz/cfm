@@ -173,6 +173,23 @@ func TestSiteCacheCauses(t *testing.T) {
 	if len(got) != 3 || got[0].How != siteCacheCookieStrict || got[1].How != siteCacheCookieSet || got[1].Cookie != got[0].Cookie || got[2].How != "" {
 		t.Errorf("%+v", got)
 	}
+	// a cookie that CFM does not know: the entry a person may list, which a save takes; never a login's, a session's or a cart's
+	if got[0].List != "" || got[1].List != "foo_pref" || got[2].List != "" {
+		t.Errorf("%+v", got)
+	}
+	s := newTestSiteCacheStore(t)
+	s.entries["a.test"] = e
+	list := append([]string{got[1].List}, e.TrackingCookies...)
+	if _, err := s.Apply(SiteCachePatch{Host: "a.test", TrackingCookies: &list}, false); err != nil {
+		t.Error(err)
+	}
+	for _, name := range []string{"woocommerce_cart_hash", "PHPSESSID", "wordpress_logged_in_*", "my_session", "member_id", "cmplz_*", "_clck", "__Host-x", "shop_cart", "a b"} {
+		for _, c := range siteCacheCauses(e, siteCacheOpenedRead{siteCacheOpened: siteCacheOpened{Cookies: map[string]int{"set:" + name: 9}}}) {
+			if c.List != "" {
+				t.Errorf("%s may be listed: %+v", name, c)
+			}
+		}
+	}
 	wild := SiteCacheEntry{Host: "*.a.test", Micro: e.Micro}
 	for _, c := range siteCacheCauses(wild, siteCacheOpenedRead{siteCacheOpened: siteCacheOpened{Cookies: map[string]int{"set:woocommerce_recently_viewed": 1, "set:__Secure-pref": 1}, Why: map[string]int{"other": 1}}}) {
 		if strings.Contains(c.Say, "by its name") || strings.Contains(c.Say, "The edge's reason") {

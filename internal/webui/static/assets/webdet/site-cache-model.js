@@ -222,6 +222,14 @@ const COOKIE_HOW = Object.freeze({
 
 // ignoreText: the button next to a cookie, and what it asks before the save.
 export function ignoreText(c) {
+  if (c.unknown) {
+    return {
+      button: "It is of statistics: ignore it",
+      ask: `CFM does not know the cookie ${c.ignore}. Ignore it on ${c.host} ONLY if you are sure that it is of ads or statistics.\n\n` +
+        "The pages that set it are then stored and given to everyone, without the cookie. If the site shows a page by it (a login, a cart, a wishlist, a language, a currency), one visitor's page would be shown to another. " +
+        "Not sure: press Cancel, and find first what sets it." + (c.ignore.endsWith("*") ? `\n\nThe * takes every cookie that begins with ${c.ignore.slice(0, -1)}.` : ""),
+    };
+  }
   if (c.ignore.startsWith(CONSENT_PREFIX)) {
     return {
       button: "Ignore it, if the pages are the same whatever the visitor answered",

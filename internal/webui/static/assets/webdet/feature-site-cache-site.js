@@ -155,7 +155,8 @@ export const siteCacheSiteMixin = {
     // A cause's button, by the daemon's step; the policy is the one the numbers are of.
     ignoreSCCause(c) {
       const host = this.scReport.policy;
-      return c.step === "viewed" ? this.ignoreSCViewed(host) : this.ignoreSCCookie({ host, ignore: c.ignore });
+      if (c.step === "viewed") return this.ignoreSCViewed(host);
+      return this.ignoreSCCookie(c.list ? { host, ignore: c.list, unknown: true } : { host, ignore: c.ignore });
     },
     longerSCSite() {
       const s = this.scReport.step;

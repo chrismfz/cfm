@@ -137,7 +137,8 @@
                     <td>{{ scCount(c.pages) }}</td>
                     <td class="sc-cause-bar"><span>{{ c.pct }}</span><div class="gr-bartrack"><div :class="c.blame ? 'gr-bar sc-blame' : 'gr-bar'" :style="{ width: c.width + '%' }"></div></div></td>
                     <td>{{ c.say }}
-                      <button class="btn-quiet btn-sm" v-if="c.step === 'ignore' || c.step === 'viewed'" :disabled="scBusy" @click="ignoreSCCause(c)">Ignore it</button></td>
+                      <button class="btn-quiet btn-sm" v-if="c.step === 'ignore' || c.step === 'viewed'" :disabled="scBusy" @click="ignoreSCCause(c)">Ignore it</button>
+                      <button class="btn-quiet btn-sm" v-else-if="c.list" :disabled="scBusy" @click="ignoreSCCause(c)">{{ scIgnoreText({ unknown: true, host: scReport.policy, ignore: c.list }).button }}</button></td>
                   </tr>
                 </tbody>
               </table>
