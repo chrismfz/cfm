@@ -1,0 +1,132 @@
+-- /var/lib/cfm/lua/cfm_waf_judge.lua
+--
+-- What CFM's check() (cfm_waf.lua) made of a request's hits, next to what cfm-edge's judge makes of them
+-- (cfm_waf_judge_v1, engine 20; its NATIVE-WAF-DECIDE.md). NATIVE: stage 2. check() decides, bans and counts;
+-- this only compares, after it, on the requests that had a hit: every hit's rule, action, time, reason and
+-- place, the headline, what is logged of a rule, and whose count was asked for.
+--
+-- Counted per node (native_stats, edge_health `native-waf-judge`). A difference is one line a minute in the edge's
+-- error log for each kind: which field, both sides as ids and actions, and the judge's input (the engine's tags,
+-- the excludes): never a value of the client's, the host and the path but for the request's id.
+--
+-- Off with [webdetector] WAF_JUDGE = lua, or where the node has settings of its own (cfm_waf_config.lua): the
+-- judge knows those that ship.
+
+local _M = {}
+
+local native_req = require("cfm_waf_native_request")
+local shd = require("cfm_shdict")
+
+local BATCH, KEY = 32, "njudge:"
+local agree = 0
+
+local function count(d, what, n)
+  d:add(KEY .. "since", ngx.time())
+  shd.incr(d, KEY .. what, n)
+end
+
+-- "301:block,404:challenge_v2"
+local function short(hits, id, action)
+  local t = {}
+  for i = 1, math.min(#hits, 12) do t[i] = tostring(hits[i][id]) .. ":" .. tostring(hits[i][action]) end
+  return t[1] and table.concat(t, ",") .. (#hits > 12 and ",+" .. #hits - 12 or "") or "-"
+end
+
+-- The first field in which they differ, and the rule; nil: none.
+local function difference(v, hits, head, notes)
+  for i = 1, math.max(#hits, #v.hits) do
+    local a, b = hits[i], v.hits[i]
+    if not (a and b) then return "hits", (a and a.waf_rule_id or b[1]) end
+    if a.waf_rule_id ~= b[1] then return "order", a.waf_rule_id end
+    if a.action ~= b[2] then return "action", b[1] end
+    if a.ttl ~= b[3] then return "ttl", b[1] end
+    if a.reason ~= b[4] then return "reason", b[1] end
+  end
+  local h = v.hits[v.head]
+  if (h and h[1]) ~= head[1] or h and (h[2] ~= head[2] or h[3] ~= head[3] or h[4] ~= head[4]) then
+    return "head", head[1] or h[1]
+  end
+  for i = 1, math.max(#notes, #v.notes) do
+    local a, b = notes[i], v.notes[i]
+    if not (a and b) or a[1] ~= b[1] or a[2] ~= b[2] then return "evidence", (a or b)[1] end
+  end
+  if v.asked ~= v.counted then return "counts", v.asked .. "/" .. v.counted end
+end
+
+-- The hits as the engine gave them: ids and its own tags.
+local function found(a, line)
+  local t = {}
+  for id, h in pairs(a and a.hits or {}) do t[#t + 1] = id .. ":" .. h[1] .. (h[3] ~= 0 and "/" .. h[3] or "") end
+  for _, side in ipairs({ "hits", "past" }) do
+    for id, h in pairs(line and line[side] or {}) do t[#t + 1] = id .. ":" .. h.tag .. (side == "past" and "/past" or "") end
+  end
+  table.sort(t)
+  return table.concat(t, ",", 1, math.min(#t, 24))
+end
+
+local function said(d, what, ...)
+  if d:add(KEY .. "said:" .. what, 1, 60) then ngx.log(ngx.WARN, "[cfm_waf] ", ...) end
+end
+
+local function clean(v) return (tostring(v):sub(1, 1000):gsub("[^\33-\91\93-\126]", "?")) end
+
+-- hits, head: what check() gives back; st: what it noted on the way: native (the engine's answer), line (the
+-- body's, parsed), text (that line itself), notes.
+local function compare(d, ctx, st, hits, head, flags)
+  local v, why = native_req.judge(ctx, st.text, ctx.skip_rule_ids, flags + (ctx.critical_only == true and 1 or 0))
+  if not v then
+    if why == "older" or why == "not_asked" then return end
+    error(why, 0)
+  end
+  local what, rule = difference(v, hits, head, st.notes)
+  if not what then
+    agree = agree + 1
+    if agree < BATCH then return end
+    count(d, "agree", agree)
+    agree = 0
+    return
+  end
+  what = what .. ":" .. tostring(rule)
+  count(d, "differ", 1)
+  d:set(KEY .. "differ_at", ngx.time())
+  d:set(KEY .. "what", what)
+  local skip = {}
+  for id in pairs(ctx.skip_rule_ids or {}) do skip[#skip + 1] = id end
+  table.sort(skip)
+  local lua = {}
+  for i, h in ipairs(hits) do lua[i] = { h.waf_rule_id, h.action } end
+  said(d, what, "kind=waf_judge_differs in=", what, " lua=", short(lua, 1, 2), " head=", tostring(head[1] or "-"),
+    " judge=", short(v.hits, 1, 2), " head=", tostring((v.hits[v.head] or {})[1] or "-"), " found=", clean(found(st.native, st.line)),
+    " skip=", skip[1] and table.concat(skip, ",") or "-", " flags=", tostring(flags), ctx.critical_only == true and "+critical" or "",
+    " method=", clean(ctx.method or "-"):sub(1, 16), " request_id=", clean(ngx.var.request_id or "-"))
+end
+
+-- check() ended. Never raises, and changes nothing of what it said.
+function _M.after(ctx, st, hits, head)
+  local d = ngx.shared and ngx.shared.cfm_metrics
+  if not d or not (st.native or st.line and (st.line.any or next(st.line.nr)) or hits[1]) then return end
+  local okb, bridge = pcall(function() return require("cfm_bridge_cfg").get() end)
+  if okb and bridge and bridge.waf_judge == "lua" then return end
+  local ok, err = pcall(function()
+    local ph = require("cfm_panel_hosts")
+    local det = require("cfm_waf_detectors")
+    local flags = (ph.is_proxy_panel_host(ctx.host) and 2 or 0) + (det.is_webdav_target("", ctx.host) and 4 or 0)
+    compare(d, ctx, st, hits, head, flags)
+  end)
+  if ok then return end
+  -- one that was not made is not one that agreed
+  count(d, "failed", 1)
+  d:set(KEY .. "failed_at", ngx.time())
+  said(d, "failed", "kind=waf_judge_failed err=", clean(err))
+end
+
+-- For cfm_native.stats(). nil: nothing compared yet.
+function _M.native_stats()
+  local d = ngx.shared and ngx.shared.cfm_metrics
+  if not d or not d:get(KEY .. "since") then return nil end
+  local out = { what = d:get(KEY .. "what") }
+  for _, k in ipairs({ "since", "agree", "differ", "differ_at", "failed", "failed_at" }) do out[k] = tonumber(d:get(KEY .. k)) or 0 end
+  return out
+end
+
+return _M

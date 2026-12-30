@@ -164,8 +164,9 @@ There is no CLI to change a rule's mode. It stands in one place, the rule's own 
   the cart routes, 10036's `_HOOK` tags, 10042 for a logged-in visitor, 10045's `TOKEN`.
 - `hold`: a block is a 403 without a ban (`RULE_<id> = 1` in `[waf_security]` arms it on a
   node). Its hit is recorded behind every armed block.
-- `cfm`: how cfm-edge's twin of `check()` judges a hit (its `NATIVE-WAF-DECIDE.md`; since 2026-12-30, compared in its
-  tests, and nothing decides by it yet). `pos` is the rule's place: **a rule that bans goes below 5000**; from
+- `cfm`: how cfm-edge's twin of `check()` judges a hit (its `NATIVE-WAF-DECIDE.md`; since 2026-12-30). Nothing decides by it yet: it is compared
+  with the Lua in its tests, and on the nodes after each request with a hit (`cfm_waf_judge.lua`, `[webdetector] WAF_JUDGE`;
+  `docs/edge-health.md` check U). `pos` is the rule's place: **a rule that bans goes below 5000**; from
   5000 stand those whose block does not (10018 and 10019 are there too: they never meet the ones that they would be behind); from 9000 those
   that are asked behind a block as well. A place is one rule's. `say` is the reason,
   where it is not the family and the tag. `not_on: installer` is for a rule on a body that stands down on the

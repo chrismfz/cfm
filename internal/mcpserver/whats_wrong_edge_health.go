@@ -89,6 +89,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-clearance":       "cfm-edge does not check or make the clearance cookie",
 	"native-tables":          "the edge does not have the daemon's bans, denies and lockdowns, or has old ones",
 	"native-log":             "cfm-edge's line of a request is not the one the edge's Lua reports",
+	"native-waf-judge":       "cfm-edge's judge makes something else of a WAF hit than the edge's Lua, which decides",
 	"native-cache":           "cfm-edge's own Site Cache rules are missing, old, or say something else than the Lua's",
 }
 

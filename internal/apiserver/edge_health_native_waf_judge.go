@@ -1,0 +1,35 @@
+package apiserver
+
+// Check U: what the WAF's hits do (`native-waf-judge`; cfm-edge NATIVE-WAF-DECIDE.md): does cfm-edge's judge say what
+// the edge's Lua decided? Nobody is refused or let through by a difference: the Lua's verdict is the one that counts.
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+func nativeWAFJudgeFinding(ctx context.Context, engine string, now time.Time, sev *severityTracker) map[string]any {
+	const check, see = "native-waf-judge", "\"kind=waf_judge_\" in the edge's error log"
+	if engine != "cfm-edge" {
+		return sev.add(check, "ok", "no cfm-edge is active here", map[string]any{"measured": false}, "")
+	}
+	httpPort, _ := edgeHealthCertPorts()
+	st, err := edgeHealthGeoAsk(ctx, httpPort)
+	if err != nil {
+		return sev.add(check, "unknown", "cannot ask the edge about its WAF verdicts: "+err.Error(), map[string]any{"error": err.Error()}, "")
+	}
+	l := st.JudgeSeen
+	if l == nil {
+		return sev.add(check, "ok", "nothing compared: this cfm-edge or its Lua does not, WAF_JUDGE = lua, the node has WAF settings of its own, or there were too few hits since its start", map[string]any{"measured": false}, "")
+	}
+	ev := map[string]any{"measured": true, "verdicts": l}
+	line := fmt.Sprintf("cfm-edge's verdict on a WAF hit, against the Lua's, which counts: %d the same, %d not", l.Agree, l.Differ)
+	if l.Differ > 0 && now.Unix()-l.DifferAt < 86400 {
+		return sev.add(check, "warn", line+"; the last one in "+l.What, ev, see)
+	}
+	if l.Failed > 0 && now.Unix()-l.FailedAt < 86400 {
+		return sev.add(check, "unknown", fmt.Sprintf("%s; %d could not be compared", line, l.Failed), ev, see)
+	}
+	return sev.add(check, "ok", line, ev, "")
+}

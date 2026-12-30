@@ -251,6 +251,21 @@ int cfm_waf_upload_v1(void *r, const cfm_waf_request_t *in, uint32_t id, size_t 
 typedef struct { uint32_t size, reserved; uint64_t names; cfm_waf_str_t first; } cfm_waf_fields_t;
 int cfm_waf_fields_v1(void *r, const unsigned char *body, size_t len,
                       const unsigned char *names, size_t names_len, cfm_waf_fields_t *out);
+typedef struct {
+  uint32_t size, flags;
+  cfm_waf_str_t line;
+  const uint32_t *skip;
+  size_t skips;
+  uint32_t over, reserved;
+} cfm_waf_judge_t;
+typedef struct { uint32_t id, action, ttl, reserved; cfm_waf_str_t reason; } cfm_waf_ruling_t;
+typedef struct { uint32_t id, reserved; cfm_waf_str_t text; } cfm_waf_note_t;
+typedef struct {
+  uint32_t size, hits, notes, head, asked, reserved;
+  const cfm_waf_ruling_t *hit;
+  const cfm_waf_note_t *note;
+} cfm_waf_verdict_t;
+int cfm_waf_judge_v1(void *r, const cfm_waf_request_t *in, const cfm_waf_judge_t *how, cfm_waf_verdict_t *out);
 ]]
 
 local NONE = {}
@@ -259,7 +274,10 @@ local started, on = false, false
 local unable = false    -- the engine has rules, and this worker cannot ask it
 local errors, wide_errors, upload_errors = 0, 0, 0
 local ready             -- the ctx that `inp` tells of
-local ffi, C_ask, C_loaded, C_rate, C_upload, get_request, inp, out, file
+-- what the last ask() led to, for judge(): whose it was, whether more of the body was asked
+-- about, and what the counts said
+local last = { ctx = nil, twice = false, wide = false, over = {} }
+local ffi, C_ask, C_loaded, C_rate, C_upload, C_judge, get_request, inp, out, file
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
 local is_trusted_proxy
 
@@ -299,6 +317,8 @@ local function reach()
   C_rate = ok_r and r or nil -- engine 14
   local ok_u, u = pcall(function() return ffi.C.cfm_waf_upload_v1 end)
   C_upload = ok_u and u or nil -- engine 19
+  local ok_j, j = pcall(function() return ffi.C.cfm_waf_judge_v1 end)
+  C_judge = ok_j and j or nil -- engine 20
   return true
 end
 
@@ -363,7 +383,7 @@ end
 -- This request's hits, { hits = { [id] = { tag, <in the log's words, or nil>, number, value } },
 -- nr = { [id] = true } }, and `said` for check()'s sites. nil: none, or no answer.
 local function ask(ctx)
-  ready = nil
+  ready, last.ctx = nil, nil
   tell(ctx)
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
@@ -372,6 +392,7 @@ local function ask(ctx)
     return nil
   end
   ready = ctx
+  last.ctx, last.twice, last.wide, last.over = ctx, false, false, {}
   if n == 0 then return nil end
   -- the engine's memory, good until the next call
   local a, said = { hits = {}, nr = {} }, {}
@@ -398,9 +419,11 @@ function _M.over(a, id, ctx)
   local n = C_rate and C_rate(id, kind, #kind, client, #client, math.min(window * 1000, 86400000)) or 0
   if n < 1 then
     silent("request", "count=" .. id .. ",rc=" .. n, ctx.host, ctx.uri)
+    last.over[id] = false
     return false
   end
   if n == 1 then n = 0 end -- the first only opens the window: a threshold of 1 needs a second
+  last.over[id] = n >= limit
   return n >= limit
 end
 
@@ -435,6 +458,7 @@ local function wider(ctx, a)
   local len = type(ctx.body) == "string" and #ctx.body or 0
   if tonumber(inp.body_budget) >= math.min(len, to) then return nil end
   inp.body_budget = to
+  last.twice = true
   if C_ask(get_request(), inp, out) <= 0 then return nil end
   local found
   for i = 0, out.hits - 1 do
@@ -455,6 +479,7 @@ end
 -- could not be asked says nothing of the request. An error is a line in the log, and after
 -- MAX_ERRORS of them this worker asks this no more; the other question goes on.
 function _M.look_wider(ctx, a)
+  last.wide = true
   if not on or ready ~= ctx or wide_errors >= MAX_ERRORS then return nil end
   ready = nil
   local ok, found = pcall(wider, ctx, a)
@@ -515,6 +540,45 @@ function _M.wordpress_media(ctx)
   return leave
 end
 
+-- What cfm-edge's own judge would do with the hits of this request (cfm_waf_judge_v1, engine 20; its
+-- NATIVE-WAF-DECIDE.md), for the check() that just ended, of the same ctx: nothing may be asked in between. line:
+-- the hits on the body, as check() read them; skip: the excluded ids; flags: 1 critical_only, 2 a panel's host, 4 its web
+-- disk. The counts are handed over: a login is counted once. The verdict: hits = { { id, action, ttl, reason } }, head
+-- (its place there, 0: none), notes = { { id, text } }, and which counts (501, 502, 512) and whether the second look
+-- it asked for, next to those check() did (`counted`, `wide`). nil, why: none.
+local ACTION = { "logonly", "challenge", "challenge_v2", "challenge_click", "block" }
+local OVER = { [501] = 1, [502] = 2, [512] = 4 }
+local how, verdict, skips
+function _M.judge(ctx, line, skip, flags)
+  if last.ctx ~= ctx then return nil, "not_asked" end
+  if not C_judge then return nil, "older" end
+  how, verdict = how or ffi.new("cfm_waf_judge_t"), verdict or ffi.new("cfm_waf_verdict_t")
+  how.size, verdict.size = ffi.sizeof(how), ffi.sizeof(verdict)
+  local ids = {}
+  for id in pairs(skip or NONE) do ids[#ids + 1] = id end
+  skips = #ids > 0 and ffi.new("uint32_t[?]", #ids, ids) or nil
+  how.skip, how.skips = skips, #ids
+  how.flags = flags + (last.twice and 8 or 0)
+  give(how.line, line)
+  how.over = 0
+  for id, bit in pairs(OVER) do if last.over[id] then how.over = how.over + bit end end
+  tell(ctx)
+  local rc = C_judge(get_request(), inp, how, verdict)
+  if rc ~= 0 then return nil, "rc=" .. tonumber(rc) end
+  local v = { hits = {}, notes = {}, head = verdict.head, asked = verdict.asked, counted = 0 }
+  for i = 0, verdict.hits - 1 do
+    local h = verdict.hit[i]
+    v.hits[i + 1] = { h.id, ACTION[h.action] or "?", h.ttl, ffi.string(h.reason.data, h.reason.len) }
+  end
+  for i = 0, verdict.notes - 1 do
+    local h = verdict.note[i]
+    v.notes[i + 1] = { h.id, ffi.string(h.text.data, h.text.len) }
+  end
+  for id, bit in pairs(OVER) do if last.over[id] ~= nil then v.counted = v.counted + bit end end
+  if last.wide then v.counted = v.counted + 8 end
+  return v
+end
+
 -- Which of `names` (lowercase, a `,` between two, 50 at most) the request's body carries as
 -- fields, as PHP reads them: { [<n>] = true } by their place in the list, and the first one's value
 -- if every one it was sent with is the same. nil: not reported. For log-cfm.lua, in any phase and
@@ -554,9 +618,9 @@ end
 -- tests only: stand in for the FFI. ask_fn(r, in, out) and loaded_fn(set, len, id) as the
 -- C functions, request_fn() the request, rate_fn as cfm_waf_rate_v1, upload_fn as
 -- cfm_waf_upload_v1. Starts the worker anew.
-function _M._set(ask_fn, loaded_fn, request_fn, rate_fn, upload_fn)
+function _M._set(ask_fn, loaded_fn, request_fn, rate_fn, upload_fn, judge_fn)
   ffi = require("ffi")
-  C_ask, C_loaded, get_request, C_rate, C_upload = nil, nil, nil, rate_fn, upload_fn
+  C_ask, C_loaded, get_request, C_rate, C_upload, C_judge = nil, nil, nil, rate_fn, upload_fn, judge_fn
   started, on, unable, errors, wide_errors, upload_errors = false, false, false, 0, 0, 0
   if ask_fn then
     C_ask, C_loaded, get_request = ask_fn, loaded_fn, request_fn or function() return nil end

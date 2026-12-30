@@ -70,6 +70,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin`, `/run/cfm/edge-tables.bin` |
 | S | `native-cache` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/site-cache.policy`, `/run/cfm/site-cache.policy` |
 | T | `native-log` | the edge's `/cfm-admin/native-stats` |
+| U | `native-waf-judge` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -775,6 +776,22 @@ The edge sends the daemon a line of each request (`/run/cfm/ingest.sock`), which
 - `unknown`: requests of the last day could not be compared; the same log says why.
 - `ok` with `measured` false: an older cfm-edge, or fewer than 256 requests of a worker since the edge's start.
 
+### U. What the WAF's hits do (`native-waf-judge`)
+
+Which hit counts, what it does and who is banned is the edge's Lua's to say (`check()` in `cfm_waf.lua`). cfm-edge has a judge that
+says the same (its `NATIVE-WAF-DECIDE.md`), and since 2026-12-30 the Lua asks it after each request that had a hit and compares
+(`cfm_waf_judge.lua`): every hit's rule, action, time, reason and place, the headline, what is logged of a rule, and whose count was
+needed. **The Lua's verdict is the one that counts**, and only the Lua counts logins.
+
+- `verdicts`: `agree`, `differ`, `differ_at`, `failed` (not compared, though this cfm-edge can), and `what`: the field and the rule of the
+  last difference (`order:404`, `head:301`).
+- `warn`: they differed in the last day. Nobody was refused or let through by it. `grep 'kind=waf_judge_differs' /var/log/cfm-edge/error.log` has
+  one line a minute for each kind: both sides as ids and actions, the engine's tags, the excludes, and the request's id (`request_id=`), never what the client
+  sent. Just after an upgrade one side can be newer than the other until the edge has reloaded.
+- `unknown`: some of the last day could not be compared; the same log says why (`kind=waf_judge_failed`).
+- `ok` with `measured` false: an older cfm-edge, `[webdetector] WAF_JUDGE = lua`, a node with settings of its own (`cfm_waf_config.lua`), or fewer than
+  32 hits of a worker since the edge's start.
+
 ## Output
 
 ```jsonc
@@ -794,7 +811,7 @@ The edge sends the daemon a line of each request (`/run/cfm/ingest.sock`), which
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–S, most severe first
+    // one finding per check A–C, E–U, most severe first
   ]
 }
 ```

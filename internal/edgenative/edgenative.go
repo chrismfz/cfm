@@ -342,10 +342,12 @@ type Stats struct {
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
 	AddrSeen    *AddrSeen   `json:"addr_seen"`   // nil: an older Lua
 	LogSeen     *LogSeen    `json:"log_seen"`    // nil: an older Lua or cfm-edge, or too few requests yet
+	JudgeSeen   *LogSeen    `json:"judge_seen"`  // nil: an older one, WAF_JUDGE = lua, own WAF settings, or too few hits yet
 }
 
 // LogSeen is how the edge's Lua found cfm-edge's line of each request next to its own, which is the one it sends
 // (log-cfm.lua compare). Agree is counted by 256 per worker. What names the columns and keys of the last difference.
+// The same of its WAF verdicts next to cfm-edge's judge (cfm_waf_judge.lua): counted by 32, What a field and a rule.
 type LogSeen struct {
 	Since    int64  `json:"since"`
 	Agree    int64  `json:"agree"`
