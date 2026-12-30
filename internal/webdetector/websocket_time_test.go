@@ -17,14 +17,13 @@ func TestWebSocketTimeIsNoAnswerTime(t *testing.T) {
 		r.TS, r.IP, r.Host, r.Method, r.UpstreamName = now+float64(i)*0.001, "192.0.2.7", "ws.example.gr", "get", "cfm_apache"
 		e.ingest(r, "raw")
 	}
-	var sum float64
-	var n int
-	for _, b := range e.hosts["ws.example.gr"].buckets {
-		sum += b.sumRT
-		n += b.total
+	// Nor a quick answer: the average is the page's alone.
+	rows := e.TopShort(10)
+	if len(rows) != 1 || rows[0].ProcAvgSec != 0.5 {
+		t.Errorf("the list: %+v, want one vhost answering in 0.5 s", rows)
 	}
-	if n != 2 || sum != 0.5 {
-		t.Errorf("got %d requests, %.1f s; want 2 requests, 0.5 s", n, sum)
+	if d := e.HostDetail("ws.example.gr", 5); d.ProcAvgSec != 0.5 {
+		t.Errorf("the vhost: %.3f s, want 0.5", d.ProcAvgSec)
 	}
 	ws := LogRec{Status: 101, RT: 14400, URT: 14400, Upstream: true, UpstreamName: "cfm_apache"}
 	if s := originSeconds(ws); s != 0 {

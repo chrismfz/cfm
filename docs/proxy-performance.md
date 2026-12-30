@@ -113,7 +113,8 @@ box whose live conf predates the upstream blocks, arming the knob is a
 no-op (direct proxying continues) instead of a fleet-wide 502 from
 `proxy_pass` resolving a nonexistent upstream.
 
-Once on, cfm.lua's `origin_pass_for()` routes allow-traffic through the
+Once on, cfm.lua's `origin_pass_for()` routes allow-traffic (a WebSocket
+excepted: it goes to the origin directly) through the
 `cfm_origin_http` / `cfm_origin_https` upstream blocks, where
 `cfm_origin_ka.lua` (balancer_by_lua) sets the peer to `$server_addr`
 (an IPv6 address in brackets, as `set_current_peer` needs) per request — dedicated-IP routing is preserved:

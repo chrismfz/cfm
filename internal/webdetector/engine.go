@@ -315,7 +315,8 @@ type bucketSW struct {
 	cHEAD  int
 	cOTHER int
 
-	sumRT    float64
+	sumRT    float64 // of the timed requests
+	timed    int     // every request but the WebSockets (101)
 	sumBytes int64
 
 	ips map[string]int
@@ -2766,6 +2767,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// the site took to answer: one would swamp the vhost's average.
 	if rec.Status != 101 {
 		b.sumRT += rec.RT
+		b.timed++
 	}
 	b.sumBytes += rec.Bytes
 
@@ -3324,13 +3326,13 @@ func (e *Engine) TopShort(limit int) []ShortRow {
 		procAvg := 0.0
 		if hs := e.hosts[host]; hs != nil && len(hs.buckets) > 0 {
 			var sumRT float64
-			var tot int
+			var timed int
 			for i := range hs.buckets {
 				sumRT += hs.buckets[i].sumRT
-				tot += hs.buckets[i].total
+				timed += hs.buckets[i].timed
 			}
-			if tot > 0 {
-				procAvg = sumRT / float64(tot)
+			if timed > 0 {
+				procAvg = sumRT / float64(timed)
 			}
 		}
 
@@ -3398,6 +3400,7 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 	rfc := map[string]int{}
 	ptc := map[string]int{}
 	var sumRT float64
+	var timed int
 	var postCount int
 
 	first := hs.buckets[0].from
@@ -3414,6 +3417,7 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 		b := &hs.buckets[i]
 		tot += b.total
 		sumRT += b.sumRT
+		timed += b.timed
 		sumBytes += b.sumBytes
 
 		c2 += b.c2xx
@@ -3605,8 +3609,8 @@ func (e *Engine) HostDetail(host string, topN int) HostDetail {
 		TopPaths:     top(ptc),
 	}
 
-	if tot > 0 {
-		props.ProcAvgSec = sumRT / float64(tot)
+	if timed > 0 {
+		props.ProcAvgSec = sumRT / float64(timed)
 	}
 
 	// Bot% σε μορφή % για CLI

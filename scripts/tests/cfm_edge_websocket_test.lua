@@ -63,9 +63,9 @@ while true do
 end
 check(#carries == 6, "`location /`, its twin @cfm_static_write and the PHP / admin one, in both servers (got " .. #carries .. ")")
 check(others == 6, "the 4 @cfm_micro_<n>s and the media one of both servers do not (got " .. others .. ")")
-for d in conf:gmatch("\n (proxy_set_header Upgrade [^\n]+)") do
-  check(d == "proxy_set_header Upgrade $cfm_ws_upgrade;", "the client's Upgrade never goes on as sent: " .. d)
-end
+check(select(2, conf:gsub("http_upgrade", "")) == 1, "the client's Upgrade is read by $cfm_ws_upgrade's map alone, never passed on as sent")
+-- Else an origin's `Upgrade: h2,h2c` is in the answers again, illegal in HTTP/2.
+check(select(2, conf:gsub("\n proxy_hide_header Upgrade;\n proxy_hide_header Alt%-Svc;", "")) == 2, "both servers hide the origin's own Upgrade")
 
 -- ── The page cache ──────────────────────────────────────────────────────────
 -- micro_cache_target() is cfm.lua's one way into the @cfm_micro_<n>s locations,

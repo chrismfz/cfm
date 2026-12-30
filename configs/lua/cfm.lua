@@ -1624,9 +1624,16 @@ end
 -- The panel ports (cfm_panel.lua) still exempt the whole prefix: cpsrvd is
 -- not a front controller. The log-driven engine mirrors this test
 -- (isWellKnownChallengeExempt).
+-- Nor is a WebSocket handshake a fetch: an app that takes one at any path
+-- would be open here to a blocked or challenged client. Any other Upgrade
+-- stays exempted (HTTP clients offer h2c on a plain GET; it never reaches the
+-- origin). Read from the header: $cfm_ws_upgrade keeps the value of its first
+-- read, which must come after the POST resume below. The log has no Upgrade,
+-- so the engine's test does not know this one.
 do
   if lower(uri):find("/.well-known/", 1, true) == 1
-     and well_known_plain(method, uri, ngx.var.args, ngx.var.request_uri) then
+     and well_known_plain(method, uri, ngx.var.args, ngx.var.request_uri)
+     and not lower(ngx.var.http_upgrade):find("websocket", 1, true) then
     ngx.header["X-CFM-Bypass"] = "well-known"
     log_route(ngx.INFO, "bypass=well-known host=" .. host .. " uri=" .. uri)
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
