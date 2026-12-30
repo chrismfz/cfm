@@ -136,6 +136,13 @@ func TestWAFExcludeLimits(t *testing.T) {
 	if !s.Add("path", "/operator", nil) {
 		t.Error("the operator has no room")
 	}
+	// one that is there is renewed, as the account's whole scope names it
+	old := excludeEntry{Type: "host", Value: "s7.gr", RuleIDs: []int{402}, ScopeHosts: []string{"s7.gr"}, By: excludeByScoped}
+	s.entries[s.key(old.Type, old.Value, old.ScopeHosts, old.RuleIDs)] = old
+	old.ScopeHosts = scopeMapToHosts(account)
+	if err := s.Room(old); err != nil {
+		t.Errorf("a renewal: %v", err)
+	}
 	fill("", wafExcludeMax)
 	if s.Add("path", "/one-more", nil) {
 		t.Error("one more than a server takes")

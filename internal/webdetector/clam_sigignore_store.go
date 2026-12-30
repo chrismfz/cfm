@@ -86,7 +86,7 @@ func (s *clamSigIgnoreStore) Add(host, pattern string, scopeHosts []string) bool
 	s.entries[k] = clamSigIgnoreEntry{
 		Host:       h,
 		Pattern:    p,
-		ScopeHosts: normalizeScopeHosts(scopeHosts),
+		ScopeHosts: scopeHostsForValue(h, normalizeScopeHosts(scopeHosts)),
 		CreatedAt:  time.Now(),
 	}
 	return s.saveLocked() == nil

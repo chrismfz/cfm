@@ -129,11 +129,11 @@ export const challengeAccessMixin = {
     },
     selectCARecipe(key) {
       this.caRecipeKey = key;
-      const seedVhost = this.caVhostFilter || (this.isScoped ? this.allowedVhosts.join(", ") : "");
+      const seedVhost = this.caVhostFilter || this.vhostPrefill;
       const vars = caRecipeVarsDefaults(caRecipe(key), { vhosts: seedVhost });
       // A scoped token can never target "*" (a recipe's static default): force
       // its own vhosts over the default so the create is in-scope, not a 403.
-      if (this.isScoped && this.allowedVhosts.length) vars.vhosts = this.allowedVhosts.join(", ");
+      if (this.isScoped && this.allowedVhosts.length) vars.vhosts = this.isReseller ? this.caVhostFilter : this.vhostPrefill;
       this.caRecipeVars = vars;
     },
     async createCARecipe() {
@@ -271,7 +271,7 @@ export const challengeAccessMixin = {
     // exemption is in-scope by default (the server enforces this regardless).
     applyCAScopedDefault() {
       if (this.isScoped && this.allowedVhosts.length && !this.caForm.vhosts.trim()) {
-        this.caForm.vhosts = this.allowedVhosts.join(", ");
+        this.caForm.vhosts = this.vhostPrefill;
       }
     },
     loadCAIntoForm(entry, { duplicate = false } = {}) {

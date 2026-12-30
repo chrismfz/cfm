@@ -248,7 +248,8 @@ func filterChallengePathExcludesForScope(entries []excludeEntry, scope map[strin
 //   - scoped: its literal vhosts (403 when it has none); a `scope_hosts` param
 //     may only NARROW them to vhosts the token holds literally (403
 //     otherwise); a glob is never a tenant's scope (another account may own a
-//     name under it).
+//     name under it). A token over several accounts (a WHM reseller's) must
+//     name them to add (400): "all of mine" would be every customer's site.
 func challengePathExcludeScope(r *http.Request, add bool) (map[string]struct{}, int, string) {
 	asked := parseQueryVhostSet(r, "scope_hosts")
 	if IsAdminRequest(r) {
@@ -272,6 +273,9 @@ func challengePathExcludeScope(r *http.Request, add bool) (map[string]struct{}, 
 		return nil, http.StatusForbidden, "exclude value outside token scope"
 	}
 	if len(asked) == 0 {
+		if add && scopeAccounts(literal) > 1 {
+			return nil, http.StatusBadRequest, "name the sites this is for (scope_hosts): your login covers several accounts"
+		}
 		return literal, 0, ""
 	}
 	for h := range asked {
@@ -689,7 +693,8 @@ func (e *Engine) scopedWAFExcludeAdd(w http.ResponseWriter, r *http.Request, typ
 		// A new entry (the exact key: another scope_hosts subset is another
 		// entry) needs room. A renewal of an existing one does not.
 		rules, total := scopedWAFEntryCounts(e.WAFExcludeList(), ctxScope)
-		if total >= scopedWAFEntryMax || (len(ruleIDs) > 0 && rules >= scopedWAFRuleExcludeMax) {
+		accounts := scopeAccounts(ctxScope)
+		if total >= accounts*scopedWAFEntryMax || (len(ruleIDs) > 0 && rules >= accounts*scopedWAFRuleExcludeMax) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many WAF excludes on your sites; remove one first, or ask the administrator"})
 			return
 		}
@@ -839,12 +844,7 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 func logClamHostAudit(r *http.Request, tag, action, value, result string) {
 	actor := "admin"
 	if scope := vhostScopeFromContext(r.Context()); scope != nil {
-		hosts := make([]string, 0, len(scope))
-		for h := range scope {
-			hosts = append(hosts, h)
-		}
-		sort.Strings(hosts)
-		actor = "scoped:" + strings.Join(hosts, ",")
+		actor = "scoped:" + strings.Join(clipHosts(scopeMapToHosts(scope)), ",")
 	}
 	logging.LogfCLAM("[%s] action=%s host=%q result=%s actor=%s remote=%s",
 		tag, action, value, result, actor, r.RemoteAddr)

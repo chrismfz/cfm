@@ -40,7 +40,7 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
     <input id="ex-waf-rules" class="input" style="width: 9rem" type="text" v-model.trim="wafExcludeRules" :placeholder="isScoped ? 'one rule, e.g. 402' : 'all (or 402, 431-436)'" :title="isScoped ? 'One WAF rule ID (shown in the WAF log). Empty = the WAF of your site off.' : 'Comma-separated WAF rule IDs. Empty = the whole WAF.'" />
     <template v-if="!isScoped || wafExcludeType === 'path'">
       <label class="muted" for="ex-waf-scope">on</label>
-      <input id="ex-waf-scope" class="input" style="width: 12rem" type="text" v-model.trim="wafExcludeScope" :placeholder="isScoped ? 'your site (all of yours if empty)' : 'every vhost (or a.gr, b.gr)'" :title="isScoped ? 'One or more of your own sites, comma-separated.' : 'Comma-separated vhosts. Empty = every vhost.'" />
+      <input id="ex-waf-scope" class="input" style="width: 12rem" type="text" v-model.trim="wafExcludeScope" :placeholder="isReseller ? 'the site it is for' : isScoped ? 'your site (all of yours if empty)' : 'every vhost (or a.gr, b.gr)'" :title="isScoped ? 'One or more of your own sites, comma-separated.' : 'Comma-separated vhosts. Empty = every vhost.'" />
     </template>
     <template v-if="!isScoped">
       <label class="muted" for="ex-waf-clients">from</label>

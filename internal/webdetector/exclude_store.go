@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -253,6 +254,15 @@ func scopeMapToHosts(scope map[string]struct{}) []string {
 	return normalizeScopeHosts(out)
 }
 
+// clipHosts keeps a log line readable when a token holds many hosts (a
+// reseller's holds hundreds): the first five, and how many more.
+func clipHosts(hosts []string) []string {
+	if len(hosts) <= 5 {
+		return hosts
+	}
+	return append(slices.Clone(hosts[:5]), fmt.Sprintf("…(+%d)", len(hosts)-5))
+}
+
 func (s *excludeStore) Add(t, v string, scope map[string]struct{}) bool {
 	return s.AddWithRuleIDs(t, v, scope, nil)
 }
@@ -277,6 +287,9 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 		return false
 	}
 	scopeHosts := scopeMapToHosts(scope)
+	if t == "host" {
+		scopeHosts = scopeHostsForValue(v, scopeHosts)
+	}
 	ruleIDs = normalizeRuleIDs(ruleIDs)
 	countries, asns, err := normalizeExcludeClient(opt.CountryIn, opt.ASNIn)
 	if err != nil || clientExcludeProblem(t, v, ruleIDs, len(countries)+len(asns) > 0) != nil {
@@ -321,6 +334,9 @@ func (s *excludeStore) Room(e excludeEntry) error {
 }
 
 func (s *excludeStore) roomLocked(e excludeEntry) error {
+	if e.Type == "host" {
+		e.ScopeHosts = scopeHostsForValue(e.Value, e.ScopeHosts) // as AddEntry stores it
+	}
 	if _, there := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]; there {
 		return nil
 	}
@@ -342,6 +358,25 @@ func (s *excludeStore) roomLocked(e excludeEntry) error {
 		return errors.New("no more WAF excludes fit on this server; remove one of yours, or ask the administrator")
 	}
 	return fmt.Errorf("this server takes %d WAF excludes, and %d KB of them for the edge; remove some first", wafExcludeMax, edgeExcludesMaxBytes>>10)
+}
+
+// scopeHostsForValue keeps the scope hosts a host entry on v can apply to. An
+// entry covers a host its scope takes AND its value matches, so the rest change
+// nothing; with a reseller's token they were every host of every account, in
+// every entry and in the edge's feed. A scope is never emptied: none = global.
+func scopeHostsForValue(v string, scopeHosts []string) []string {
+	m := compileValueMatcher("host", v)
+	var out []string
+	for _, h := range scopeHosts {
+		// "www."+h: a literal scope host also takes its www. alias (scopeTakes).
+		if strings.ContainsAny(h, "*?[") || m.Match(h) || m.Match("www."+h) {
+			out = append(out, h)
+		}
+	}
+	if len(out) == 0 {
+		return scopeHosts
+	}
+	return out
 }
 
 func (s *excludeStore) Remove(t, v string, scope map[string]struct{}) bool {
@@ -371,6 +406,9 @@ func (s *excludeStore) RemoveEntry(t, v string, scope map[string]struct{}, ruleI
 	defer s.mu.Unlock()
 	ck := excludeClientKey(countries, asns)
 	k := s.key(t, v, scopeHosts, ruleIDs) + ck
+	if _, exists := s.entries[k]; !exists && t == "host" {
+		k = s.key(t, v, scopeHostsForValue(v, scopeHosts), ruleIDs) + ck // as AddEntry stores it
+	}
 	if _, exists := s.entries[k]; exists {
 		delete(s.entries, k)
 	} else if ck != "" || !s.removeHostAnyScopeLocked(t, v, scope, ruleIDs) {

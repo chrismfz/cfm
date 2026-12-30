@@ -109,8 +109,10 @@ export const excludesMixin = {
         this.challengeExcludeScope = "";
       }
       if (!this.isScoped) return;
-      const firstAllowed = this.allowedVhosts[0] || "";
-      const firstLiteral = literalVhosts(this.allowedVhosts)[0] || "";
+      // A reseller's first site is some customer's: they name it themselves.
+      const prefill = this.isReseller ? [] : this.allowedVhosts;
+      const firstAllowed = prefill[0] || "";
+      const firstLiteral = literalVhosts(prefill)[0] || "";
       if (firstAllowed && this.challengeExcludeType === "host" && !String(this.challengeExcludeValue || "").trim()) {
         this.challengeExcludeValue = firstAllowed;
       }
