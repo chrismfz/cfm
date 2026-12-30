@@ -14,10 +14,12 @@ import (
 	"cfm/internal/logging"
 )
 
-// signal=distributed_vhost (2026-12-22, SHADOW, cfm.abuse_shadow.log;
+// signal=distributed_vhost (2026-12-22, cfm.abuse_shadow.log;
 // docs/challenge-arming.md §5.3): which clients a challenge keyed on ONE
 // EXACT browser UA on ONE vhost would meet, decided while the population is
-// there. Nothing reads it to act.
+// there. The crowd challenge acts on it (challenge_crowd_gate.go,
+// CHALLENGE_CROWD_ARM, default off), with exceptions of its own: this count and
+// its lines stay the reading, whatever that switch says.
 //
 // Why: the hourly distributed tell (abuse_shadow_distributed.go) read 9,202
 // farm clients and 1 person among the flagged clients that met a challenge
@@ -116,7 +118,7 @@ import (
 //     missing.
 //
 // [webdetector] DISTRIBUTED_VHOST_SHADOW (default 1) switches it off;
-// ABUSE_SHADOW off switches it off too.
+// ABUSE_SHADOW off switches it off too. Both switch the crowd challenge off.
 const (
 	dvBucketSec   = 300
 	dvBuckets     = 3
@@ -205,7 +207,8 @@ type dvEntry struct {
 	nextEval time.Time
 	last     dvReading // the window the rule last held on
 
-	since, until, reported time.Time // since zero: no episode open
+	since, until, reported time.Time     // since zero: no episode open
+	openUntil              *atomic.Int64 // until, as published (crowded); nil: no episode open
 
 	// the period since the last line
 	clients                      map[uint64]dvClient
@@ -230,6 +233,9 @@ type distributedVhostT struct {
 	kept    int           // hit clients held by every entry (dvClientBudget)
 	evicted time.Time
 	pending []string // lines written by the next flush (never under mu)
+	// open holds the pairs with an open episode and the unix second each
+	// holds until, for crowded: the map is replaced, never written.
+	open atomic.Pointer[map[dvKey]*atomic.Int64]
 
 	// since the last caps line
 	dropped, refused, evictions int
@@ -262,7 +268,7 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 	path, _, _ := strings.Cut(rec.URI, "?")
 	static := isStaticAssetPath(path)
 	ev := static || tmHumanEvidence(rec.Method, rec.URI)
-	key := dvKey{host, cutUTF8(rec.UA, tmMaxClientLen)}
+	key := dvKey{host, dvUAKey(rec.UA)}
 	id := at.Unix() / dvBucketSec
 	slot := int(id % dvBuckets)
 	client := maphash.String(d.seed, ipkey.Client(rec.IP))
@@ -338,10 +344,13 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 			e.last = r
 			if e.since.IsZero() {
 				e.since, e.reported = at, at
+				e.openUntil = new(atomic.Int64)
+				d.publish()
 				d.line("on", key, e, at)
 			}
 			if u := at.Add(dvHold); u.After(e.until) {
 				e.until = u
+				e.openUntil.Store(u.Unix())
 			}
 		}
 	}
@@ -520,14 +529,20 @@ func (d *distributedVhostT) flush(now time.Time) []string {
 		}
 		return due[i].ua < due[j].ua
 	})
+	closed := false
 	for _, k := range due {
 		e := d.entries[k]
 		if now.After(e.until) {
 			d.line("off", k, e, now)
 			e.since, e.until, e.reported, e.clients = time.Time{}, time.Time{}, time.Time{}, nil // line emptied clients
+			e.openUntil = nil
+			closed = true
 			continue
 		}
 		d.line("run", k, e, now)
+	}
+	if closed {
+		d.publish()
 	}
 	for h, v := range d.hosts {
 		if v.keys == 0 && (v.seen.Before(idle) || v.seen.After(ahead)) {
@@ -655,17 +670,49 @@ func (d *distributedVhostT) reset() {
 	d.entries, d.hosts, d.refusedBy = map[dvKey]*dvEntry{}, map[string]*dvHost{}, map[string]int{}
 	d.evicted, d.capsAt = time.Time{}, time.Time{}
 	d.kept, d.dropped, d.refused, d.evictions, d.pending = 0, 0, 0, 0, nil
+	d.publish()
 }
 
 // drop forgets a pair. Caller holds mu.
 func (d *distributedVhostT) drop(k dvKey) {
-	if e := d.entries[k]; e != nil {
+	e := d.entries[k]
+	if e != nil {
 		d.kept -= len(e.clients)
 	}
 	delete(d.entries, k)
+	if e != nil && e.openUntil != nil {
+		d.publish()
+	}
 	if h := d.hosts[k.host]; h != nil {
 		h.keys--
 	}
+}
+
+// dvUAKey is a UA as the pair's key: the parser lower-cases a log line's.
+func dvUAKey(ua string) string {
+	return cutUTF8(strings.ToLower(strings.TrimSpace(ua)), tmMaxClientLen)
+}
+
+// publish renews the pairs crowded reads. Caller holds mu.
+func (d *distributedVhostT) publish() {
+	open := map[dvKey]*atomic.Int64{}
+	for k, e := range d.entries {
+		if e.openUntil != nil {
+			open[k] = e.openUntil
+		}
+	}
+	d.open.Store(&open)
+}
+
+// crowded reports whether an episode of this UA on host (normalised) is open.
+// Lock-free: it runs on every decision.
+func (d *distributedVhostT) crowded(host, ua string, now time.Time) bool {
+	open := d.open.Load()
+	if open == nil || len(*open) == 0 || ua == "" {
+		return false
+	}
+	until := (*open)[dvKey{host, dvUAKey(ua)}]
+	return until != nil && now.Unix() <= until.Load()
 }
 
 // flushDistributedVhost writes the shadow's lines (the tick loop, next to the

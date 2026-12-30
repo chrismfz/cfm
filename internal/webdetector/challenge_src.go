@@ -25,6 +25,8 @@ package webdetector
 //	                (ip, host) recently (noteRuleChallenge, below)
 //	group:<id>      the group challenge covered this (ip, host) recently
 //	                (challenge_group_gate.go)
+//	crowd           the crowd challenge covered this (ip, host) recently
+//	                (challenge_crowd_gate.go)
 //	fp              the client's TLS fingerprint has a challenge-tier policy
 //	geo             a country/ASN challenge-tier policy covers the client IP
 //	list            a CHALLENGE feed of cfm.blocklists lists the client IP
@@ -37,8 +39,9 @@ package webdetector
 // grain stays the one answer to "did the teeth cover this solve" — with ONE
 // reading that decides: a resolved, EMPTY snapshot on a web solve arms the
 // unsolicited grain (challengeV2UnsolicitedArms, since 2026-11-18), the
-// farms' pre-solve for a cookie. And an outcome whose only source is the group
-// challenge is not booked in the ASN reputation (onlyGroupSrc).
+// farms' pre-solve for a cookie. And an outcome whose only sources are the
+// group and the crowd challenge is not booked in the ASN reputation
+// (onlyTargetedSrc).
 
 import (
 	"strconv"
@@ -55,6 +58,7 @@ const (
 	srcVhost = "vhost"
 	srcRule  = "rule"
 	srcGroup = "group"
+	srcCrowd = "crowd"
 	srcFP    = "fp"
 	srcGeo   = "geo"
 	srcList  = "list"
@@ -131,7 +135,7 @@ func ruleChallengeNote(ip, host string) string {
 // ── The snapshot ────────────────────────────────────────────────────────────
 
 // challengeSources lists the challenge sources covering (ip, host) right now,
-// in a fixed order (per-IP, vhost, rule, group, fp, geo, list) so equal situations always
+// in a fixed order (per-IP, vhost, rule, group, crowd, fp, geo, list) so equal situations always
 // render the same string. See the file header for the vocabulary. Read-only:
 // it takes the bridge's RLock once and never mutates any store.
 //
@@ -169,6 +173,9 @@ func (b *NginxBridge) challengeSources(fpID, ip, host, country string, asn uint)
 	}
 	if id, ok := challengeGroupNotes.get(challengeV2MarkKey(ip, host), now); ok {
 		out = append(out, srcGroup+":"+srcReasonToken(id))
+	}
+	if _, ok := challengeCrowdNotes.get(challengeV2MarkKey(ip, host), now); ok {
+		out = append(out, srcCrowd)
 	}
 	if a := FingerprintPolicyForID(fpID); a == "challenge" || a == "challenge_v2" {
 		out = append(out, srcFP)

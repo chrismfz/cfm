@@ -1149,6 +1149,9 @@ func init() {
 		// distributed_vhost.go, shadow: the clients a challenge keyed on one
 		// exact browser UA on one vhost would meet.
 		webdet.ConfigureDistributedVhostShadow(kvBool(kv, "DISTRIBUTED_VHOST_SHADOW", true))
+		// challenge_crowd_gate.go: those clients are challenged, the rest of
+		// the vhost is not. Default off; needs the two switches above.
+		webdet.ConfigureChallengeCrowdArm(kvBool(kv, "CHALLENGE_CROWD_ARM", false))
 		// url_crawl.go, shadow: a crowd walking one part of a site (its
 		// filters, a listing), a URL each.
 		webdet.ConfigureURLCrawlShadow(kvBool(kv, "URL_CRAWL_SHADOW", true))

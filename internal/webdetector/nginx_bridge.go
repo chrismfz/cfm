@@ -2328,6 +2328,18 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		groupSpared = b.groupArmSpares(host, groupASN)
 		groupArm = groupSpared == ""
 	}
+	// The crowd challenge (CHALLENGE_CROWD_ARM, default off;
+	// challenge_crowd_gate.go): a page asked with the browser UA that a crowd
+	// is using on this vhost now. Web scope only, direct clients only (the
+	// crowd's count has no proxied ones). The cheap test, a lock-free lookup
+	// nearly every request fails, comes first.
+	crowdArm, crowdSpared, crowdASN := false, "", uint32(0)
+	if sc := strings.TrimSpace(q.Get("scope")); crowdArmOn.Load() && (sc == "" || sc == "web") && q.Get("px") != "1" &&
+		distributedVhost.crowded(normalizeHost(host), ua, now) && groupArmPage(method, uri, qs) {
+		crowdASN = asnInline()
+		crowdSpared = b.crowdArmSpares(normalizeHost(host), ip, crowdASN, now)
+		crowdArm = crowdSpared == ""
+	}
 
 	ipAction := "allow"
 	vhAction := "allow"
@@ -2397,7 +2409,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		vhAction = h.Action
 		vhReason = h.Reason
 	}
-	if groupArm && vhAction == "allow" {
+	if (groupArm || crowdArm) && vhAction == "allow" {
 		vhAction = "challenge"
 	}
 
@@ -2635,8 +2647,16 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	case groupArm && vhAction == "challenge":
 		noteGroupChallenge(groupIDs, ip, host, uri, qs, country, groupASN, now)
 	case groupSpared != "":
-		logGroupArm("group_spared", groupIDs, ip, host, uri, qs, country, groupASN, " why="+groupSpared, now)
+		logTargetedArm(groupArmLog, "group_spared", groupIDs, ip, host, uri, qs, country, groupASN, " why="+groupSpared, now)
 		noteFlowSpared(srcGroup, host, ip, now)
+	}
+	switch {
+	case ipAction == "block" || solvedOK:
+	case crowdArm && vhAction == "challenge":
+		noteCrowdChallenge(ip, host, uri, qs, ua, country, crowdASN, now)
+	case crowdSpared != "":
+		logTargetedArm(crowdArmLog, "crowd_spared", []string{crowdUAHash(ua)}, ip, host, uri, qs, country, crowdASN, " why="+crowdSpared, now)
+		noteFlowSpared(srcCrowd, host, ip, now)
 	}
 
 	okStateProbe(ip, host, scope, ua, preOKVh, preOKIP, vhAction, ipAction, okOverrode, now)
