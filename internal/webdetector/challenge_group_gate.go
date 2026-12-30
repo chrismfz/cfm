@@ -56,7 +56,7 @@ import (
 //
 // Its rejects feed the group, so a group lives as long as its farm keeps
 // coming; they add no client that lacks a tell. A solve or reject that only
-// this challenge covers is not booked in the ASN reputation (onlyGroupSrc):
+// this challenge covers is not booked in the ASN reputation (onlyTargetedSrc):
 // it samples only clients that look like a farm, and the clean rule would
 // read an ISP's people against a farm count no whole-crowd challenge made.
 //
@@ -126,28 +126,31 @@ func (b *NginxBridge) groupArmSpares(host string, asn uint32) string {
 // as unsolicited, which withholds with no backoff and no button.
 func noteGroupChallenge(ids []string, ip, host, uri, qs, cc string, asn uint32, now time.Time) {
 	challengeGroupNotes.put(challengeV2MarkKey(ip, host), ids[0], now)
-	logGroupArm("group_challenge", ids, ip, host, uri, qs, cc, asn, "", now)
+	logTargetedArm(groupArmLog, "group_challenge", ids, ip, host, uri, qs, cc, asn, "", now)
 }
 
-// onlyGroupSrc reports a web solve that the group challenge alone covered (the
-// note knows no scope: a panel port's own challenge is never this one).
-func (s ChallengeSolve) onlyGroupSrc() bool {
+// onlyTargetedSrc reports a web solve that only the group and the crowd
+// challenge covered (their notes know no scope: a panel port's own challenge is
+// never one of them).
+func (s ChallengeSolve) onlyTargetedSrc() bool {
 	for _, src := range s.Src {
-		if !strings.HasPrefix(src, srcGroup+":") {
+		if !strings.HasPrefix(src, srcGroup+":") && src != srcCrowd {
 			return false
 		}
 	}
 	return s.Scope == "web" && len(s.Src) > 0
 }
 
-func logGroupArm(field string, ids []string, ip, host, uri, qs, cc string, asn uint32, tail string, now time.Time) {
+// logTargetedArm writes a line of a challenge aimed at some clients of a vhost
+// (the group challenge, the crowd challenge), throttled by its own limiter.
+func logTargetedArm(lim *preLogLimiter, field string, ids []string, ip, host, uri, qs, cc string, asn uint32, tail string, now time.Time) {
 	// spared and challenged are throttled apart: a client can turn from one
 	// to the other
 	client := field + "|" + ipkey.Client(ip) + "|" + cutUTF8(host, groupMaxHost)
-	if ids = groupArmLog.fresh(client, ids, now); len(ids) == 0 || !groupArmLog.budget(now) {
+	if ids = lim.fresh(client, ids, now); len(ids) == 0 || !lim.budget(now) {
 		return
 	}
-	groupArmLog.record(client, ids, now)
+	lim.record(client, ids, now)
 	preLogLine("[challenge] " + field + "=" + strings.Join(ids, "+") + " ip=" + logToken(ip) + " host=" + logToken(host) +
 		" path=" + LogURI(familyOf(uri, qs)) + " cc=" + logToken(orDash(cc)) + " asn=" + strconv.FormatUint(uint64(asn), 10) + tail)
 }

@@ -67,7 +67,7 @@ func bookOutcome(kind outcomeKind, s *ChallengeSolve, sig *humanitySignals, at t
 
 	case outcomeRejected:
 		logging.LogfCHALLENGES("%s", s.RejectLine())
-		if !s.onlyGroupSrc() {
+		if !s.onlyTargetedSrc() {
 			asnRep.note(s.ASN, s.ASNName, s.IP, asnFarm, at) // ASN reputation (asn_rep.go)
 		}
 		noteChallengeGroupReject(*s, sig, at) // G0 groups
@@ -100,7 +100,7 @@ func bookOutcome(kind outcomeKind, s *ChallengeSolve, sig *humanitySignals, at t
 				noteFormArmVerify(s.IP, s.Host, formArmSolvedNoInput)
 			}
 		}
-		if input && !s.onlyGroupSrc() {
+		if input && !s.onlyTargetedSrc() {
 			asnRep.note(s.ASN, s.ASNName, s.IP, asnPeople, at)
 			if s.StrongInput {
 				asnRep.note(s.ASN, s.ASNName, s.IP, asnStrong, at)
