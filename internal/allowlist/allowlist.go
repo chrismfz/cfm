@@ -34,8 +34,11 @@ type Entry struct {
 	CIDR     string
 	TTL      *time.Duration
 	Until    *time.Time
-	FilePath string
-	Line     int
+	// BadOption is a "key=value" after the token that is not a valid ttl= or
+	// until= ("" for none): the entry then reads as if it had no end.
+	BadOption string
+	FilePath  string
+	Line      int
 }
 
 type Meta struct {
@@ -153,18 +156,19 @@ func parseEntries(ctx context.Context, content, filePath string, opts ReadOption
 
 		token := strings.TrimSpace(fields[0])
 		ttl, until := parseTTLUntil(fields[1:])
+		bad := badOption(fields[1:])
 
 		if strings.ContainsRune(token, '/') {
 			if _, nw, err := net.ParseCIDR(token); err == nil {
 				nw.IP = nw.IP.Mask(nw.Mask)
-				out = append(out, Entry{Kind: KindCIDR, Token: token, CIDR: nw.String(), TTL: ttl, Until: until, FilePath: filePath, Line: lineNo})
+				out = append(out, Entry{Kind: KindCIDR, Token: token, CIDR: nw.String(), TTL: ttl, Until: until, BadOption: bad, FilePath: filePath, Line: lineNo})
 				meta = append(meta, Meta{FilePath: filePath, Line: lineNo, Token: token, Kind: KindCIDR})
 			}
 			continue
 		}
 
 		if ip := net.ParseIP(token); ip != nil {
-			out = append(out, Entry{Kind: KindIP, Token: token, IP: ip, TTL: ttl, Until: until, FilePath: filePath, Line: lineNo})
+			out = append(out, Entry{Kind: KindIP, Token: token, IP: ip, TTL: ttl, Until: until, BadOption: bad, FilePath: filePath, Line: lineNo})
 			meta = append(meta, Meta{FilePath: filePath, Line: lineNo, Token: token, Kind: KindIP, ResolvedIP: []string{canonicalIP(ip)}})
 			continue
 		}
@@ -189,7 +193,7 @@ func parseEntries(ctx context.Context, content, filePath string, opts ReadOption
 			if ip == nil {
 				continue
 			}
-			out = append(out, Entry{Kind: KindHostname, Token: host, IP: ip, TTL: ttl, Until: until, FilePath: filePath, Line: lineNo})
+			out = append(out, Entry{Kind: KindHostname, Token: host, IP: ip, TTL: ttl, Until: until, BadOption: bad, FilePath: filePath, Line: lineNo})
 			resolved = append(resolved, canonicalIP(ip))
 		}
 		meta = append(meta, Meta{FilePath: filePath, Line: lineNo, Token: host, Kind: KindHostname, ResolvedIP: dedupStrings(resolved)})
@@ -235,6 +239,19 @@ func parseTTLUntil(fields []string) (*time.Duration, *time.Time) {
 		}
 	}
 	return ttl, until
+}
+
+// badOption returns the first key=value field parseTTLUntil takes nothing from.
+func badOption(fields []string) string {
+	for _, f := range fields {
+		if !strings.Contains(f, "=") {
+			continue
+		}
+		if ttl, until := parseTTLUntil([]string{f}); ttl == nil && until == nil {
+			return f
+		}
+	}
+	return ""
 }
 
 func DurationFromEntryNow(e Entry, now time.Time) *time.Duration {

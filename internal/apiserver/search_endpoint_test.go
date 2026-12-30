@@ -75,7 +75,7 @@ func TestSearchEndpointReturnsLocations(t *testing.T) {
 	}
 }
 
-// no_ban names the NOBAN feeds, apart from the locations (it blocks nothing);
+// no_ban names the ignore list's sources, apart from the locations (it blocks nothing);
 // absent for an address on none.
 func TestSearchEndpointNoBan(t *testing.T) {
 	orig := locateFind

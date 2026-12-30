@@ -110,10 +110,9 @@ func waitFor(t *testing.T, ok func() bool) {
 	t.Fatal("timed out")
 }
 
-// IGNORE was parsed as its own type and then applied as a BLOCK everywhere
-// (it dropped the addresses it meant to spare): it is now skipped at parse
-// time, like any unknown type, never turned into a block.
-func TestParseConfigSkipsIgnoreAndUnknownTypes(t *testing.T) {
+// An unknown type is skipped at parse time with a warning, never turned into a
+// block; an IGNORE feed, which once was one, has no nft set.
+func TestParseConfigSkipsUnknownTypes(t *testing.T) {
 	feeds, warnings, err := ParseConfigReport(strings.NewReader(
 		"SPARE|IGNORE|3600|0|https://example.org/spare.txt\n" +
 			"ODD|DENY|3600|0|https://example.org/odd.txt\n" +
@@ -121,10 +120,13 @@ func TestParseConfigSkipsIgnoreAndUnknownTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(warnings) != 2 || !strings.Contains(warnings[0], "line 1 (SPARE): type IGNORE") || !strings.Contains(warnings[1], `line 2 (ODD): type "DENY"`) {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `line 2 (ODD): type "DENY"`) {
 		t.Fatalf("warnings %q", warnings)
 	}
-	if len(feeds) != 1 || feeds[0].Name != "MYALLOW" || feeds[0].Type != TypeAllow {
+	if len(feeds) != 2 || feeds[0].Type != TypeIgnore || feeds[1].Name != "MYALLOW" || feeds[1].Type != TypeAllow {
 		t.Fatalf("feeds %+v", feeds)
+	}
+	if got := NFTFeedNames(feeds); len(got) != 1 || got[0] != "MYALLOW" {
+		t.Fatalf("feeds with nft sets: %v", got)
 	}
 }

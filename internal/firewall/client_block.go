@@ -41,8 +41,8 @@ import (
 //     address or network (ignore_v6 / ignore_v6_nets, and IGNORE_IPS /
 //     IGNORE_NETS), or a trusted proxy's range (Cloudflare's: a detector that
 //     saw a proxy's own address must not ban the proxy's /64). The last two
-//     come through SetClientNetExempt, as does an address on a NOBAN feed
-//     (docs/noban-feeds.md). nft has no accept for any of them
+//     come through SetClientNetExempt, as does an address on the ignore list
+//     (docs/ignore-list.md). nft has no accept for any of them
 //     before its drops;
 //   - the backend cannot write the set (no SetElemWriter, a read or write
 //     error).
@@ -260,9 +260,9 @@ func ClientNetExempted(p netip.Prefix) string {
 	return ""
 }
 
-// ErrNoBan is an automatic ban's refusal of an address on a NOBAN feed
-// (docs/noban-feeds.md).
-var ErrNoBan = errors.New("on a NOBAN feed, never banned automatically")
+// ErrNoBan is an automatic ban's refusal of an address on the ignore list
+// (docs/ignore-list.md).
+var ErrNoBan = errors.New("on the ignore list, never banned automatically")
 
 // noBanErr is ErrNoBan for a listed ip, nil for any other. Every automatic
 // ban asks it: ExtendClientBlock and BlockClientPermanent (the L7 blockers),
@@ -295,7 +295,7 @@ func ClientNet(ip net.IP) (netip.Prefix, bool) {
 // ExtendClientBlock is ExtendBlock for an automatic L7 blocker: an IPv6
 // client is banned as its /64. elem is what was banned (the /64, or the
 // address), which the caller hands to the edge ban store (edgeban.BanElem)
-// so the edge answers for exactly what nft drops. An address on a NOBAN feed
+// so the edge answers for exactly what nft drops. An address on the ignore list
 // is refused (ErrNoBan).
 func ExtendClientBlock(be Backend, ip net.IP, ttl time.Duration) (elem string, kept bool, err error) {
 	if err := noBanErr(ip); err != nil {

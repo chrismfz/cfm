@@ -61,7 +61,7 @@ type source struct {
 	allow bool
 	// challenge: a CHALLENGE feed (challenge.go), never a block source.
 	challenge bool
-	// noban: a NOBAN feed (noban.go), neither a block nor an allow source.
+	// noban: a source of the ignore list (noban.go), neither a block nor an allow source.
 	noban bool
 	t     table
 }
@@ -618,6 +618,9 @@ func ResetForTest() {
 	bansMu.Lock()
 	bans = map[string][]timedElem{}
 	bansMu.Unlock()
+	ignoreMu.Lock()
+	ignoreLines = nil
+	ignoreMu.Unlock()
 	logSeen.Range(func(k, _ any) bool { logSeen.Delete(k); return true })
 	nLogKeys.Store(0)
 	modeFeed.Store(DefaultModeFeed)

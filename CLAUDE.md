@@ -1172,7 +1172,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Site Cache (per-vhost edge caching): design + as-built / operating it | `docs/site-cache-design.md` · `docs/site-cache-runbook.md` |
 | Vhost lockdown (no client exemption on a manual vhost challenge: crawler storms) | `docs/vhost-lockdown.md` |
 | Proxied-client IP filter (fleet feeds, local bans and allows for clients behind Cloudflare) | `docs/proxied-ipfilter.md` |
-| NOBAN feeds (never banned or challenged per IP automatically, no port opened; `internal/proxyipfilter`) | `docs/noban-feeds.md` |
+| The ignore list (`cfm.ignore` + `IGNORE` feeds, once `NOBAN`: never banned or challenged per IP automatically, no port opened; `internal/proxyipfilter`) | `docs/ignore-list.md` |
 | IPv6 fragment guard (CVE-2026-139281 mitigation without a reboot: `ip6 cfm_frag6_guard`, `FRAG6_GUARD`) | `docs/frag6-guard.md` |
 | ICMP error guard (CVE-2026-157840 "ConfusedTCP" mitigation without a reboot: `ip cfm_icmp_err_guard`, `ICMP_ERR_GUARD`) | `docs/icmp-err-guard.md` |
 | Imunify360 vs CFM: what Imunify catches that CFM does not (measured on earth; status of each gap) | `docs/imunify360-gap-analysis.md` (WebShield included) |

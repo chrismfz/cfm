@@ -8,7 +8,7 @@ import (
 	"cfm/internal/proxyipfilter"
 )
 
-// IP_SCORE_RULES' challenge asks the NOBAN feeds as the other per-IP triggers
+// IP_SCORE_RULES' challenge asks the ignore list as the other per-IP triggers
 // do: a listed address is neither challenged nor alerted, unless it reached a
 // vhost in lockdown. An unlisted one is.
 func TestEmitIPBlocksChallengeAsksTheNoBanFeeds(t *testing.T) {

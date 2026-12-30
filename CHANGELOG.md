@@ -21,6 +21,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **One ignore list: `cfm.ignore` for a node, an `IGNORE` feed for the fleet.** An address on it is never banned or challenged per IP by this
+  node on its own; no port is opened to it, and the WAF, the block lists and a manual ban still apply. `IGNORE` in `cfm.blocklists` is the
+  type that came as `NOBAN` in 2026.12.30, which stays valid. The stock line is now `MYIGNORE|IGNORE|…`, still commented out. **A cfm
+  before 2026.11.27 applies an `IGNORE` feed as a BLOCK: upgrade a node before the line reaches it.** To keep an address out of the WAF and
+  the challenges too is another list, `IGNORE_IPS` / `IGNORE_NETS` (`docs/ignore-list.md`).
 - **A crowd can be challenged instead of the site it is on (`CHALLENGE_CROWD_ARM`, off by default).** While 30+ addresses use one exact browser on one
   site, a page or two each and almost none loading a file of it, page requests with that browser there are challenged; the site's other visitors are not.
   Left out: who browsed the site in the last hour, networks whose people solved other challenges on the node, sites where those networks' visitors load no
@@ -35,6 +40,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`kind=waf_judge_differs`), without the visitor's address, host or path. `WAF_JUDGE = lua` turns it off within 15 seconds.
 
 ### Changed
+- **`cfm.ignore` now does what its name says: no detector bans an address on it.** Until now it only spared it the port-scan / flood
+  autoblock, and a detector's ban went through. A line you remove now stops counting at once (it stayed in nft until a reset), and one whose
+  `until=` has passed is no longer made permanent by a restart. **Look at each node's file before you upgrade**: every address in it stops
+  being banned automatically. A network wider than /8 (IPv6: /16) is skipped.
 - **cfm-edge sends the daemon the line of each request itself, and no line is lost while the daemon restarts.** The web detector lives on these
   lines; until now those of each restart, a few seconds of them, were gone. cfm-edge keeps them, up to 2 minutes, and gives them when
   the daemon is back, each counted in the time it is from. **Needs the next cfm-edge release**: the packages refuse an older one next to
@@ -70,7 +79,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the block lists, a manual ban, the WAF and the vhost challenges apply as to anyone. What it did is still logged and
   stored, without a mail. The list survives a restart while its source is down, and an answer with no address in it.
   Shipped commented out, as `MYNOBAN`, for cfm-web's new ignore list; nothing changes until the line is on. It does not
-  lift a ban that already exists. An older cfm skips the line (`docs/noban-feeds.md`).
+  lift a ban that already exists. An older cfm skips the line (`docs/ignore-list.md`).
 - **WAF rule 447 logs a PHP file asked for in a folder that holds none to run**: `wp-content/uploads`, `cache`, `languages`, `mu-plugins`,
   `wp-includes`, `.well-known`, Joomla's `/images`, `/tmp` and others, where a backdoor is dropped and run whatever its name is.
   `logonly`: nothing is refused. The log says the folder (`WAF_PHP_DIR:UPLOADS`). Autoptimize's and WebP Converter's scripts and two of

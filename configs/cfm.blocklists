@@ -1,13 +1,14 @@
 # NAME|TYPE|INTERVAL_SECONDS|MAX|URL[|TTL=<duration>]
 # TYPE: BLOCK (nft drops it), ALLOW (cancels a block), CHALLENGE (no nft:
-# a challenge floor for web clients, [webdetector] LIST_CHALLENGE), NOBAN (no
-# nft: this node never bans or challenges it per IP on its own; opens no port).
-# There is no IGNORE type: older daemons applied it as a BLOCK.
+# a challenge floor for web clients, [webdetector] LIST_CHALLENGE), IGNORE (no
+# nft: this node never bans or challenges it per IP on its own; opens no port;
+# the fleet's part of cfm.ignore). NOBAN is the same type. A cfm before
+# 2026.11.27 applies IGNORE as a BLOCK: never copy such a line to one.
 # ALLOW opens EVERY port of the node to its addresses: our own only.
 MYALLOW|ALLOW|3600|0|https://cfm.myip.gr/whitelist.txt
 # The fleet ignore list: monitors, payment providers, customers' offices
-# (docs/noban-feeds.md). Opt-in per node: uncomment once cfm-web serves it.
-#MYNOBAN|NOBAN|3600|0|https://cfm.myip.gr/ignore.txt
+# (docs/ignore-list.md). Opt-in per node: uncomment once cfm-web serves it.
+#MYIGNORE|IGNORE|3600|0|https://cfm.myip.gr/ignore.txt
 # The fleet blacklist (cfm-web: every node's reported bans, ~270k entries).
 # Opt-in per node, not provisioned by cfm-web: uncomment to enforce it here.
 # Keep the name MYBLOCK, which the docs and the proxied-ipfilter log use.
