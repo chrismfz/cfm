@@ -176,6 +176,7 @@ type SiteCacheAdvice struct {
 type SiteCacheCause struct {
 	Why    string `json:"why"`              // "anew" (no copy, or it had ended), "cookie", "cookies" (several, not named), or the edge's word
 	Cookie string `json:"cookie,omitempty"` // for "cookie"
+	How    string `json:"how,omitempty"`    // auth, strict: the visitor sent it; set: the page set it; empty: both
 	Pages  int    `json:"pages"`
 	Step   string `json:"step,omitempty"` // what can be done about it: ignore, viewed, session, cookie, header
 	Ignore string `json:"ignore,omitempty"`
@@ -279,7 +280,7 @@ type siteCacheCauseOf struct {
 	step, cookie, ignore string
 	pages                int
 	what                 string // for one without a step
-	why                  string
+	why, how             string
 	row                  SiteCacheCookieRow // for a cookie's
 }
 
@@ -293,8 +294,9 @@ func siteCacheCausesOf(e SiteCacheEntry, r siteCacheOpenedRead) []siteCacheCause
 		step := siteCacheCookieStep(c, e)
 		if i := slices.IndexFunc(causes, func(x siteCacheCauseOf) bool { return x.cookie == c.Cookie && x.step == step }); i >= 0 {
 			causes[i].pages += c.Pages // sent, and set
+			causes[i].how = ""
 		} else {
-			causes = append(causes, siteCacheCauseOf{step, c.Cookie, c.Ignore, c.Pages, "the cookie " + c.Cookie, "cookie", c})
+			causes = append(causes, siteCacheCauseOf{step, c.Cookie, c.Ignore, c.Pages, "the cookie " + c.Cookie, "cookie", c.How, c})
 		}
 	}
 	for why, n := range r.Why {
@@ -318,6 +320,7 @@ var siteCacheWhyText = map[string]string{
 	"uncacheable/setcookie": "The page set a cookie, so it is one visitor's.",
 	"waf":                   "The WAF had something to say about the request, so its answer is not kept. As it should be.",
 	"cookie-size":           "The visitor sent more cookies than the edge reads.",
+	"other":                 "Several small reasons that there was no room to name.",
 }
 
 // siteCacheCauses words every cause for the page of one site. The proposal of a longer life stays with the site's Step.
@@ -329,7 +332,7 @@ func siteCacheCauses(e SiteCacheEntry, r siteCacheOpenedRead) []SiteCacheCause {
 		}
 		x := SiteCacheCause{Why: c.why, Pages: c.pages, Step: c.step, Ignore: c.ignore}
 		if c.why == "cookie" {
-			x.Cookie = c.cookie
+			x.Cookie, x.How = c.cookie, c.how
 		}
 		switch {
 		case c.why == "anew":
@@ -372,6 +375,10 @@ func siteCacheKeptCookie(c SiteCacheCookieRow, e SiteCacheEntry) string {
 		return "The visitor sent it. By its name it is a login's, a session's, a cart's, or changes the page for its visitor: as it should be."
 	case strings.HasPrefix(name, siteCacheConsentPrefix):
 		return "The page itself sets this visitor's answer to the consent banner, so it is never stored."
+	case name == siteCacheViewedCookie:
+		return "WooCommerce's \"Recently viewed\" widget sets it. A site with a policy of its own can ignore it; a wildcard's cannot."
+	case siteCacheTrackingNameError(name) == nil: // (only its __Host- or __Secure- is in the way)
+		return "The page sets it, so the page is one visitor's. Find what sets it, and whether everyone needs it."
 	}
 	return "The page sets it, and by its name it is one visitor's (a session, a login, a cart), so CFM never ignores it. Normal for who has a cart or logs in; " +
 		"when most pages set it, a plugin or the theme gives it to everyone: find which."

@@ -29,14 +29,14 @@ const TAGS = Object.freeze({
   gain: ["could gain", "warn", 3], none: ["", "", 4], off: ["opted out", "", 4],
 });
 
-// knownSites: every site this page has heard of, once. www.x is x, unless www.x has the policy.
-export function knownSites({ entries = [], history = [], gain = [], vhosts = [] } = {}) {
+// knownSites: every site this page has heard of, once. www.x is x, unless www.x has the policy or is all the caller may ask for.
+export function knownSites({ entries = [], history = [], gain = [], vhosts = [], inScope = () => true } = {}) {
   const out = new Map();
   const has = new Set((entries || []).map((e) => canonHost(e && e.host)));
   const add = (raw, kind) => {
     let h = canonHost(raw);
     if (!h) return;
-    if (h.startsWith("www.") && !has.has(h)) h = h.slice(4);
+    if (h.startsWith("www.") && !has.has(h) && inScope(h.slice(4))) h = h.slice(4);
     if (!out.has(h)) out.set(h, { host: h, kind });
   };
   for (const e of entries || []) add(e && e.host, entryKind(e));
@@ -71,7 +71,7 @@ export function pickSites(query, sites, limit = 12) {
 
 const STATE = Object.freeze({
   on: ["page cache on", "ok"], trial: ["on trial", "info"], static: ["static files only", "info"], off: ["opted out", ""],
-  none: ["no policy", ""], unreadable: ["policy not readable", "warn"],
+  none: ["no policy", ""], unreadable: ["policy not readable", "warn"], unloaded: ["policy not loaded", ""],
 });
 
 // siteReport: everything the card shows. `history` and `gain` are the two answers for this host, `entries` and
@@ -80,20 +80,25 @@ export function siteReport(host, { history = null, gain = null, entries = [], un
   const policy = canonHost((history && history.policy) || "");
   const entry = (entries || []).find((e) => canonHost(e && e.host) === policy) || null;
   const frozen = Boolean(policy) && !entry && (unloadable || []).some((h) => canonHost(h) === policy);
-  const kind = frozen ? "unreadable" : entry ? entryKind(entry) : "none";
+  const kind = frozen ? "unreadable" : entry ? entryKind(entry) : policy ? "unloaded" : "none"; // (named by the daemon, and not on the page's list yet)
   const row = ((history && history.rows) || [])[0] || null;
   const advice = ((history && history.sites) || [])[0] || null;
-  const cand = kind === "on" || kind === "off" ? null : ((gain && gain.rows) || []).find((r) => !r.trial || r.host === policy) || null;
+  const noSite = Boolean(gain && gain.no_site);
+  const cand = ["on", "off", "unloaded"].includes(kind) ? null : ((gain && gain.rows) || []).find((r) => !r.trial || r.host === policy) || null;
   const trial = kind === "trial" && cand && cand.trial ? trialView(cand, nowMs) : null;
+  const last = gain && num(gain.hours) ? `the last ${num(gain.hours)} h` : "the last day";
+  const wild = isWildcard(policy) && policy !== canonHost(host);
   const [pill, tone] = kind === "on" && advice ? SITE_STATES[advice.state] || STATE.on : STATE[kind];
   return {
-    host, policy, kind, entry, pill, tone,
+    host, policy, kind, entry, pill, tone, noSite,
+    coveredText: !wild ? "The numbers are of both names." : cand ? "What was given is of all it covers; what could be is of this site alone." : "The numbers are of all it covers.",
     covered: policy && policy !== canonHost(host) ? policy : "",
     policyText: policyText(kind, entry, scoped),
-    say: sayText(kind, advice, cand, trial, Boolean(gain) && !scoped),
+    say: sayText(kind, advice, cand, trial, { sure: Boolean(gain) && !scoped, last, wild, noSite }),
+    stepped: kind === "on" && Boolean(advice && advice.step),
     step: kind === "on" && advice ? { ...advice, updated: String(advice.policy_updated_at || ""), step: String(advice.step || "") } : null,
     warn: warnText(kind, switches),
-    tiles: tiles(kind, row, entry, cand, trial),
+    tiles: tiles(kind, row, entry, cand, trial, last),
     who: row ? whoRows(row) : [],
     windowed: Boolean(row) || kind === "on" || kind === "static" || kind === "off", // the choice of hours changes something
     could: cand && !cand.trial ? candidateView(cand) : null,
@@ -108,6 +113,7 @@ function policyText(kind, entry, scoped) {
   if (kind === "none" && scoped) return "You have no policy for it. One of the server operator, not shown here, may cover it.";
   if (kind === "none") return "No policy covers it: nothing of it is cached.";
   if (kind === "unreadable") return "This version cannot read its policy: nothing of it is cached.";
+  if (kind === "unloaded") return "Its policy is not on this page's list yet.";
   if (kind === "off") return "Opted out: nothing of it is cached, and nothing is counted for it.";
   const mi = entry.micro || {};
   const parts = [];
@@ -122,8 +128,8 @@ function policyText(kind, entry, scoped) {
   return `${text[0].toUpperCase()}${text.slice(1)}.`;
 }
 
-// sure: the daemon was asked for the site's pages, and a site it does not name has none.
-function sayText(kind, advice, cand, trial, sure) {
+// sure: the daemon was asked for the site's pages; last: how far back it knows them.
+function sayText(kind, advice, cand, trial, { sure, last, wild, noSite }) {
   if (kind === "on") return advice ? String(advice.say || "") || "Nothing to do." : "";
   if (kind === "off") return "To see what the page cache would do for it, start a trial: it stores nothing.";
   if (trial) {
@@ -131,9 +137,13 @@ function sayText(kind, advice, cand, trial, sure) {
     return `${trial.copyPct} % of the pages people asked for would have been a copy${trial.enough ? "" : ", of too few pages to tell much yet"}.` +
       (trial.freedPct != null ? ` Up to ${trial.freedPct} % if the site stopped giving everyone a session, or a cookie it can do without.` : "");
   }
-  if (kind === "unreadable") return "";
-  if (cand && num(cand.people) + num(cand.bots) > 0) return "The most it could give, with copies up to 1 h old. The log does not say which cookies a visitor has: a trial gives the real number, and stores nothing.";
-  return sure ? "No page of it was asked for here in the last day." : "";
+  if (noSite && kind === "none") return "This is no site's name: the edge never caches a panel's, a mail service's or an address.";
+  if (kind === "unreadable" || kind === "unloaded") return "";
+  if (cand && num(cand.people) + num(cand.bots) > 0) {
+    return "The most it could give, with copies up to 1 h old. The log does not say which cookies a visitor has: a trial gives the real number, and stores nothing." +
+      (wild ? " For one, give the site a policy of its own first." : "");
+  }
+  return sure ? `No numbers of its pages here over ${last}.` : "";
 }
 
 function warnText(kind, sw) {
@@ -143,7 +153,7 @@ function warnText(kind, sw) {
   return "";
 }
 
-function tiles(kind, row, entry, cand, trial) {
+function tiles(kind, row, entry, cand, trial, last) {
   const out = [];
   const pages = (row && row.pages) || {};
   const st = (row && row.static) || {};
@@ -163,10 +173,12 @@ function tiles(kind, row, entry, cand, trial) {
   if (!pageTier && cand) {
     const t = trial ? cand.trial : cand;
     const to = trial ? "" : "up to ";
+    const some = trial ? trial.judged > 0 : num(cand.people) + num(cand.bots) > 0;
+    const none = trial ? "no page judged yet" : "no page counted";
     const lead = trial ? "Would have saved" : "Could save";
-    out.push({ key: "time", label: `${lead}: site time`, value: `${to}${hoursText(t.saved_seconds)}`, sub: trial ? "since the trial began" : "in the last day" });
-    out.push({ key: "bytes", label: `${lead}: data`, value: t.saved_bytes == null ? "-" : `${to}${bytesText(t.saved_bytes)}`, sub: t.saved_bytes == null ? "not all measured yet" : "of pages, people and bots" });
-    out.push({ key: "takes", label: "A page takes the site", value: seconds(num(cand.avg_ms) / 1000), sub: "on average" });
+    out.push({ key: "time", label: `${lead}: site time`, value: some ? `${to}${hoursText(t.saved_seconds)}` : "-", sub: !some ? none : trial ? "since the trial began" : `in ${last}` });
+    out.push({ key: "bytes", label: `${lead}: data`, value: !some || t.saved_bytes == null ? "-" : `${to}${bytesText(t.saved_bytes)}`, sub: !some ? none : t.saved_bytes == null ? "not all measured yet" : "of pages, people and bots" });
+    out.push({ key: "takes", label: "A page takes the site", value: num(cand.people) + num(cand.bots) ? seconds(num(cand.avg_ms) / 1000) : "-", sub: "on average" });
   }
   if (v) {
     const withPages = pageTier || counted;
@@ -208,11 +220,15 @@ function causeName(why, cookie) {
   return w[0].toUpperCase() + w.slice(1);
 }
 
+const HOW = Object.freeze({ set: " (the page set it)", auth: " (the visitor sent it)", strict: " (the visitor sent it)" });
+
 // causeRows: the daemon's causes with their share of all the pages. The words are its own.
 function causeRows(advice) {
   const all = num(advice && advice.pages);
-  return ((advice && advice.causes) || []).map((c) => ({
-    key: `${c.why} ${c.cookie || ""}`, name: causeName(String(c.why), String(c.cookie || "")), cookie: String(c.cookie || ""), pages: num(c.pages),
+  const list = (advice && advice.causes) || [];
+  const twice = (c) => c.cookie && list.filter((x) => x.cookie === c.cookie).length > 1; // sent by some, set by some pages
+  return list.map((c) => ({
+    key: `${c.why} ${c.cookie || ""} ${c.how || ""} ${c.step || ""}`, name: causeName(String(c.why), String(c.cookie || "")) + ((twice(c) && HOW[c.how]) || ""), cookie: String(c.cookie || ""), pages: num(c.pages),
     width: share(num(c.pages), all) || 0, pct: pctText(c.pages, all), say: String(c.say || ""), step: String(c.step || ""), ignore: String(c.ignore || ""),
     blame: c.why !== "anew",
   }));
@@ -234,10 +250,10 @@ function trialCauses(t, all) {
   const add = (key, name, pages, say, cookie = "") => {
     if (pages > 0) out.push({ key, name, cookie, pages, width: share(pages, all) || 0, pct: pctText(pages, all), say, step: "", ignore: "", blame: key !== "first" });
   };
-  const view = trialView({ trial: t });
+  const view = trialView({ trial: t }, 0, Infinity);
   for (const c of view.cookies) add(`${c.what} ${c.cookie}`, causeName("", c.cookie), c.pages, `${c.what[0].toUpperCase()}${c.what.slice(1)}. ${c.advice}`.trim(), c.cookie);
   // what is left, so that all of them and the copies are all the pages
-  add("cookies", causeName("cookies", ""), sum(why.filter(([w]) => ofCookie(w))) - view.cookies.reduce((a, c) => a + c.pages, 0), "");
+  add("cookies", causeName("cookies", ""), sum(why.filter(([w]) => ofCookie(w))) - view.cookies.reduce((a, c) => a + c.pages, 0), "More cookies than are named here.");
   add("first", "The first request of a page", all - num(t.copies) - num(t.bots_copies) - sum(why), "It would have been stored: every copy begins with one of these.");
   for (const [w, n] of why) {
     if (!ofCookie(w)) add(w, causeName(w, ""), n, TRIAL_SAY[w] || (w.startsWith("vary-") || w.startsWith("uncacheable/") ? "Look at the headers the site sends." : ""));
@@ -305,8 +321,8 @@ export function siteActions(report, { inScope = true } = {}) {
   const wild = isWildcard(report.host);
   return {
     edit: Boolean(report.entry),
-    create: !report.entry && report.kind !== "unreadable" && !wild && inScope,
-    trial: ["none", "static", "off"].includes(report.kind) && !isWildcard(report.covered) && !wild && inScope,
+    create: (report.kind === "none" || isWildcard(report.covered)) && !report.noSite && !wild && inScope,
+    trial: !report.noSite && ["none", "static", "off"].includes(report.kind) && !isWildcard(report.covered) && !wild && inScope,
     turnOn: report.kind === "trial", endTrial: report.kind === "trial",
     purge: report.kind === "on" || report.kind === "static",
   };

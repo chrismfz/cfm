@@ -51,7 +51,7 @@
           <div class="sc-one-head">
             <div>
               <h2>{{ scReport.host }} <span class="pill" :class="scReport.tone">{{ scReport.pill }}</span></h2>
-              <p class="muted">{{ scReport.policyText }}<span v-if="scReport.covered"> By the policy of <code>{{ scReport.covered }}</code>, and the numbers are of all it covers.</span></p>
+              <p class="muted">{{ scReport.policyText }}<span v-if="scReport.covered"> By the policy of <code>{{ scReport.covered }}</code>. {{ scReport.coveredText }}</span></p>
             </div>
             <div class="toolbar wrap">
               <button class="btn-sm" v-if="scReportCan.turnOn" :disabled="scBusy" @click="turnOnSCTrial(scReport.policy)">Turn the page cache on</button>
@@ -65,7 +65,7 @@
           </div>
           <p class="statusline" v-if="actionMsg">{{ actionMsg }}</p>
           <div class="callout warn compact" v-if="scReport.warn">{{ scReport.warn }}</div>
-          <div class="callout compact" v-if="scReport.say"><strong v-if="scReport.step">Next step.</strong> {{ scReport.say }}
+          <div class="callout compact" v-if="scReport.say"><strong v-if="scReport.stepped">Next step.</strong> {{ scReport.say }}
             <template v-if="scReport.step">
               <button class="btn-quiet btn-sm" v-if="scReport.step.step === 'longer' && scReport.step.set" :disabled="scBusy" @click="longerSCSite">Set</button>
               <button class="btn-quiet btn-sm" v-else-if="scReport.step.step === 'ignore' || scReport.step.step === 'viewed'" :disabled="scBusy" @click="ignoreSCCause(scReport.step)">Ignore it</button>
@@ -127,7 +127,7 @@
 
           <template v-if="scReport.causesOf">
             <h3>Why the other pages were no copy</h3>
-            <p class="muted">Of {{ scCount(scReport.causesOf.pages) }} pages, {{ scReport.causesOf.text }}: {{ scPctText(scReport.causesOf.copies, scReport.causesOf.pages) }} {{ scReport.trial ? 'would have been' : 'were' }} a copy. Where the rest went, the most first.</p>
+            <p class="muted" v-if="scReport.causesOf.pages">Of {{ scCount(scReport.causesOf.pages) }} pages, {{ scReport.causesOf.text }}: {{ scPctText(scReport.causesOf.copies, scReport.causesOf.pages) }} {{ scReport.trial ? 'would have been' : 'were' }} a copy. Where the rest went, the most first.</p>
             <div class="table-wrap" v-if="scReport.causes.length">
               <table class="sc-causes">
                 <thead><tr><th>What stood in the way</th><th>Pages</th><th></th><th>What it is, and what to do</th></tr></thead>

@@ -167,6 +167,18 @@ func TestSiteCacheCauses(t *testing.T) {
 	if sum != r.all() {
 		t.Errorf("%d pages of %d", sum, r.all())
 	}
+	// one cookie, sent and set, with a step for one of them alone: two causes, told apart
+	e.StrictCookies = true
+	got = siteCacheCauses(e, siteCacheOpenedRead{siteCacheOpened: siteCacheOpened{Cookies: map[string]int{"strict:foo_pref": 4, "set:foo_pref": 3, "auth:PHPSESSID": 1, "set:PHPSESSID": 1}}})
+	if len(got) != 3 || got[0].How != siteCacheCookieStrict || got[1].How != siteCacheCookieSet || got[1].Cookie != got[0].Cookie || got[2].How != "" {
+		t.Errorf("%+v", got)
+	}
+	wild := SiteCacheEntry{Host: "*.a.test", Micro: e.Micro}
+	for _, c := range siteCacheCauses(wild, siteCacheOpenedRead{siteCacheOpened: siteCacheOpened{Cookies: map[string]int{"set:woocommerce_recently_viewed": 1, "set:__Secure-pref": 1}, Why: map[string]int{"other": 1}}}) {
+		if strings.Contains(c.Say, "by its name") || strings.Contains(c.Say, "The edge's reason") {
+			t.Errorf("%+v", c)
+		}
+	}
 	if got := siteCacheCauses(e, siteCacheOpenedRead{}); len(got) != 0 {
 		t.Errorf("%+v", got)
 	}

@@ -25,7 +25,7 @@ export const siteCacheSiteMixin = {
 
   computed: {
     scSiteNames() {
-      return knownSites({ entries: this.scEntries, history: this.scHistory, gain: this.scGain, vhosts: this.knownVhosts });
+      return knownSites({ entries: this.scEntries, history: this.scHistory, gain: this.scGain, vhosts: this.knownVhosts, inScope: (h) => this.scInScope(h) });
     },
     scSitePicks() { return pickSites(this.scSiteTyped, this.scSiteNames); },
     // One press away: the sites with the page cache on or on trial, the most asked for first.
@@ -86,7 +86,8 @@ export const siteCacheSiteMixin = {
       const gainP = host.startsWith("*.") ? Promise.resolve(null) : this.fetchJSON(`v1/site-cache/candidates?${q}`).then((p) => [p], (err) => [null, err]);
       try {
         const history = await this.fetchJSON(`v1/site-cache/history?${q}&hours=${hours}`);
-        const [gain, err] = (await gainP) || [];
+        let [gain, err] = (await gainP) || [];
+        if (err && err.status === 400) [gain, err] = [{ no_site: true, rows: [] }, null]; // a panel's name, an address
         if (seq !== this.scSiteSeq) return;
         this.scSiteHistory = history;
         if (!err) this.scSiteGain = gain || null;

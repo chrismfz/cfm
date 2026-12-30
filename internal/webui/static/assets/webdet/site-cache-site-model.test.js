@@ -59,7 +59,7 @@ test("a site without the page cache: the most it could give, and its data only w
   const r = at(cand);
   assert.deepEqual([r.kind, r.pill, tile(r, "pct"), tile(r, "time")[0], tile(r, "bytes")[0], tile(r, "takes")[0]], ["none", "no policy", ["up to 63 %", "of 200 pages of people, 50 of bots"], "up to 1.3 h", "up to 310.0 MB", "0.8 s"]);
   assert.deepEqual(tile(at({ ...cand, saved_bytes: null }), "bytes"), ["-", "not all measured yet"]);
-  assert.match(at(null).say, /No page/);
+  assert.match(at(null).say, /No numbers .* the last day/);
   assert.deepEqual([siteActions(r).trial, siteActions(r).create, siteActions(r).purge, siteActions(r, { inScope: false }).trial], [true, true, false, false]);
   // only its static files: what they gave, next to what pages could
   const st = at(cand, { policy: "a.gr", rows: [{ host: "a.gr", static: row.static }], sites: [] }, [on("a.gr", { enabled: false })]);
@@ -79,13 +79,46 @@ test("not told is not \"nothing\": a policy the caller may not see, a read that 
   assert.match(mine.policyText, /server operator, not shown here, may cover it/);
   assert.equal(mine.say, "");
   assert.equal(siteReport("a.gr", { history, gain: null }).say, "");
-  assert.match(siteReport("a.gr", { history, gain: { rows: [] } }).say, /No page of it/);
+  assert.match(siteReport("a.gr", { history, gain: { rows: [], hours: 5 } }).say, /No numbers of its pages here over the last 5 h/);
+});
+
+test("one cookie, sent and set: two rows, each its own", () => {
+  const causes = [{ why: "cookie", cookie: "foo", how: "strict", pages: 3 }, { why: "cookie", cookie: "foo", how: "set", step: "cookie", pages: 2 }, { why: "cookie", cookie: "bar", how: "set", pages: 1 }];
+  const r = siteReport("a.gr", { history: { policy: "a.gr", rows: [], sites: [{ host: "a.gr", state: "few", pages: 6, causes }] }, entries: [on("a.gr")] });
+  assert.equal(new Set(r.causes.map((c) => c.key)).size, 3);
+  assert.deepEqual(r.causes.map((c) => c.name), ["Cookie foo (the visitor sent it)", "Cookie foo (the page set it)", "Cookie bar"]);
+  assert.equal(r.stepped, false);
+});
+
+test("a policy that is not on the list yet, a name that is no site's, a caller with www. alone", () => {
+  const r = siteReport("a.gr", { history: { policy: "a.gr", rows: [], sites: [] }, gain: { rows: [] } });
+  assert.deepEqual([r.kind, siteActions(r).create, siteActions(r).trial], ["unloaded", false, false]);
+  const mail = siteReport("mail.a.gr", { history: { policy: "", rows: [], sites: [] }, gain: { no_site: true, rows: [] } });
+  assert.match(mail.say, /no site's name/);
+  assert.deepEqual([siteActions(mail).create, siteActions(mail).trial], [false, false]);
+  const names = (inScope) => knownSites({ vhosts: ["www.own.gr"], inScope }).map((s) => s.host);
+  assert.deepEqual([names(() => true), names((h) => h === "www.own.gr")], [["own.gr"], ["www.own.gr"]]);
+});
+
+test("under a wildcard with static files only: whose numbers they are, and the way to a trial", () => {
+  const r = siteReport("a.w.gr", { history: { policy: "*.w.gr", rows: [{ host: "*.w.gr", static: row.static }], sites: [] }, entries: [on("*.w.gr", { enabled: false })],
+    gain: { hours: 3, rows: [{ host: "a.w.gr", people: 10, people_could: 5, avg_ms: 500, saved_seconds: 9, saved_bytes: 1e6 }] } });
+  assert.match(r.coveredText, /this site alone/);
+  assert.match(r.say, /a policy of its own first/);
+  assert.deepEqual([tile(r, "time"), siteActions(r).trial, siteActions(r).create], [["up to 9 s", "in the last 3 h"], false, true]);
+});
+
+test("a trial just begun has nothing to say, not zeros", () => {
+  const since = "2026-12-30T10:00:00Z";
+  const r = siteReport("a.gr", { history: { policy: "a.gr", rows: [], sites: [] }, entries: [{ host: "a.gr", static: {}, micro: {}, trial_since: since }], gain: { rows: [{ host: "a.gr", avg_ms: 0, saved_bytes: null, trial: { since } }] } });
+  assert.deepEqual(["pct", "time", "bytes", "takes"].map((k) => tile(r, k)[0]), ["-", "-", "-", "-"]);
+  assert.equal(tile(r, "bytes")[1], "no page judged yet");
 });
 
 test("a wildcard's policy: said, edited, and no trial under it", () => {
   const r = siteReport("a.b.gr", { history: { policy: "*.b.gr", rows: [], sites: [] }, entries: [on("*.b.gr")] });
   assert.equal(r.covered, "*.b.gr");
-  assert.deepEqual([siteActions({ ...r, kind: "static" }).trial, siteActions(r).edit], [false, true]);
+  assert.deepEqual([siteActions({ ...r, kind: "static" }).trial, siteActions(r).edit, siteActions(r).create], [false, true, true]);
 });
 
 test("a trial: where its pages went", () => {
@@ -94,7 +127,7 @@ test("a trial: where its pages went", () => {
     why: { "self-ip": 100, auth: 12, waf: 3, strict: 3 }, cookies: [{ cookie: "PHPSESSID", how: "set", pages: 12 }] };
   const history = { policy: "a.gr", rows: [], sites: [] };
   const entries = [{ host: "a.gr", static: {}, micro: {}, trial_since: since }];
-  const r = siteReport("a.gr", { history, entries, gain: { rows: [{ host: "a.gr", avg_ms: 40, trial }] }, switches: { siteCache: true, microEnforce: false } });
+  const r = siteReport("a.gr", { history, entries, gain: { rows: [{ host: "a.gr", people: 200, avg_ms: 40, trial }] }, switches: { siteCache: true, microEnforce: false } });
   assert.deepEqual([r.kind, tile(r, "pct"), tile(r, "bytes")[0], tile(r, "takes")[0]], ["trial", ["30 %", "of 200 pages of people"], "12.0 MB", "40 ms"]);
   assert.match(r.say, /^30 % .* Up to 33 %/);
   assert.match(r.warn, /MICRO_CACHE_ENFORCE/);

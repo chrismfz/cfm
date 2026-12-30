@@ -272,7 +272,7 @@ export function candidateView(row) {
 }
 
 // trialView: where 100 pages of people went, and what to do about what kept them out.
-export function trialView(row, nowMs = Date.now()) {
+export function trialView(row, nowMs = Date.now(), names = 5) {
   const t = (row && row.trial) || {};
   const n = (k) => Number(t[k] || 0);
   const all = n("copies") + n("first") + n("cookie") + n("other");
@@ -289,7 +289,7 @@ export function trialView(row, nowMs = Date.now()) {
     saved: hoursText(t.saved_seconds), freed: hoursText(Number(t.saved_seconds || 0) + Number(t.freed_seconds || 0)),
     botPct: pctOf(n("bots_copies"), n("bots")),
     why: Object.entries(t.why || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4).map(([w, c]) => `${whyText(w)}: ${c}`),
-    cookies: (t.cookies || []).slice(0, 5).map((c) => ({
+    cookies: (t.cookies || []).slice(0, names).map((c) => ({
       cookie: String(c.cookie), pages: Number(c.pages || 0), what: COOKIE_HOW[c.how] || String(c.how), advice: cookieAdvice(c),
     })),
   };
