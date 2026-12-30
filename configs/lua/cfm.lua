@@ -1697,7 +1697,7 @@ if waf_runs then
     end,
   })
   -- NATIVE: cfm-edge says the same from the daemon's file (cfm_waf_excluded.lua, X1): compared, the Lua decides
-  if wxn_ok then pcall(wxn.compare, host, uri, native_ok and native.ours(ip), skip_all, skip_rule_ids, waf_critical_only) end
+  if wxn_ok then pcall(wxn.compare, host, uri, native_ok and native.ours and native.ours(ip), skip_all, skip_rule_ids, waf_critical_only) end
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
   else
