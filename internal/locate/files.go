@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"cfm/internal/allowlist"
 	"cfm/internal/ipquery"
 )
 
@@ -49,8 +51,10 @@ func listScanner(r io.Reader) *bufio.Scanner {
 }
 
 // scanListFile adds the entries of a file in the common "<ip-or-cidr>
-// [# comment]" format of cfm.deny.
+// [ttl=…|until=…] [# comment]" format of cfm.deny. A line whose until= has
+// passed blocks nothing (the daemon skips it), so it is no finding.
 func scanListFile(r io.Reader, source, list, action string, idx *ipquery.Index[Location]) {
+	now := time.Now()
 	sc := listScanner(r)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -63,10 +67,9 @@ func scanListFile(r io.Reader, source, list, action string, idx *ipquery.Index[L
 			entry = strings.TrimSpace(line[:i])
 			reason = strings.TrimSpace(line[i+1:])
 		}
-		if i := strings.IndexAny(entry, " \t"); i >= 0 {
-			entry = entry[:i]
-		}
-		if entry != "" {
+		fields := strings.Fields(entry)
+		if len(fields) > 0 && !allowlist.FieldsOver(fields[1:], now) {
+			entry = fields[0]
 			idx.Add(entry, Location{
 				Source: source, List: list, Action: action,
 				Match: entry, Reason: reason,

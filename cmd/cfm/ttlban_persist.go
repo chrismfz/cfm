@@ -61,7 +61,11 @@ func ttlBanExclude(be firewall.Backend, cfgDir string) (func(net.IP) bool, func(
 		if err != nil {
 			logging.Logf("[ttlban] restore: cannot read cfm.allow (%v); not excluded from it", err)
 		}
+		now := time.Now()
 		for _, e := range entries {
+			if e.Over(now) {
+				continue // allows nothing any more
+			}
 			if e.Kind == allowlist.KindCIDR {
 				elems = append(elems, e.CIDR)
 			} else if e.IP != nil {

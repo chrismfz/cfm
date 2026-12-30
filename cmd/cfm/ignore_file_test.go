@@ -334,3 +334,15 @@ func TestIgnoreFile_StockFile(t *testing.T) {
 		t.Fatalf("nft %s logs %q", be.all(), *logs)
 	}
 }
+
+// Under a second left is a second in nft, never 0s, which nft takes as
+// permanent.
+func TestIgnoreFile_UnderASecondLeft(t *testing.T) {
+	_, be, write, _, clock := newTestIgnoreFile(t)
+	end := clock.Add(time.Hour)
+	*clock = end.Add(-300 * time.Millisecond)
+	write("192.0.2.1 until=" + end.UTC().Format(time.RFC3339) + "\n")
+	if got := be.all(); got != "192.0.2.1 1s" {
+		t.Fatalf("nft holds %q, want 192.0.2.1 for 1s", got)
+	}
+}

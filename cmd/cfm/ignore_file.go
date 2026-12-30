@@ -62,7 +62,7 @@ func readIgnoreFile(path string, now time.Time, logf func(string, ...any)) ([]ig
 	at := map[string]int{}
 	for _, e := range entries {
 		p, ok := ignorePrefix(e)
-		if !ok {
+		if !ok || e.Over(now) {
 			continue
 		}
 		if e.BadOption != "" {
@@ -79,9 +79,6 @@ func readIgnoreFile(path string, now time.Time, logf func(string, ...any)) ([]ig
 			l.spec, l.Until = "until="+e.Until.UTC().Format(time.RFC3339), *e.Until
 		case e.TTL != nil:
 			l.spec, l.Until = "ttl="+e.TTL.String(), now.Add(*e.TTL)
-		}
-		if l.over(now) {
-			continue
 		}
 		if k, dup := at[l.Elem]; dup {
 			if l.outlives(out[k]) {
@@ -184,8 +181,7 @@ func coveredByNet(lines map[string]ignoreLine, elem string, now time.Time) bool 
 func (f *ignoreFile) add(l ignoreLine, held bool, now time.Time) error {
 	var ttl *time.Duration
 	if !l.Until.IsZero() {
-		d := l.Until.Sub(now)
-		ttl = &d
+		ttl = allowlist.DurationFromEntryNow(allowlist.Entry{Until: &l.Until}, now)
 	}
 	if a, err := netip.ParseAddr(l.Elem); err == nil {
 		ip := net.IP(a.AsSlice())

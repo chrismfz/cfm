@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	agentpkg "cfm/internal/agent"
-	"cfm/internal/allowlist"
 	"cfm/internal/blocklists"
 	cfgpkg "cfm/internal/config"
 	detpkg "cfm/internal/detectors"
@@ -1164,81 +1163,10 @@ func runDaemon(args []string) {
 	seenBlock := map[string]string{}
 
 	applyFile := func(filePath string, isAllow bool) {
-		now := time.Now()
-		entries, _, err := allowlist.ReadEntriesFromFile(context.Background(), filePath, allowlist.ReadOptions{ResolveHostnames: isAllow, ResolverTimeout: 2 * time.Second})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "read config error:", err)
-			return
-		}
-
-		// Fast path for cfm.deny: reconcile the permanent host entries in bulk nft
-		// transactions instead of forking nft twice per IP in the loop below (the
-		// single most expensive startup step on a large block list). Whatever it
-		// applies is marked seen so the loop then handles only the remainder —
-		// CIDRs, TTL'd entries and the allow list stay per-IP. See
-		// bulkPreapplyDenyHosts; backends without the bulk reconcile fall through.
-		if !isAllow {
-			if bb, ok := be.(manualBulkBlocker); ok {
-				bulkPreapplyDenyHosts(entries, seenBlock, bb)
-			}
-		}
-
-		for _, e := range entries {
-			spec := "perm"
-			if e.Until != nil {
-				spec = "until=" + e.Until.UTC().Format(time.RFC3339)
-			} else if e.TTL != nil {
-				spec = "ttl=" + e.TTL.String()
-			}
-			// διαφοροποίηση key για IP vs CIDR
-			key := ""
-			if e.Kind == allowlist.KindCIDR {
-				key = "cidr|" + e.CIDR
-			} else {
-				key = "ip|" + e.IP.String()
-			}
-			if isAllow {
-				if prev, ok := seenAllow[key]; ok && prev == spec {
-					continue
-				}
-			} else {
-				if prev, ok := seenBlock[key]; ok && prev == spec {
-					continue
-				}
-			}
-			dur := allowlist.DurationFromEntryNow(e, now)
-			if isAllow {
-				if e.Kind == allowlist.KindCIDR {
-					if err := be.AddAllowNet(e.CIDR, dur); err != nil {
-						fmt.Fprintln(os.Stderr, "allow apply error:", err)
-						continue
-					}
-					// nft accepts the network now: so does the proxied-client
-					// filter, before its next read of allow_v4_nets.
-					proxyipfilter.Forget(e.CIDR)
-				} else {
-					if err := be.AddAllow(e.IP, dur); err != nil {
-						fmt.Fprintln(os.Stderr, "allow apply error:", err)
-						continue
-					}
-					edgeban.Unban(e.IP.String()) // nft accepts it now: so does the edge
-				}
-				seenAllow[key] = spec
-			} else {
-
-				if e.Kind == allowlist.KindCIDR {
-					if err := be.AddBlockNet(e.CIDR, dur); err != nil {
-						fmt.Fprintln(os.Stderr, "block apply error:", err)
-						continue
-					}
-				} else {
-					if err := be.AddBlock(e.IP, "", dur); err != nil {
-						fmt.Fprintln(os.Stderr, "block apply error:", err)
-						continue
-					}
-				}
-				seenBlock[key] = spec
-			}
+		if isAllow {
+			applyListFile(be, filePath, true, seenAllow)
+		} else {
+			applyListFile(be, filePath, false, seenBlock)
 		}
 	}
 

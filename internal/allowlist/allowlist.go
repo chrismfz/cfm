@@ -28,12 +28,12 @@ const (
 )
 
 type Entry struct {
-	Kind     Kind
-	Token    string
-	IP       net.IP
-	CIDR     string
-	TTL      *time.Duration
-	Until    *time.Time
+	Kind  Kind
+	Token string
+	IP    net.IP
+	CIDR  string
+	TTL   *time.Duration
+	Until *time.Time
 	// BadOption is a "key=value" after the token that is not a valid ttl= or
 	// until= ("" for none): the entry then reads as if it had no end.
 	BadOption string
@@ -86,6 +86,9 @@ func ReadEntriesFromFile(ctx context.Context, path string, opts ReadOptions) ([]
 	return parseEntries(ctx, string(b), path, opts)
 }
 
+// BuildSnapshot reads the sources and tokens into one set of addresses and
+// networks. An entry that is Over is left out of it (Metadata still lists its
+// line).
 func BuildSnapshot(ctx context.Context, opts SnapshotOptions) (Snapshot, error) {
 	s := Snapshot{ExactIPs: map[string]struct{}{}}
 	lookup := opts.LookupHost
@@ -101,7 +104,7 @@ func BuildSnapshot(ctx context.Context, opts SnapshotOptions) (Snapshot, error) 
 			return Snapshot{}, err
 		}
 		s.Metadata = append(s.Metadata, meta...)
-		addEntriesToSnapshot(&s, entries)
+		addEntriesToSnapshot(&s, entries, time.Now())
 	}
 
 	for _, tok := range opts.ExtraTokens {
@@ -118,7 +121,7 @@ func BuildSnapshot(ctx context.Context, opts SnapshotOptions) (Snapshot, error) 
 			return Snapshot{}, err
 		}
 		s.Metadata = append(s.Metadata, meta...)
-		addEntriesToSnapshot(&s, entries)
+		addEntriesToSnapshot(&s, entries, time.Now())
 	}
 
 	sort.Slice(s.CIDRNets, func(i, j int) bool {
@@ -204,8 +207,11 @@ func parseEntries(ctx context.Context, content, filePath string, opts ReadOption
 	return out, meta, nil
 }
 
-func addEntriesToSnapshot(s *Snapshot, entries []Entry) {
+func addEntriesToSnapshot(s *Snapshot, entries []Entry, now time.Time) {
 	for _, e := range entries {
+		if e.Over(now) {
+			continue
+		}
 		switch e.Kind {
 		case KindCIDR:
 			_, nw, err := net.ParseCIDR(e.CIDR)
@@ -254,15 +260,41 @@ func badOption(fields []string) string {
 	return ""
 }
 
+// Over reports whether the entry's until= has passed: the entry is no longer
+// in force, and every reader of a list skips it. A ttl= entry is never over:
+// its time runs from when it is applied, not from when it was written.
+func (e Entry) Over(now time.Time) bool {
+	return e.Until != nil && !now.Before(*e.Until)
+}
+
+// FieldsOver is Entry.Over for a reader that splits the lines itself: fields
+// is what follows the address, comment cut.
+func FieldsOver(fields []string, now time.Time) bool {
+	_, until := parseTTLUntil(fields)
+	return Entry{Until: until}.Over(now)
+}
+
+// minEntryTTL is the shortest time an entry is applied for. The backends drop
+// what is under their unit (a second for nft, a millisecond for netlink), and
+// a timeout of 0 is a permanent element.
+const minEntryTTL = time.Second
+
+// DurationFromEntryNow is how long to apply the entry for, from now. nil means
+// permanent, and only an entry with neither until= nor ttl= gets it. The
+// caller skips an entry that is Over first; one that slips through gets
+// minEntryTTL, never a permanent element.
 func DurationFromEntryNow(e Entry, now time.Time) *time.Duration {
-	if e.Until != nil {
-		rem := e.Until.Sub(now)
-		if rem > 0 {
-			return &rem
-		}
+	var d time.Duration
+	switch {
+	case e.Until != nil:
+		d = e.Until.Sub(now)
+	case e.TTL != nil:
+		d = *e.TTL
+	default:
 		return nil
 	}
-	return e.TTL
+	d = max(d, minEntryTTL)
+	return &d
 }
 
 func normalizeAndValidateHostname(host string) (string, bool) {

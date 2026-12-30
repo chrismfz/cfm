@@ -55,6 +55,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Fixed
 - **The edge's error log no longer fills with `using uninitialized "cfm_micro_why" variable`**, thousands a day since 2026-12-29, most
   from the panel ports. It had no other effect.
+- **An expired `until=` line in `cfm.allow` or `cfm.deny` is skipped.** It became permanent instead at the next daemon start or save of
+  the file: an address allowed until a date kept every port open to it for good, a ban until a date never ended. It also no longer counts for the
+  API's source allow list, keeps no TTL ban from being restored, and is no finding in `cfm which` or cfm-web's "Found On". **What an older version
+  already made permanent stays in nft across the upgrade**, until a reboot: `cfm unallow <IP|CIDR>` or `cfm unblock <IP>` takes it out now, and the line with it.
 
 ### Security
 - **CVE-2026-157840 ("ConfusedTCP") is closed off without a reboot.** A forged ICMP error that quotes 127.0.0.6 can panic an unpatched
