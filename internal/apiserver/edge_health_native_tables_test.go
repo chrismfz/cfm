@@ -21,16 +21,16 @@ func TestNativeTablesFinding(t *testing.T) {
 	on := func(written int64, trouble, rest string) string {
 		return fmt.Sprintf(`{"native":{"tables":{"state":"on","loaded":{"seq":3,"written":%d,"at":1},"trouble":%s}}%s}`, written, trouble, rest)
 	}
-	seen := `,"tables_seen":{"native":true,"since":9,"ban":{"yes":7},"deny":{"unsure":1}}`
+	seen := `,"tables_seen":{"native":true,"addr":true,"since":9,"ban":{"yes":7},"deny":{"unsure":1}}`
 	missing := func(ago int64) string {
-		return fmt.Sprintf(`,"tables_seen":{"native":true,"since":9,"none_at":%d,"fp":{"none":3}}`, now.Unix()-ago)
+		return fmt.Sprintf(`,"tables_seen":{"native":true,"addr":true,"since":9,"none_at":%d,"fp":{"none":3}}`, now.Unix()-ago)
 	}
 	for _, x := range []struct {
-		name, engine, stats, sev, text string
-		written                        int64 // the daemon's file
-		spare, noPolicies, noAddrs     bool
-		policies                       *edgetables.Policies // nil: enforced
-		askErr, fileErr                error
+		name, engine, stats, sev, text        string
+		written                               int64 // the daemon's file
+		spare, noPolicies, noAddrs, noProxies bool
+		policies                              *edgetables.Policies // nil: enforced
+		askErr, fileErr                       error
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
 		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
@@ -45,13 +45,11 @@ func TestNativeTablesFinding(t *testing.T) {
 		{name: "behind", stats: on(now.Unix()-60, `"damaged"`, seen), written: now.Unix() - 20, sev: "warn", text: "40s older than the daemon's file: damaged"},
 		{name: "renewed this moment", stats: on(now.Unix()-60, "null", seen), written: now.Unix(), sev: "ok", text: "edge bans 7,"},
 		{name: "good", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, sev: "ok", text: "edge bans 7, denies 0, lockdowns 0,"},
-		{name: "addresses the same", stats: on(now.Unix()-5, "null", seen+`,"addr_seen":{"since":9,"agree":640}`), written: now.Unix() - 4, sev: "ok", text: "against the Lua's: 640 the same, 0 not"},
-		{name: "an address that differs", stats: on(now.Unix()-5, "null", fmt.Sprintf(`%s,"addr_seen":{"since":9,"agree":640,"differ":2,"differ_at":%d}`, seen, now.Unix()-3600)), written: now.Unix() - 4, sev: "warn", text: "do not agree on an address"},
-		{name: "it did, days ago", stats: on(now.Unix()-5, "null", fmt.Sprintf(`%s,"addr_seen":{"since":9,"agree":640,"differ":2,"differ_at":%d}`, seen, now.Unix()-90000)), written: now.Unix() - 4, sev: "ok", text: "640 the same, 2 not, 0 not for a moment"},
+		{name: "it does not know addresses", stats: on(now.Unix()-5, "null", `,"tables_seen":{"native":true,"since":9}`), written: now.Unix() - 4, sev: "crit", text: "does not know the clients left alone"},
 		{name: "throttles not counted", stats: on(now.Unix()-5, "null", fmt.Sprintf(`,"tables_seen":{"native":true,"addr":true,"since":9,"none_at":5,"throttle":{"none":3,"none_at":%d}}`, now.Unix()-60)), written: now.Unix() - 4, sev: "warn", text: "did not count a request of a rule that throttles"},
 		{name: "a throttle long ago, another list now", stats: on(now.Unix()-5, "null", fmt.Sprintf(`,"tables_seen":{"native":true,"addr":true,"since":9,"none_at":%d,"throttle":{"none":3,"none_at":5}}`, now.Unix()-60)), written: now.Unix() - 4, sev: "ok", text: "edge bans 0"},
-		{name: "both", stats: on(now.Unix()-5, "null", fmt.Sprintf(`%s,"addr_seen":{"since":9,"agree":640,"differ":2,"differ_at":%d}`, missing(60), now.Unix()-60)), written: now.Unix() - 4, sev: "warn", text: "did not have (fingerprints)"},
-		{name: "no list of addresses", stats: on(now.Unix()-5, "null", `,"tables_seen":{"native":true,"addr":true,"since":9}`), noAddrs: true, written: now.Unix() - 4, sev: "warn", text: "does not have the clients left alone"},
+		{name: "no list of addresses", stats: on(now.Unix()-5, "null", `,"tables_seen":{"native":true,"addr":true,"since":9}`), noAddrs: true, written: now.Unix() - 4, sev: "crit", text: "does not have the clients left alone"},
+		{name: "no trusted proxies", stats: on(now.Unix()-5, "null", `,"tables_seen":{"native":true,"addr":true,"since":9}`), noProxies: true, written: now.Unix() - 4, sev: "warn", text: "does not have the trusted proxies"},
 		{name: "throttles", stats: on(now.Unix()-5, "null", `,"tables_seen":{"native":true,"addr":true,"since":9,"throttle":{"yes":5}}`), written: now.Unix() - 4, sev: "ok", text: "throttled 5"},
 		{name: "the spare", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, spare: true, sev: "warn", text: "cannot write"},
 		{name: "a list it does not have", stats: on(now.Unix()-5, "null", missing(60)), written: now.Unix() - 4, sev: "warn", text: "(fingerprints)"},
@@ -75,6 +73,9 @@ func TestNativeTablesFinding(t *testing.T) {
 			}
 			if !x.noAddrs {
 				tb.Alone, tb.Proxies = &edgetables.Nets{}, &edgetables.Nets{}
+			}
+			if x.noProxies {
+				tb.Proxies = nil
 			}
 			return tb, x.spare, x.fileErr
 		}

@@ -30,7 +30,7 @@ import (
 //     different fleet; the code default and the section's own header say
 //     monitor;
 //   - [global] IGNORE_IPS/IGNORE_NETS carried a per-host example address. These
-//     lists also feed the edge self-origin bypass (cfm_selfip.lua: the WHOLE CFM
+//     lists also feed the edge self-origin bypass (internal/edgealone: the WHOLE CFM
 //     stack, WAF included, is skipped for them), so every entry must parse and
 //     must stay private, loopback or our own network;
 //   - CHALLENGE_EXCLUDE_FILE was documented under [webdetector], where the

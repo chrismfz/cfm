@@ -5,11 +5,9 @@ import "sync/atomic"
 // Global ClamAV upload-scan policy, mirrored from the main config (cfm.conf)
 // into this package so the vhost-controls API can compute the effective
 // per-vhost scan state without re-reading cfm.conf. cmd/cfm applySystemConfig
-// calls SetClamScanPolicy on every config (re)load — the same place the rendered
-// edge config (cfm_clamav_config.lua) is written — so the UI stays consistent
-// with what the edge actually enforces.
-//
-// The edge decision (cfm_clamav.lua) is:
+// calls SetClamScanPolicy on every config (re)load — and
+// edge_uploads.go writes cfm-edge's policy from the same flags, so the UI stays
+// consistent with what the edge does:
 //
 //	scan(host) = globallyEnabled && (scanDefault XOR host-in-override)
 //

@@ -27,6 +27,7 @@ local bridge_waf_mode
 local function install_fakes()
   package.loaded["cjson.safe"] = { encode = function(_) return "{}" end, decode = function() return nil end }
   -- FAKE cfm_waf: records each ctx and returns the configured verdict.
+  package.loaded["cfm_tables"] = dofile("scripts/tests/tables_stub.lua")()
   package.loaded["cfm_waf"] = {
     enabled = function() return true end,
     check = function(ctx)
@@ -114,6 +115,7 @@ local function run(opts)
   assert(loadfile(panel_path))()
   package.preload["cfm_decision"] = nil
   package.loaded["cfm_waf"] = nil
+  package.loaded["cfm_tables"] = nil
   package.loaded["cjson.safe"] = nil
   package.loaded["cfm_bridge_cfg"] = nil
   package.loaded["cfm_clearance"] = nil

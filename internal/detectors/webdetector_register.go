@@ -1048,13 +1048,7 @@ func init() {
 		// and by the wrapped struct (challenge server + bridge wiring in startOnce).
 		ipIgnore := newIPIgnoreFromGlobal(global)
 
-		// Mirror the parsed ignore-list to a Lua-readable file so cfm.lua's
-		// is_self_origin() bypass honours the same allowlist as the engine.
-		// Called unconditionally (nil receiver writes an empty table) so the
-		// Lua side always has a valid cache to consult.
-		if err := ipIgnore.WriteLuaCache(IgnoreNetsLuaPath); err != nil {
-			logging.Logf("[webdetector] ignore-nets lua cache write failed: %v", err)
-		}
+		ipIgnore.ShareWithEdge()
 
 		// Fingerprint-policy enforcement posture (docs/challenge.md, E3, node slice):
 		// FP_POLICY (default ON — with nothing armed centrally the store is

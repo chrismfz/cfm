@@ -5282,9 +5282,8 @@ func (e *Engine) wafObservationExcluded(host, path, reason string) bool {
 // (which unconditionally disable), a `host` entry here FLIPS the vhost relative
 // to the global CLAM_SCAN_DEFAULT: opt-out when the default is ON (the shipped
 // default), opt-in when it is OFF. The XOR is applied at the edge; this store
-// only holds the raw override set. ClamAV interception happens at the edge
-// (cfm_clamav.lua), so — like WAF, and unlike the daemon-enforced Challenge —
-// the edge reads this list via the nginx bridge (/nginx/clam/overrides).
+// only holds the raw override set. cfm-edge hands the uploads over, by the policy
+// that edge_uploads.go writes from this list.
 // Host-only: there is no per-path or per-rule clam override (upload scanning is
 // a whole-vhost on/off).
 
@@ -5313,7 +5312,7 @@ func (e *Engine) ClamOverrideList() []excludeEntry {
 // the on/off override but in a deliberately SEPARATE store: a listed host is
 // FLIPPED relative to the global CLAM_SCAN_MODE (inline opt-in when the
 // default is async — the shipped default — async opt-out when it is inline).
-// Host-only; the edge reads it via /nginx/clam/mode_overrides.
+// Host-only; the edge has it of edge_uploads.go.
 
 func (e *Engine) ClamModeOverrideAdd(typ, value string, scope map[string]struct{}) bool {
 	if e == nil || e.clamModeOverrides == nil {

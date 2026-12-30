@@ -20,9 +20,15 @@ import (
 // be on the same file system: it links a body, it does not copy it.
 const EdgeUploadsDir = "/var/lib/cfm/nginx/uploads"
 
+// EdgeUploadsPolicyPath is the policy's file.
+func EdgeUploadsPolicyPath() string { return defaultStatePath(filepath.Join("nginx", "uploads.conf")) }
+
+// ClamUploadScanOn: CLAMD_ENABLED and CLAMD_NGINX_HOOK_ENABLED.
+func ClamUploadScanOn() bool { on, _ := clamScanPolicy(); return on }
+
 // runEdgeUploads keeps the policy current while this bridge serves.
 func (b *NginxBridge) runEdgeUploads(ctx context.Context) {
-	path := defaultStatePath(filepath.Join("nginx", "uploads.conf"))
+	path := EdgeUploadsPolicyPath()
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	var last, said string
@@ -40,7 +46,7 @@ func (b *NginxBridge) runEdgeUploads(ctx context.Context) {
 		if err := installEdgeTables(path, []byte(text)); err != nil {
 			if why := errCause(err); why != said {
 				said = why
-				logging.Logf("[edge-uploads] cannot write %s: %v; the Lua hands the uploads over", path, err)
+				logging.Logf("[edge-uploads] cannot write %s: %v; no upload is scanned at the edge", path, err)
 			}
 			last, wrote = text, time.Now() // again in a minute
 			continue

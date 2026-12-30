@@ -22,11 +22,11 @@ local function check(c, m)
 end
 
 local FAKES = { "cjson.safe", "cfm_decision", "cfm_bridge_cfg", "cfm_clearance", "cfm_native", "cfm_tables",
-  "cfm_selfip", "cfm_waf", "cfm_tlsfp" }
+  "cfm_waf", "cfm_tlsfp" }
 
 -- o: deny (what deny() answers; "raise"), country (what native.country()
 -- answers; "raise"), absent (a set of modules that do not load), self (what
--- is_self_origin answers; "raise"), verdict, cleared, uri, cfg (bridge fields).
+-- addr() answers; "raise", "unknown"), verdict, cleared, uri, cfg (bridge fields).
 local function run(o)
   local r = { asked = 0, denied = 0, lines = {} }
   local absent = o.absent or {}
@@ -72,11 +72,12 @@ local function run(o)
       return o.deny
     end,
     fp = function() return "" end,
+    addr = function()
+      if o.self == "raise" then error("boom") end
+      if o.self == "unknown" then return nil end
+      return o.self or false
+    end,
   })
-  put("cfm_selfip", { is_self_origin = function()
-    if o.self == "raise" then error("boom") end
-    return o.self or false
-  end })
 
   local uri = o.uri or "/login/"
   local dict = { get = function() return nil end, set = function() end, add = function() return true end, delete = function() end }
@@ -155,7 +156,7 @@ do
 end
 
 -- 3) whom the daemon lets through first
-for _, o in ipairs({ { self = true }, { self = "raise" }, { absent = { cfm_selfip = true } },
+for _, o in ipairs({ { self = true }, { self = "raise" }, { self = "unknown" },
   { cfg = { waf_test_ips = { ["192.0.2.7"] = true } } } }) do
   o.deny, o.country = true, "RU"
   local r = run(o)

@@ -1,18 +1,12 @@
 package webdetector
 
 import (
-	"cfm/internal/clam"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
 
 // The edge's spool (already_copied) is accepted only as a regular file
@@ -161,77 +155,5 @@ func TestEdgeBodyDirIsTheConfigs(t *testing.T) {
 	m := regexp.MustCompile(`(?m)^\s*client_body_temp_path\s+([^\s;]+)`).FindAllStringSubmatch(string(conf), -1)
 	if len(m) != 1 || m[0][1] != edgeBodyDir || !slices.Contains(nginxUploadAllowedDirs, edgeBodyDir) {
 		t.Errorf("the config's %v, the daemon's %s in %v", m, edgeBodyDir, nginxUploadAllowedDirs)
-	}
-}
-
-type queueScanner struct {
-	fakeSyncScanner
-	jobs []clam.Job
-}
-
-func (q *queueScanner) Enqueue(j clam.Job) bool { q.jobs = append(q.jobs, j); return true }
-
-func TestHandleUploadOfASpooledBody(t *testing.T) {
-	spool, pending := t.TempDir(), t.TempDir()
-	old := nginxUploadAllowedDirs
-	nginxUploadAllowedDirs = []string{spool}
-	t.Cleanup(func() { nginxUploadAllowedDirs = old })
-	q := &queueScanner{fakeSyncScanner: fakeSyncScanner{pending: pending}}
-	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
-	b.clam.Store(&clamWiring{mgr: q, pending: pending})
-	send := func(path string) {
-		t.Helper()
-		body, _ := json.Marshal(nginxUploadMsg{IP: "192.0.2.1", Host: "a.test", BodyFile: path})
-		req := httptest.NewRequest(http.MethodPost, "/nginx/upload", strings.NewReader(string(body)))
-		req.Header.Set("X-CFM-Token", "tok")
-		rec := httptest.NewRecorder()
-		if b.handleUpload(rec, req); rec.Code != http.StatusOK {
-			t.Fatalf("%d", rec.Code)
-		}
-	}
-	file := func(name string) string {
-		p := filepath.Join(spool, name)
-		if err := os.WriteFile(p, []byte("the body"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	p := file("0000000001")
-	send(p)
-	if len(q.jobs) != 1 || filepath.Dir(q.jobs[0].Path) != pending || !q.jobs[0].TempCopy {
-		t.Fatalf("%+v", q.jobs)
-	}
-	if got, _ := os.ReadFile(q.jobs[0].Path); string(got) != "the body" {
-		t.Errorf("a copy of %q", got)
-	}
-	if _, err := os.Stat(p); err != nil {
-		t.Error("the edge's own file is gone")
-	}
-	// none of these: a link, a second name of a file, too large, elsewhere, not there
-	link, hard, big := filepath.Join(spool, "l"), filepath.Join(spool, "h"), file("big")
-	if err := os.Symlink(filepath.Join(pending, "x"), link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Link(file("two"), hard); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Truncate(big, clam.MaxUpload+1); err != nil {
-		t.Fatal(err)
-	}
-	below := filepath.Join(spool, "sub", "f")
-	if err := os.Mkdir(filepath.Dir(below), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(below, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	down := filepath.Join(spool, "down") // a link in it to a file further down
-	if err := os.Symlink(below, down); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{link, hard, big, below, down, "/etc/passwd", filepath.Join(spool, "gone")} {
-		if send(p); len(q.jobs) != 1 {
-			t.Fatalf("%s was taken", p)
-		}
 	}
 }

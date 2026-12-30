@@ -221,7 +221,7 @@ func TestWriteClamavLuaConfigContent(t *testing.T) {
 	luaPath := filepath.Join(dir, "cfm_clamav_config.lua")
 
 	// enabled = true
-	if err := WriteClamavLuaConfig(luaPath, true, false, "async", 3000, 0); err != nil {
+	if err := WriteClamavLuaConfig(luaPath, true, 3000, 0); err != nil {
 		t.Fatalf("WriteClamavLuaConfig(true): %v", err)
 	}
 	data, err := os.ReadFile(luaPath)
@@ -240,7 +240,7 @@ func TestWriteClamavLuaConfigContent(t *testing.T) {
 	}
 
 	// enabled = false (atomic overwrite)
-	if err := WriteClamavLuaConfig(luaPath, false, false, "async", 3000, 0); err != nil {
+	if err := WriteClamavLuaConfig(luaPath, false, 3000, 0); err != nil {
 		t.Fatalf("WriteClamavLuaConfig(false): %v", err)
 	}
 	data, err = os.ReadFile(luaPath)

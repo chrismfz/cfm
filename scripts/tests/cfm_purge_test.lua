@@ -11,7 +11,8 @@
 --   * check_loopback() trusts the real peer ($realip_remote_addr), not the
 --     real_ip-rewritten $remote_addr that a CF-fronted request can forge.
 
-package.path = "configs/lua/?.lua;" .. package.path -- cfm_purge reads cfm_ipkey
+package.path = "configs/lua/?.lua;" .. package.path
+package.loaded["cfm_tables"] = dofile("scripts/tests/tables_stub.lua")()
 
 local failures = 0
 local function check(cond, msg)

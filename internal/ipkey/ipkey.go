@@ -1,6 +1,6 @@
 // Package ipkey is the key a per-client control counts and bans on
-// (docs/edge-ipv6.md "IPv6 /64 grouping"). configs/lua/cfm_ipkey.lua is its
-// edge twin; both run scripts/tests/fixtures/ipkey.txt, so the edge and the
+// (docs/edge-ipv6.md "IPv6 /64 grouping"). cfm-edge's
+// modules/cfm_tables (client) is its edge twin; both run scripts/tests/fixtures/ipkey.txt, so the edge and the
 // daemon can never key one client differently.
 //
 // An IPv6 client is its /64: any VPS or ISP line hands its customer a /64, and

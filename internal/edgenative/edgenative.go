@@ -67,18 +67,6 @@ type TablesSeen struct {
 	Throttle TablesCount `json:"throttle"` // Yes: a request refused; None: one it did not count
 }
 
-// AddrSeen compares cfm-edge's answers about addresses (left alone, the counter's key, a
-// trusted proxy) with the Lua's, which decide (cfm_selfip.lua). Agree is counted by 64 per
-// worker. Once: a difference in the first 3 minutes of its kind (a change of the lists, which the
-// two read at different moments); Differ: one after that.
-type AddrSeen struct {
-	Since    int64 `json:"since"`
-	Agree    int64 `json:"agree"`
-	Once     int64 `json:"once"`
-	Differ   int64 `json:"differ"`
-	DifferAt int64 `json:"differ_at"`
-}
-
 // TablesCount: Yes, an entry applied; None, cfm-edge had no such list; Unsure, a
 // deny needs a country or an ASN that was not known.
 type TablesCount struct {
@@ -333,6 +321,8 @@ type Stats struct {
 		Tables *Tables `json:"tables"` // nil: a cfm-edge without them
 		Cache  *Tables `json:"cache"`  // the Site Cache's policies; nil: a cfm-edge without them
 		Log    *Log    `json:"log"`    // nil: a cfm-edge without it
+		// Uploads counts what was not handed over for its scan; nil: a cfm-edge that does not say.
+		Uploads *Uploads `json:"uploads"`
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
@@ -340,8 +330,15 @@ type Stats struct {
 	Clearance   *Clearance  `json:"clearance"`   // nil: an older Lua
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
-	AddrSeen    *AddrSeen   `json:"addr_seen"`   // nil: an older Lua
 	JudgeSeen   *JudgeSeen  `json:"judge_seen"`  // nil: an older Lua or cfm-edge, or too few hits yet
+}
+
+// Uploads is what cfm-edge could not hand the daemon for its ClamAV scan since the edge's start.
+type Uploads struct {
+	Failed    int64 `json:"failed"` // too much waited, a full disk
+	FailedAt  int64 `json:"failed_at"`
+	Unknown   int64 `json:"unknown"` // forms that came while it had no policy, with a file or not
+	UnknownAt int64 `json:"unknown_at"`
 }
 
 // JudgeSeen is how the edge's Lua found the verdict of cfm-edge's judge on the WAF's hits next to its own, which counts
