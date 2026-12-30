@@ -124,7 +124,7 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 		return sev.add(check, "warn", "the daemon's file does not have the trusted proxies: WAF rule 337 stays silent; "+line, ev, "cfm edge tables; can the daemon read trusted_proxies.conf?")
 	}
 	if now.Unix()-s.Throttle.NoneAt < 3600 {
-		return sev.add(check, "warn", "in the last hour cfm-edge did not count a request of a rule that throttles (the Lua did); "+line, ev, "is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf? If not: /usr/share/cfm/scripts/package-proxy-config-deploy.sh, then reload cfm-edge")
+		return sev.add(check, "warn", "in the last hour cfm-edge did not count a request of a rule that throttles, and let it pass; "+line, ev, "is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf? If not: /usr/share/cfm/scripts/package-proxy-config-deploy.sh, then reload cfm-edge")
 	}
 	return sev.add(check, "ok", line, ev, "")
 }

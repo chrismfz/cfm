@@ -55,7 +55,8 @@ do
   r = H.run{ headers = LOG4, verdict = { ip_action = "allow", vhost_action = "allow", rule_action = "block", rule_id = "r1" } }
   check(r.ok and r.exited == 403, "logonly hit + traffic-rule block → 403 (" .. desc(r) .. ")")
 
-  r = H.run{ headers = LOG4, verdict = { ip_action = "allow", vhost_action = "allow", rule_action = "throttle", rule_id = "r2" } }
+  r = H.run{ headers = LOG4, verdict = { ip_action = "allow", vhost_action = "allow", rule_action = "throttle", rule_id = "r2" },
+             rules = function() return dofile("configs/lua/cfm_rules.lua") end, throttle = function() return 5 end }
   check(r.ok and r.exited == 429 and r.action == "throttle", "logonly hit + throttle rule → 429 (" .. desc(r) .. ")")
 
   -- An uncleared resumed POST with a logonly hit on a challenged vhost ends

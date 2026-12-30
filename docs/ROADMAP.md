@@ -995,8 +995,7 @@ carries it, then removed with its `edge-native/` record:
 The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
 `cfm_purge`, `cfm_filecache`, `cfm_hostmatch`) goes with the
 last job that needs it. Policy that stays: `cfm.lua`'s steps, `cfm_waf*`,
-`cfm_waf_excl`, `cfm_rules`, `cfm_panel*`,
-`cfm_ua_emergency` (the throttle), and `cfm_cache` (its C form is "Site Cache in the edge"
+`cfm_waf_excl`, `cfm_panel*`, and `cfm_cache` (its C form is "Site Cache in the edge"
 above).
 
 Notes on entries above: the response side (`cfm_body`'s scanner on the

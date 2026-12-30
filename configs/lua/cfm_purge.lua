@@ -6,9 +6,6 @@
 -- (scanned). These keys are the WAF enforcement/cache state that
 -- lives entirely inside nginx and is invisible to any firewall/blocklist search:
 --
---   tr|<profile>|<host>|<window>|<ip>          throttle window counters (cfm_rules, where cfm-edge
---                                               does not count: one of its own ends within 10 s)
---     (legacy pre-F21: tr|<profile>|<host>|<ip>[:lock|:tok|:ts] — still matched)
 --   d|<ip>|<host>|<method>|<scheme>|<uri>      per-URL decision cache (cfm.lua)
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
 --   ok_touch|<ip>|<host>|<scope>               solved-IP touch gate
@@ -16,6 +13,7 @@
 --   panel_cooldown|<ip>|<host>                 panel challenge issued (cfm_panel; read by nothing)
 --   panel_ok|<ip>|<host>                       panel challenge passed (nothing writes it any more)
 --   panel_loop|<ip>|<host>                     panel challenge loop counter
+-- A throttle's count is cfm-edge's, and ends by itself within 10 s.
 --
 -- Invoked from the `= /cfm-admin/purge-ip` location, which the cfm daemon
 -- (internal/webdetector NginxBridge.purgeShared) calls over loopback during a
@@ -98,22 +96,9 @@ local function split_pipe(s)
   return parts
 end
 
--- strip_tr_suffix removes the LEGACY token-bucket sub-key suffixes (:lock/:tok/
--- :ts) from a pre-F21 tr| key. The lock-free window counter writes no such suffix,
--- so this is a no-op for current keys and only matters for pre-upgrade keys still
--- aging out. IPv6 fields cannot end in these (not hex), so this is unambiguous.
-local function strip_tr_suffix(s)
-  for _, suf in ipairs({ ":lock", ":tok", ":ts" }) do
-    if s:sub(-#suf) == suf then
-      return s:sub(1, #s - #suf)
-    end
-  end
-  return s
-end
-
 -- purge_ip deletes all per-IP keys for `ip` and returns per-plane counts.
 function _M.purge_ip(ip)
-  local deleted = { throttle = 0, decision_cache = 0, ok_touch = 0, wafpush = 0, panel = 0 }
+  local deleted = { decision_cache = 0, ok_touch = 0, wafpush = 0, panel = 0 }
   local sh = ngx.shared[SHNAME]
   if not sh then
     return { ip = ip or "", deleted = deleted, scanned = 0, error = "shdict unavailable" }
@@ -139,15 +124,9 @@ function _M.purge_ip(ip)
   -- for a constant hot-path one), and sharing one scan's result across a burst is
   -- impractical (purgeShared uses a fresh client per call, so a burst spreads
   -- across workers). The scan cost scales with what lives in this dict, so the
-  -- real mitigation is reducing that — see F22
-  -- (UA-emergency churn). F25 took the per-IP country out of it.
+  -- real mitigation is reducing that (F25 took the per-IP country out of it).
   local keys = sh:get_keys(0)
   local scanned = #keys
-  local client = ip
-  do
-    local ok, ik = pcall(require, "cfm_tables")
-    if ok and type(ik) == "table" and ik.client then client = ik.client(ip) or ip end
-  end
 
   for _, k in ipairs(keys) do
     local parts = split_pipe(k)
@@ -168,12 +147,6 @@ function _M.purge_ip(ip)
       -- tier): the IP
       -- is the LAST field, not field 2.
       if parts[#parts] == ip then plane = "wafpush" end
-    elseif prefix == "tr" then
-      -- The throttle counts a client: an IPv6 client's /64 (cfm_rules
-      -- client_key), so an unblock of any address of it (or of the /64's
-      -- network address, the daemon's /64 unblock) frees it too.
-      local t = strip_tr_suffix(parts[#parts])
-      if t == ip or (client ~= ip and t == client) then plane = "throttle" end
     end
 
     if plane then

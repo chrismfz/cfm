@@ -118,8 +118,9 @@ function H.run(req)
   package.preload["cfm_clamav"] = function()
     return req.clamav or error("no clamav in harness")
   end
-  package.preload["cfm_rules"] = function() error("no") end
-  package.preload["cfm_ua_emergency"] = function() error("no") end
+  package.loaded["cfm_rules"] = nil
+  -- req.rules: a loader of cfm_rules; req.throttle: cfm_tables.throttle, for it. Absent = none.
+  package.preload["cfm_rules"] = req.rules or function() error("no") end
   -- cfm_tables, what cfm-edge answers from the daemon's lists. req.lockdown: a
   -- host -> true table (Step 0's lockdown set), a function(host) -> bool, or
   -- "raise"; req.client_deny: function(ip, country, asn) -> true / nil;
@@ -137,6 +138,7 @@ function H.run(req)
     revoke_over = function(_, i) req.revoke_over = i end,
     fp = function() return req.fp_action or "", "fp1" end,
     ua = function() return req.ua_rule end,
+    throttle = req.throttle or function() return nil end,
   } or nil
   package.preload["cfm_tables"] = function() error("no") end
   package.preload["cfm_pcw"] = function() error("no") end

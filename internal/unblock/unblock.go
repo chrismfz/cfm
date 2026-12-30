@@ -38,7 +38,7 @@ const (
 	SrcFail2Ban Source = "fail2ban"
 	// SrcWAF covers the edge Lua WAF enforcement planes that live
 	// outside the firewall/blocklist: webdetector challenge/block state and
-	// the per-IP shared-dict caches (throttle buckets, decision cache, geo,
+	// the per-IP shared-dict caches (decision cache,
 	// ok-touch, waf-push cooldown). These never appear in a blocklist search.
 	SrcWAF Source = "waf"
 )
