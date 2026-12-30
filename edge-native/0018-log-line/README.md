@@ -21,7 +21,7 @@ The goal is an edge without Lua. And the lines of each daemon restart were lost,
 ## Where it lives now
 
 - **The line:** cfm-edge's `cfm_log` crate (`modules/cfm_log`), made by `ngx_cfm` (`src/log.rs`; its `NATIVE-LOG.md` has the columns).
-- **The sending:** `cfm_log /run/cfm/ingest.sock;` in `configs/cfm-edge.conf`. First in the cfm-edge release after 2026-12-30 11:15 UTC; the
+- **The sending:** `cfm_log /run/cfm/ingest.sock;` in `configs/cfm-edge.conf`. First in the cfm-edge release after 2026-12-30 12:40 UTC; the
   packages refuse an older one next to this CFM.
 - **The counts** of connections with and without fingerprints (`edge_health` `native-fp`): cfm-edge's own, in its status.
 - **Still Lua:** the http-level `log_by_lua_block` marks pages that cannot be stored (`cfm_cache.lua` `micro_note`).
