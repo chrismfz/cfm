@@ -156,7 +156,14 @@ func (b *NginxBridge) runEdgeCache(ctx context.Context) {
 // writeEdgeCache writes the file if a policy changed or it is gone; false: it could not.
 func (b *NginxBridge) writeEdgeCache(ctx context.Context, path string, now time.Time) bool {
 	return edgeCache.write(ctx, edgeCacheKind(), path, now, func() []byte {
-		rows, left := edgeCacheRows(b.ListCachePolicy())
+		policies := b.ListCachePolicy()
+		if sw := publishedSiteCacheSwitches.Load(); sw != nil && !sw.SiteCache {
+			// SITE_CACHE = 0: cfm-edge asks only this file about a static file. (Of a page the Lua asks, which has the switch.)
+			for i := range policies {
+				policies[i].Static = nil
+			}
+		}
+		rows, left := edgeCacheRows(policies)
 		if l := strings.Join(left, " "); l != edgeCacheLeft {
 			edgeCacheLeft = l
 			if l != "" {

@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // The one reading of a value: the rows cfm-edge runs too.
@@ -223,8 +225,8 @@ func TestWAFExcludeStore_SavedLater(t *testing.T) {
 	if !s.Remove("host", "a.gr", nil) || s.Trouble() == nil {
 		t.Fatal("removed, and saved?")
 	}
-	if s.Add("host", "b.gr", nil); s.Add("host", "b.gr", nil) {
-		t.Error("the same again, and still not saved")
+	if !s.Add("host", "b.gr", nil) || !s.Add("host", "b.gr", nil) || s.Trouble() == nil {
+		t.Error("the same again is taken, and still not saved")
 	}
 	next := nextWAFExcludeStore(path, s)
 	if all, _ := next.MatchWAFRules("a.gr", "/"); all || next.Trouble() == nil || len(next.List()) != 1 {
@@ -247,5 +249,48 @@ func TestWAFExcludeStore_SavedLater(t *testing.T) {
 	}
 	if l := nextWAFExcludeStore(path, next).List(); len(l) != 1 || l[0].Value != "c.gr" {
 		t.Errorf("read: %v", l)
+	}
+	// and the last one writes no more
+	if next.Add("host", "d.gr", nil); len(newWAFExcludeStore(path).List()) != 1 {
+		t.Error("the store of a retired engine wrote over the next one's")
+	}
+}
+
+// A disk that hangs holds up who waits for the save, never the edge, which decides by the list, nor a request's hit.
+func TestWAFExcludeStore_ADiskThatHangs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "waf.json")
+	s := newWAFExcludeStore(path)
+	s.AddEntry("host", "gone.gr", nil, []int{402}, excludeOpts{ExpiresUnix: time.Now().Unix() + 1})
+	if err := syscall.Mkfifo(path+".tmp", 0o600); err != nil { // opened for writing, it waits for a reader
+		t.Fatal(err)
+	}
+	saved := make(chan bool)
+	go func() { saved <- s.Add("host", "a.gr", nil) }()
+	answered := make(chan string)
+	go func() {
+		for all := false; !all; time.Sleep(time.Millisecond) {
+			all, _ = s.MatchWAFRules("a.gr", "/")
+		}
+		for len(s.List()) != 1 || s.Version() == 0 { // the one that expires goes meanwhile
+			time.Sleep(10 * time.Millisecond)
+		}
+		next := nextWAFExcludeStore(path, s) // a config reload
+		answered <- next.List()[0].Value
+	}()
+	select {
+	case v := <-answered:
+		if v != "a.gr" {
+			t.Errorf("the next engine has %s", v)
+		}
+	case <-saved:
+		t.Error("the save did not hang")
+	case <-time.After(20 * time.Second):
+		t.Error("the list waits for the disk")
+	}
+	go func() { _, _ = os.ReadFile(path + ".tmp") }()
+	select {
+	case <-saved:
+	case <-time.After(20 * time.Second):
+		t.Error("the save hangs")
 	}
 }

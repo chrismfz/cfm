@@ -153,6 +153,15 @@ do
   d = m.stats().geo_decides
   check(d.none == 6 and d.none_at == 1000, "the times without an answer are counted: " .. d.none)
 
+  -- ours (cfm_waf_excluded.lua): only of the request's own client, and only where the table decides
+  check(m.ours(V4) == true and not m.ours(V6) and not m.ours(nil) and not m.ours(""), "ours: the request's client")
+  check(not world(geo("one", loaded(7, COUNTRY, ASN)), { remote_addr = V4 }).ours(V4), "ours: not where the daemon decides")
+  m = world(geo("one", loaded(7, COUNTRY, ASN)), { remote_addr = "unix:", cfm_geo_native = "on" })
+  check(not m.ours("unix:"), "ours: no address")
+  m = world(geo("one", loaded(7, COUNTRY, ASN)), { remote_addr = V4, cfm_geo_native = "on" })
+  m.asn_arg(V4)
+  for _ = 1, 6 do m.country(V4) end
+
   var.cfm_geo_cc, var.cfm_asn = "GR", "6799"
   for _, ip in ipairs({ V6, "", "-" }) do
     check(m.country(ip) == nil and m.asn_first(ip) == "&asnb=0", "another address than the client's")

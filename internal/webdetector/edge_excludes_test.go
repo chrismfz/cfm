@@ -327,6 +327,14 @@ func TestEdgeExcludes_ThroughTheEngine(t *testing.T) {
 	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now())
 	expect("and now it is", 200, fmt.Sprintf(`"seq":%d`, seq+1))(ask())
 
+	// a list with an entry that the file has not
+	e.wafExcludes.entries["x"] = excludeEntry{Type: "path", Value: "/" + strings.Repeat("x", 1100)}
+	e.wafExcludes.rebuildCompiledLocked()
+	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now())
+	expect("not the whole of it", 200, `"seq":0`)(ask())
+	delete(e.wafExcludes.entries, "x")
+	e.wafExcludes.rebuildCompiledLocked()
+
 	// what does not fit, and in whose words
 	expect("a value of two lines is one", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=path&value=/x%0Aend%200")))
 	expect("a long one", 400, "longer than 1024")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=path&value=/"+strings.Repeat("x", 1100))))
@@ -334,6 +342,21 @@ func TestEdgeExcludes_ThroughTheEngine(t *testing.T) {
 		e.wafExcludes.entries[fmt.Sprint(i)] = excludeEntry{Type: "path", Value: fmt.Sprint("/", i), By: excludeByScoped, ScopeHosts: []string{"other.gr"}}
 	}
 	expect("a site owner's", 429, "ask the administrator")(call(e.handleWAFExcludeAdd, scopedReq("POST", add+"type=host&value=t1.gr", "t1.gr")))
+	// one account's share of the room
+	var sites []string
+	for i := range 900 {
+		sites = append(sites, fmt.Sprintf("some-site-number-%d.t1.gr", i))
+	}
+	clear(e.wafExcludes.entries)
+	codes := map[int]int{}
+	for i := range 8 {
+		code, _ := call(e.handleWAFExcludeAdd, scopedReq("POST", fmt.Sprint(add, "type=path&value=/p", i, "&rule_ids=402&ttl=24h"), sites...))
+		codes[code]++
+	}
+	if codes[200] < 2 || codes[429] < 2 {
+		t.Errorf("one account's paths on 900 sites: %v", codes)
+	}
+	expect("on one of them", 200, "ok")(call(e.handleWAFExcludeAdd, scopedReq("POST", add+"type=path&value=/p9&rule_ids=402&ttl=24h&scope_hosts="+sites[0], sites...)))
 	expect("the operator's", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=c.gr")))
 	clear(e.wafExcludes.entries)
 
@@ -348,6 +371,14 @@ func TestEdgeExcludes_ThroughTheEngine(t *testing.T) {
 	_, text := call(e.handleWAFExcludeAdd, scopedReq("POST", add+"type=host&value=t1.gr", "t1.gr"))
 	if !strings.Contains(text, "could not be saved") || strings.Contains(text, "directory") {
 		t.Errorf("a site owner's, not saved: %s", text)
+	}
+	rule := add + "type=host&value=t1.gr&rule_ids=402&ttl=24h"
+	for range 2 { // asked again, it is not "unchanged", "exists" or "not found"
+		expect("a rule, not saved", 500, "could not be saved")(call(e.handleWAFExcludeAdd, scopedReq("POST", rule, "t1.gr")))
+	}
+	expect("the switch again", 500, "could not be saved")(call(e.handleWAFExcludeAdd, scopedReq("POST", add+"type=host&value=t1.gr", "t1.gr")))
+	for range 2 {
+		expect("the switch back", 500, "could not be saved")(call(e.handleWAFExcludeRemove, scopedReq("POST", remove+"type=host&value=t1.gr", "t1.gr")))
 	}
 	e = engine()
 	if all, _ := e.wafExcludes.MatchWAFRules("d.gr", "/"); !all {

@@ -2680,7 +2680,7 @@ ignored them: a scoped path exclude applied on that path of every vhost, and a
 scoped host exclude on every sub-host its value covers.
 
 **Limits:** 2,000 entries on a server and 1 MB for the file the edge reads (site owners may fill 1,500 and three quarters of it, so the operator always has
-room), 1,024 bytes in a value, 1,000 sites in one entry (a host entry counts only the sites its value can match). An add over one is refused, as is every add
+room), 1,024 bytes in a value, 1,000 sites in one entry and 128 KB for one account (a host entry counts only the sites its value can match). An add over one is refused, as is every add
 while the daemon cannot read its list. A change that cannot be saved is answered with an error; it holds, and is tried again every 10 seconds (a config
 reload keeps it, a restart of the daemon before then loses it).
 

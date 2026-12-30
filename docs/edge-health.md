@@ -739,6 +739,8 @@ dropping its own bans; what a CDN carries passes).
 - cfm-edge was asked about a list it did not have in the last hour (`none_at`), and the list is neither
   off nor still to come from cfm-web;
 - cfm-edge did not count a request of a rule that throttles in the last hour (`throttle` `none`), and let it pass;
+- the edge's config does not have `cfm_flow` (a config that was not deployed): a banned client behind a trusted proxy
+  still gets a site's static files, and none is cached;
 - the daemon's file does not have the trusted proxies (`trusted_proxies.conf` could not be read): WAF rule 337 stays silent.
 
 A daemon that stopped leaves the last file: bans, lockdowns, clearances taken back and user-agent rules
@@ -784,7 +786,7 @@ The daemon writes its WAF excludes for cfm-edge into a file, within a second of 
 compares cfm-edge's answer with its own on each request the WAF runs for (`cfm_waf_excluded.lua`).
 
 - `critical`: the daemon cannot read its own list (`webdetector_waf_excludes.json`: damaged, empty). Then what is excluded is not
-  known, nothing is written over the file, and no new exclude is taken. Repair the file (a copy, or `[]` for none) and restart the daemon.
+  known (the edge excludes nothing meanwhile), nothing is written over the file, and no new exclude is taken. Repair the file (a copy, or `[]` for none) and restart the daemon.
 - `warn`: the last change could not be saved (a full disk; tried again every 10 seconds, lost if the daemon ends first); the edge's config has no
   `cfm_waf_excludes`; cfm-edge has no list, refuses the file, has not read it for 3 minutes, cannot read an entry, is behind a change for more than 10 seconds
   or fell over on a question; the daemon has not written the file for 3 minutes, or left entries out of it (`file.left_out`; the daemon's log names them).
@@ -792,7 +794,7 @@ compares cfm-edge's answer with its own on each request the WAF runs for (`cfm_w
   has in the file), so any difference is a real one; `kind=waf_excludes_differ` in the edge's error log says what each made of which request, one line per 5
   minutes. Also: the comparison raised an error (`failed`), or the two never had the same list.
 - `ok` with counts: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`; `behind`: not compared, the Lua's list
-  was another one for some seconds), or "nothing is compared yet". A cfm-edge that does not read them: `measured: false`.
+  was another one for some seconds, or the worker is new and has not read the file), or "nothing is compared yet". A cfm-edge that does not read them: `measured: false`.
 
 ### V. The uploads for ClamAV (`native-uploads`)
 

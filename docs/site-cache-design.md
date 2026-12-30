@@ -50,8 +50,8 @@ The invariants, in priority order:
    there is no implicit `*.myip.gr`. Wildcards are an explicit, advanced
    opt-in.
 3. **Bypass-by-default at the edge.** The conf pre-sets `$cfm_cache_skip "1"`
-   and `$cfm_cache_gen "0"` at server level; only the Lua (`static_gate` /
-   `micro_gate`) flips skip to `0`, and only when every §4 gate passes. A
+   and `$cfm_cache_gen "0"` at server level; only cfm-edge (`cfm_flow`) and the Lua (`micro_gate`)
+   flips skip to `0`, and only when every §4 gate passes. A
    regression that drops the gate fails closed.
 4. **Caching lives behind enforcement.** **A Tier B HIT never bypasses the
    WAF, a challenge or an IP block**: the request runs `cfm.lua` to its Step 4
@@ -111,7 +111,7 @@ Two tiers, one management model.
                      │           (HTTPS server also: set $cfm_micro_conf "";)                               │
                      │                                                                                      │
                      │ ┌ static-asset location (css/js/img/fonts…), both servers ───────┐  TIER A           │
-                     │ │ access_by_lua: cfm_cache.static_gate() only (no cfm.lua)       │  zone cfm_static  │
+                     │ │ cfm_flow static: cfm-edge itself, no Lua (no cfm.lua)           │  zone cfm_static  │
                      │ │ proxy_cache cfm_static;  valid 200 1h (origin headers win)     │                   │
                      │ └────────────────────────────────────────────────────────────────┘                   │
                      │ ┌ location / (HTTPS): set $cfm_micro_conf "1"; ──────────────────┐  TIER B           │
@@ -316,7 +316,7 @@ names the cookie that declined a request (§11.3; runbook §4). The §11
 counters do **not** show it: a request the cookie rails decline never reaches
 a cache location, so it is not counted (BYPASS counts something else, §11.1).
 
-Tier A does not consult this allowlist at all (`static_gate` does not read
+Tier A does not consult this allowlist at all (`cfm_flow` does not read
 `strict_cookies` / `auth_cookies`); decision and residual in §14. In dry run
 (`MICRO_CACHE_ENFORCE = 0`) the Tier B verdict only shows on the debug stamp
 (`microcache=would/<n>s` | `microcache=bypass:<reason>`).
@@ -382,7 +382,7 @@ Cache policy is per vhost, low cardinality, so the edge has the whole table and 
 on the hot path. The daemon writes `/var/lib/cfm/site-cache.policy` when a policy changes (a spare in `/run/cfm` while
 the disk is full); `cfm_cache_policy` in the conf has each worker of cfm-edge look at it once a second. A file it cannot read
 leaves the last one in place (`edge_health` `native-cache`). `cfm_cache.lua` asks through the
-`cfm_cache_*_v1` functions; its entry points are `static_gate`, `micro_gate`, `note_skip`, `micro_setcookie_filter`,
+`cfm_cache_*_v1` functions; its entry points are `micro_gate`, `note_skip`, `micro_setcookie_filter`,
 `micro_note`, `observe` and `stats`. No answer is "do not cache".
 
 ### 5.3 Insertion points in `cfm.lua`
@@ -420,10 +420,10 @@ redirect, and only while `MICRO_CACHE_ENFORCE = 1`.
 
 Static (Tier A) is decided in the static-asset location, which skips all of
 `cfm.lua` for a read (any method but GET / HEAD / OPTIONS leaves for
-`@cfm_static_write`, uncached, through `cfm.lua`). Its `access_by_lua_block`
-calls only the edge-ban check and `cfm_cache.static_gate()` — no WAF, no
-decision RPC, one table lookup; the latter returns at once when
-`SITE_CACHE = 0`. For an armed static tier (not a panel host) it sets
+`@cfm_static_write`, uncached, through `cfm.lua`). cfm-edge does it
+(`cfm_flow static @cfm_static_write;`, its `NATIVE-FLOW.md`; the Lua of before is in `edge-native/0022-static-files`): the edge
+ban, then the site's policy — no WAF, no decision RPC, no Lua. With `SITE_CACHE = 0` the daemon's file says of
+every site that its static files are not cached. For an armed static tier (not a panel host) it sets
 `$cfm_cache_skip = "0"` and `$cfm_cache_gen`.
 
 ### 5.4 TTL model
@@ -450,7 +450,7 @@ from the header filter), any from 5 s to 24 h.
   leading `+`), as 5 s at least and 24 h at most; an empty or unparseable one is 5 s. A change
   needs no reload.
 - **Static:** one zone, the origin's `Cache-Control` / `Expires` with a
-  `proxy_cache_valid 200 1h` fallback. `static_gate` reads only the static
+  `proxy_cache_valid 200 1h` fallback. `cfm_flow` reads only the static
   tier's `on`: the stored static recipe and TTL are **labels** (the CLI and
   MCP descriptions say so). Static TTL buckets and a forced
   `Cache-Control: public, immutable` were not built.
@@ -1044,7 +1044,7 @@ Counting has no knob.
 
 | Knob | Default | Meaning |
 |---|---|---|
-| `SITE_CACHE` | `1` (ON) | node-wide **kill switch** (not an opt-in — the per-vhost store arms vhosts); `0` = no caching, no stamp on this node within ~15 s of saving `detectors.conf`, policies kept. Published via `webdetector_bridge_config.go` → `cfm_bridge_config.lua` (read by `cfm_bridge_cfg.lua`, absent = on) |
+| `SITE_CACHE` | `1` (ON) | node-wide **kill switch** (not an opt-in — the per-vhost store arms vhosts); `0` = no caching, no stamp on this node within ~15 s of saving `detectors.conf`, policies kept. Published via `webdetector_bridge_config.go` → `cfm_bridge_config.lua` (read by `cfm_bridge_cfg.lua`, absent = on), and for static files through the policy file (`edge_cache.go`) |
 | `MICRO_CACHE_ENFORCE` | `1` (ON; `0` until 2026-09-23) | Tier B **kill switch**: `1` = an armed, anonymous, cacheable GET/HEAD through the HTTPS `location /` (HTML or not) is served from its micro tier, `0` = a dry run on this node (the debug stamp shows the verdict, nothing is micro-cached, no vhost disarmed). Arming a vhost's micro tier is the opt-in (§5.7 before a new kind of app). Same publication path; the edge reads an absent field as off (fail-safe: the daemon always writes it) |
 | `SITE_CACHE_STORE_PATH` | `/var/lib/cfm/webdetector_site_cache.json` | the per-vhost store (§6) |
 
@@ -1176,7 +1176,7 @@ rows, and tracking-cookie storage + the 90 s / 120 s buckets.
   never stored). **Residual (narrow, accepted):** a static-extension URL an
   origin renders per-user with **neither** `Set-Cookie` **nor** a private
   `Cache-Control` would be cached and served cross-user on an armed vhost.
-  `static_gate`'s doc-comment says the same. If something like that got
+  cfm-edge's `NATIVE-FLOW.md` says the same. If something like that got
   cached, turning the tier off and on again starts a fresh generation (§6).
 
 **Open (not built):**

@@ -1143,10 +1143,11 @@ local function refresh_waf_excludes_if_needed()
   local answer = cjson.decode(body) or {}
   local entries = answer.entries or {}
   local hosts, paths = wx.rows_from_entries(entries)
-  -- the list's number in the daemon's file (cfm_waf_excluded.lua); first, so that it never outlives the list
-  SH:set("wxseq4", tonumber(answer.seq) or 0, math.max(1, CFG.waf_excl_meta_ttl_sec))
+  -- the list's number in the daemon's file (cfm_waf_excluded.lua): none while the list is written, and gone before it
+  SH:set("wxseq4", 0)
   SH:set("wxhosts4", cjson.encode(hosts), math.max(1, CFG.waf_excl_meta_ttl_sec))
   SH:set("wxpaths4", cjson.encode(paths), math.max(1, CFG.waf_excl_meta_ttl_sec))
+  SH:set("wxseq4", tonumber(answer.seq) or 0, math.max(1, CFG.waf_excl_meta_ttl_sec - 1))
   SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
   SH:delete("wxsnap4_lock")
 end
@@ -1168,9 +1169,10 @@ local function load_waf_excludes_local_cache()
   -- short-circuit here without re-decoding the shdict snapshot.
   if ts == wx.ts then return end
   wx.ts = ts
-  wx.seq = SH:get("wxseq4")
+  local seq = SH:get("wxseq4")
   wx.hosts = cjson.decode(SH:get("wxhosts4") or "[]") or {}
   wx.paths = cjson.decode(SH:get("wxpaths4") or "[]") or {}
+  wx.seq = seq == SH:get("wxseq4") and seq or nil -- another worker wrote between the reads: of no one list
 end
 
 -- waf_skip_for(host, uri, client) returns (cfm_waf_excl.skip_for; client: its
@@ -1383,54 +1385,6 @@ do
     ngx.header["X-CFM-Edge-Ban"] = "1"
     ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
     return exit_refused(CFG.block_code)
-  end
-end
-
--- ── Step 0: cPanel / webmail targeted bypass ──────────────────────────────────
-do
-  local function panel_challenge_policy_active(h)
-    local mode = lower(ngx.var.cfm_panel_challenge_mode or "")
-    if mode == "forced" then return true end
-
-    -- If nginx maps host policy state into one of these vars, honor it.
-    local host_policy = lower(
-      ngx.var.cfm_panel_challenge_host
-      or ngx.var.cfm_panel_challenge_policy
-      or ngx.var.cfm_challenge_vhost
-      or ""
-    )
-    if host_policy == "1" or host_policy == "on" or host_policy == "true"
-       or host_policy == "active" or host_policy == "forced" or host_policy == "challenge" then
-      return true
-    end
-
-    local mode_by_host = lower(ngx.var.cfm_panel_challenge_host_mode or "")
-    if mode_by_host == "forced" or mode_by_host == "challenge" or mode_by_host == "active" then
-      return true
-    end
-
-    return false
-  end
-
-  local h = lower(host); local u = lower(uri)
-  local pfx = h:match("^([^%.]+)%.")
-
-  -- Shared canonical list (cfm_panel_hosts.lua); inline fallback for deploy lag.
-  local is_panel_host
-  if panel_hosts then
-    is_panel_host = panel_hosts.is_panel_prefix(pfx)
-  else
-    is_panel_host = (pfx == "cpanel" or pfx == "webmail" or pfx == "whm" or pfx == "mail")
-  end
-  local is_panel_uri  = (u:sub(1, 7) == "/cpanel") or (u:sub(1, 8) == "/webmail") or (u:sub(1, 4) == "/whm")
-  local panel_like_req = is_panel_host or is_panel_uri
-
-  -- Keep Step 0 bypass only for explicit trusted/internal controls.
-  local explicit_trusted_bypass = (ngx.var.cfm_panel_trusted_bypass == "1") or (ngx.var.cfm_bypass_panel == "1")
-
-  if panel_like_req and explicit_trusted_bypass and not panel_challenge_policy_active(h) then
-    ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
-    return
   end
 end
 

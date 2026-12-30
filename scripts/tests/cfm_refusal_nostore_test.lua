@@ -3,12 +3,11 @@
 -- ban answers only proxied clients; Cloudflare also proxies the panel ports)
 -- that kept one would serve it to every other visitor of the URL.
 --   cfm.lua         every refusal (403, 429, 431) goes through exit_refused;
---   cfm_edgeban.lua static_gate sets it before its ngx.exit(403);
 --   cfm_panel.lua   deny sets it before its ngx.exit(ngx.HTTP_FORBIDDEN), and
 --                   the challenge redirect sets no-store.
 -- Static reading with "--" line comments dropped (a comment can neither satisfy
--- nor trip a check). In cfm.lua any ngx.exit spelling is caught; in the two
--- modules only the plain 403 spellings are, with the header looked for in the
+-- nor trip a check). In cfm.lua any ngx.exit spelling is caught; in
+-- cfm_panel.lua only the plain 403 spellings are, with the header looked for in the
 -- lines just above (not proven to be on the same branch).
 
 local fails = 0
@@ -70,8 +69,8 @@ do
   check(uses >= 14, "cfm.lua: expected >= 14 exit_refused calls, found " .. uses)
 end
 
--- cfm_edgeban.lua / cfm_panel.lua: the header within the 8 lines before each 403.
-for _, f in ipairs({ "configs/lua/cfm_edgeban.lua", "configs/lua/cfm_panel.lua" }) do
+-- cfm_panel.lua: the header within the 8 lines before each 403.
+for _, f in ipairs({ "configs/lua/cfm_panel.lua" }) do
   local L = lines_of(f)
   local seen = 0
   for i, l in ipairs(L) do

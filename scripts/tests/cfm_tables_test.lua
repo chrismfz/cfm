@@ -142,14 +142,9 @@ eb.verdict("2001:db8:1:2::9"); eb.verdict("2001:db8:1:2::a")
 check(#logs == 1 and logs[1]:find("ip=2001:db8:1:2::9 ban=2001:db8:1:2::/64", 1, true), "one line for its /64: " .. tostring(logs[1]))
 ans.ban = 1; logs = {}
 check(eb.verdict("203.0.113.6") == "log" and logs[1]:find("would_block edge_ban", 1, true), "EDGE_BAN_MODE = log")
-ngx.var.remote_addr = "203.0.113.6"
-eb.static_gate(); check(exited == nil, "log refuses nobody")
 ans.ban = 2
-eb.static_gate()
-check(exited == 403 and ngx.header["Cache-Control"] == "private, no-store" and ngx.var.cfm_upstream == "cfm_block", "the static gate refuses")
 ngx.var.realip_remote_addr = "203.0.113.6"; exited = nil
 check(eb.verdict("203.0.113.6") == nil, "a direct client is nft's")
-eb.static_gate(); check(exited == nil, "there too")
 ngx.var.realip_remote_addr = nil; check(eb.verdict("203.0.113.6") == nil, "no realip variable")
 ngx.var.realip_remote_addr = "198.51.100.1"; ans.ban = "raise"; check(eb.verdict("203.0.113.6") == nil, "never raises")
 
@@ -198,22 +193,13 @@ do
   local function at(what) return src:find(what, 1, true) end
   local step = at("-- ── Step 0e: Edge ban")
   check(step and at("-- ── Step 0: Static IP/CIDR bypass") < step, "after the static IP/CIDR bypass")
-  for _, later in ipairs({ "-- ── Step 0: cPanel / webmail targeted bypass", "-- ── Step 0a: Local-origin hard bypass",
+  for _, later in ipairs({ "-- ── Step 0a: Local-origin hard bypass",
                            "-- ── Step 0a1: /.well-known/ carve-out", "-- ── Step 0d: cPanel proxy-subdomain",
                            "-- ── Step 2b: Honour clearance allow", "-- ── Step 3: Bridge Decision" }) do
     local pos = at(later)
     check(step and pos and step < pos, "before: " .. later)
   end
   check(step and src:find('eb.verdict(ip) == "block"', step, true), "and on a block only")
-  fh = assert(io.open("configs/cfm-edge.conf"))
-  local conf = fh:read("*a"); fh:close()
-  local gates = 0
-  for a in conf:gmatch('()pcall%(require, "cfm_edgeban"%)') do
-    gates = gates + 1
-    local g, cache = conf:find("eb.static_gate()", a, true), conf:find('pcall(require, "cfm_cache")', a, true)
-    check(g and cache and g < cache, "the static gate comes before the Site Cache's")
-  end
-  check(gates == 2, "both static locations have it: " .. gates)
 end
 
 if fails > 0 then os.exit(1) end

@@ -56,6 +56,13 @@ eq("the whole WAF, and of which list", tostring(x.ask("a.gr", "/")) .. select(4,
 say = -1
 eq("not reported", x.ask("a.gr", "/"), nil)
 
+-- a new worker, before it has read the file: no fault
+say = -1
+for _ = 1, 64 do x.compare("a.gr", "/", false, false, nil, false, 7) end
+eq("not yet", x.stats().none .. "/" .. x.stats().behind, "0/64")
+x._restart(fake)
+for k in pairs(store) do store[k] = nil end
+
 -- the same: counted by what it was
 local function compare(a, s, c, of) x.compare("a.gr", "/x", false, a, s, c, of == nil and 7 or of or nil) end
 say = 1; compare(true)

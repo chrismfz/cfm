@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"cfm/internal/logging"
@@ -35,9 +36,11 @@ type edgeExcludesState struct {
 	edgePolicyState
 	version uint64 // the list's (excludeStore.Version)
 	made    []byte
-	left    []string  // the entries left out
-	saved   time.Time // the last try to save what could not be saved
+	left    []string // the entries left out
 }
+
+// edgeExcludesSaved is when the last try was to save what is not saved (Unix seconds).
+var edgeExcludesSaved atomic.Int64
 
 func edgeExcludesKind() edgePolicyKind {
 	return edgePolicyKind{magic: edgeExcludesMagic, spare: edgeExcludesSpare, tag: "[exclude]", what: "the WAF excludes", renew: time.Minute}
@@ -64,18 +67,19 @@ func EdgeWAFExcludesFile() (f EdgeWAFExcludes, err error) {
 	return f, err
 }
 
-// edgeExcludesSeqOf is the content number of the file when it has just this list, else 0. It never waits: the edge's
-// Lua decides by the answer that this goes with, and a write to a slow disk may hold the lock.
-func edgeExcludesSeqOf(entries []excludeEntry) uint64 {
-	rows, _ := edgeExcludesRows(entries)
-	if !edgeExcludes.mu.TryLock() {
+// edgeExcludesSeqOf is the content number of the file when it has the whole of the list of this version
+// (excludeStore.Version), else 0. It never waits: the edge's Lua decides by the answer that this goes with, and a
+// write to a slow disk may hold the lock.
+func edgeExcludesSeqOf(version uint64) uint64 {
+	x := &edgeExcludes
+	if version == 0 || !x.mu.TryLock() {
 		return 0
 	}
-	defer edgeExcludes.mu.Unlock()
-	if !bytes.Equal(rows, edgeExcludes.rows) {
+	defer x.mu.Unlock()
+	if version != x.version || len(x.left) > 0 || !bytes.Equal(x.made, x.rows) {
 		return 0
 	}
-	return edgeExcludes.seq
+	return x.seq
 }
 
 // edgeExcludesText is a value or a host on a line.
@@ -177,14 +181,14 @@ func (b *NginxBridge) runEdgeExcludes(ctx context.Context) {
 // writeEdgeExcludes writes the file if the list changed, it is gone or a minute old; false: it could not. The rows are
 // made anew only for another list. It is also what tries to save a change again that could not be saved.
 func (b *NginxBridge) writeEdgeExcludes(ctx context.Context, path string, now time.Time) bool {
+	if last := edgeExcludesSaved.Load(); b.WAFExcludesSaveAgain != nil && (now.Unix()-last >= 10 || now.Unix() < last) {
+		edgeExcludesSaved.Store(now.Unix())
+		b.WAFExcludesSaveAgain()
+	}
 	x := &edgeExcludes
 	return x.write(ctx, edgeExcludesKind(), path, now, func() []byte {
 		if b.WAFExcludesUnread != nil && b.WAFExcludesUnread() {
 			return nil // not known is not none
-		}
-		if b.WAFExcludesSaveAgain != nil && (now.Sub(x.saved) >= 10*time.Second || now.Before(x.saved)) {
-			x.saved = now
-			b.WAFExcludesSaveAgain()
 		}
 		version := uint64(0)
 		if b.WAFExcludesVersion != nil {

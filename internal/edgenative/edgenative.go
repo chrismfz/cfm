@@ -325,6 +325,7 @@ type Stats struct {
 		Log         *Log      `json:"log"` // nil: a cfm-edge without it
 		// Uploads counts what was not handed over for its scan; nil: a cfm-edge that does not say.
 		Uploads *Uploads `json:"uploads"`
+		Flow    *Flow    `json:"flow"` // nil: a cfm-edge without it
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
@@ -369,6 +370,14 @@ type ExcludesSeen struct {
 	None     int64 `json:"none"` // cfm-edge said nothing
 	NoneAt   int64 `json:"none_at"`
 	Failed   int64 `json:"failed"` // the comparison itself raised
+}
+
+// Flow is what cfm-edge does with a request by itself (its NATIVE-FLOW.md), counted since the edge's start.
+type Flow struct {
+	Static      bool  `json:"static"` // cfm_flow static: the static files' location
+	Refused     int64 `json:"refused"`
+	WouldRefuse int64 `json:"would_refuse"`
+	Failed      int64 `json:"failed"` // cfm.lua had the request instead
 }
 
 // Uploads is what cfm-edge could not hand the daemon for its ClamAV scan since the edge's start.

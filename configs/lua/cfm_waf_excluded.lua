@@ -7,8 +7,8 @@
 -- which content number that has in the file, cfm-edge from which it answers. Any difference is then a real one.
 --
 -- Counters in cfm_metrics, zero after an edge restart: neither (none excludes anything; by BATCH a worker), all,
--- critical, rules (the same, by what it was), differ, behind (not the same list: not compared; by BATCH), none
--- (cfm-edge said nothing), failed (this file raised).
+-- critical, rules (the same, by what it was), differ, behind (not the same list, or none in this worker yet: not
+-- compared; by BATCH), none (cfm-edge said nothing), failed (this file raised).
 
 local _M = {}
 
@@ -70,6 +70,7 @@ local function word(all, ids, critical)
   return (critical and "critical " or "") .. table.concat(l, ",")
 end
 
+local answered = false -- cfm-edge has answered this worker
 local batch = {}
 local function count(d, what)
   if what == "neither" or what == "behind" then
@@ -91,10 +92,12 @@ local function compare(d, host, uri, ours, all, ids, critical, seq)
   d:add(PREFIX .. "since", now)
   local n_all, n_ids, n_critical, n_seq = _M.ask(host, uri, ours)
   if n_all == nil then
+    if not answered then return count(d, "behind") end -- a new worker that has not read the file yet
     count(d, "none")
     d:set(PREFIX .. "none_at", now)
     return
   end
+  answered = true
   if not seq or seq == 0 or seq ~= n_seq then return count(d, "behind") end
   local mine, theirs = word(all, ids, critical), word(n_all, n_ids, n_critical)
   if mine == theirs then
@@ -131,7 +134,7 @@ end
 
 -- tests only: starts anew; functions: in place of cfm-edge's.
 function _M._restart(functions)
-  C, _M._functions, batch = nil, functions, {}
+  C, _M._functions, batch, answered = nil, functions, {}, false
 end
 
 return _M

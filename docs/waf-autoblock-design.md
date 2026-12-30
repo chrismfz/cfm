@@ -488,12 +488,12 @@ peer is looked up as IPv4. (Until 2026-12-29 the edge's Lua polled `GET
 
 `cfm.lua` checks it in **Step 0e**, right after the static IP/CIDR bypass
 (`cfm_bypass_ip`, the crawler / CDN list) and before every other exemption:
-the panel targeted bypass, the local-origin bypass, `/.well-known/` (0a1),
+the local-origin bypass, `/.well-known/` (0a1),
 the cPanel proxy-subdomain passthrough (0d), the clearance cookie (2b) and
 the decision's cached clean allows (up to 90 s). A new exemption step goes
-AFTER it. The static-asset locations, which skip `cfm.lua`, call
-`cfm_edgeban.static_gate()` before the Site Cache gate. A ban or unban
-reaches the edge within about 2 s. `cfm_tables_test.lua` pins the module.
+AFTER it. In the static-asset locations, which skip `cfm.lua`, cfm-edge checks it
+itself (`cfm_flow`; its `NATIVE-FLOW.md`), before the Site Cache. A ban or unban
+reaches the edge within about 2 s. `cfm_tables_test.lua` pins the module, cfm-edge's `cfm_flow.t` the static files.
 
 **Not covered:** the panel ports (2083/2087/2096), the challenge page and
 `/__cfm_verify`, `/cpanelwebcall` and `/cfm-admin`, which skip `cfm.lua` and
@@ -507,7 +507,7 @@ minute in the edge error log. Kill switch: `[webdetector] EDGE_BAN = 0`
 empties the list. `GET /api/v1/webdet/edge-ban` (admin; `edge-ban.json` in
 a `cfm debug` bundle) and the bridge status show the mode, the store's size and
 how many bans are in the edge's file; `edge_health` `native-tables` counts the
-requests one applied to. The decision path answers bans
+requests one applied to, those for static files apart. The decision path answers bans
 regardless of the mode, so in `log` mode that count also has requests
 Step 3 blocks anyway: it is an upper bound of what `enforce` adds.
 
