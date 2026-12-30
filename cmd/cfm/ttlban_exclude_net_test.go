@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"cfm/internal/firewall"
 )
@@ -48,5 +49,35 @@ func TestTTLBanExcludeNetSources(t *testing.T) {
 	}
 	if !host(net.ParseIP("2001:db8:1:2::77")) || host(net.ParseIP("2001:db8:1:2::78")) {
 		t.Error("the host exclude is exact")
+	}
+}
+
+// A cfm.allow / cfm.ignore line whose until= has passed keeps no ban from
+// being restored; one still in force does.
+func TestTTLBanExcludeSkipsExpiredLines(t *testing.T) {
+	past := " until=" + time.Now().Add(-time.Hour).UTC().Format(time.RFC3339) + "\n"
+	future := " until=" + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + "\n"
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"cfm.allow":  "192.0.2.1" + past + "198.51.100.0/28" + past + "192.0.2.2" + future + "192.0.2.3 ttl=1h\n",
+		"cfm.ignore": "192.0.2.11" + past + "2001:db8:1:2::9" + past + "192.0.2.12" + future + "2001:db8:3:4::9 ttl=1h\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, nets := ttlBanExclude(excludeSetsBE{}, dir)
+	for ip, want := range map[string]bool{
+		"192.0.2.1": false, "198.51.100.5": false, "192.0.2.2": true, "192.0.2.3": true,
+		"192.0.2.11": false, "192.0.2.12": true,
+	} {
+		if got := host(net.ParseIP(ip)); got != want {
+			t.Errorf("exclude %s = %v, want %v", ip, got, want)
+		}
+	}
+	for p, want := range map[string]bool{"2001:db8:1:2::/64": false, "2001:db8:3:4::/64": true} {
+		if got := nets(netip.MustParsePrefix(p)); got != want {
+			t.Errorf("exclude %s = %v, want %v", p, got, want)
+		}
 	}
 }

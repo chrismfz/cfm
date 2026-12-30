@@ -37,7 +37,8 @@ func bulkPreapplyDenyHosts(entries []allowlist.Entry, seenBlock map[string]strin
 	var bulk []net.IP
 	inBulk := map[string]struct{}{}
 	for _, e := range entries {
-		// Only permanent, literal-IP host entries take the bulk path. Keying on
+		// Only permanent, literal-IP host entries take the bulk path; any until=,
+		// passed or not, is the per-IP loop's to judge (Entry.Over). Keying on
 		// KindIP explicitly (rather than "not CIDR") keeps a future
 		// hostname-resolving block file from ever sweeping resolved IPs in here.
 		if e.Kind != allowlist.KindIP || e.Until != nil || e.TTL != nil || e.IP == nil {
