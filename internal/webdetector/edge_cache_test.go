@@ -265,3 +265,40 @@ func TestEdgeCacheWrites(t *testing.T) {
 		t.Error("a bridge that has a successor writes")
 	}
 }
+
+// SITE_CACHE = 0: cfm-edge asks nobody else about a static file, so the file says no; the pages' policies stay (the Lua has the switch).
+func TestEdgeCacheSwitchedOff(t *testing.T) {
+	old, was := edgeCacheSpare, publishedSiteCacheSwitches.Load()
+	edgeCache, edgeCacheSpare = edgeCacheState{}, ""
+	t.Cleanup(func() {
+		edgeCache, edgeCacheSpare = edgeCacheState{}, old
+		publishedSiteCacheSwitches.Store(was)
+	})
+	path := filepath.Join(t.TempDir(), edgeCacheFile)
+	b := NewNginxBridge("/tmp/edge-cache-off-test.sock", "tok", time.Minute, time.Minute)
+	b.ListCachePolicy = func() []CachePolicyRow {
+		return []CachePolicyRow{{Host: "a.test", Generation: 7, Static: &CacheTierRow{On: true}, Micro: &CacheTierRow{On: true, TTL: "60s"}}}
+	}
+	now := time.Unix(1_800_000_000, 0)
+	for i, x := range []struct {
+		sw   *SiteCacheSwitches
+		want string
+	}{
+		{nil, "h a.test 7 1 60 0"}, // not said yet
+		{&SiteCacheSwitches{SiteCache: false, MicroCacheEnforce: true}, "h a.test 7 0 60 0"},
+		{&SiteCacheSwitches{SiteCache: true}, "h a.test 7 1 60 0"},
+	} {
+		publishedSiteCacheSwitches.Store(x.sw)
+		if !b.writeEdgeCache(context.Background(), path, now) {
+			t.Fatal("not written")
+		}
+		f, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq, _, rows, err := edgeCacheDecode(f)
+		if err != nil || seq != uint64(i+1) || !strings.HasPrefix(string(rows), x.want+"\n") {
+			t.Errorf("%d: content %d, %q, %v; want %q", i, seq, rows, err, x.want)
+		}
+	}
+}

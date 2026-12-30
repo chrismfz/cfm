@@ -5,7 +5,7 @@
 # WHY THIS EXISTS
 # CFM ripped out a GLOBAL, unconditional cache once because it broke redirects,
 # SSO, webmail and cPanel. The whole design turns that around: caching is
-# BYPASS-BY-DEFAULT, flipped on per-request only by cfm_cache.static_gate(). A
+# BYPASS-BY-DEFAULT, flipped on per-request only by cfm-edge (cfm_flow). A
 # conf refactor that activates proxy_cache WITHOUT the bypass gate would silently
 # reintroduce exactly the failure that burned us. The Lua unit tests never read
 # the edge config, so this gate asserts, purely by static inspection of the

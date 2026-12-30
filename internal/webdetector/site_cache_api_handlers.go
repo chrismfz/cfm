@@ -66,8 +66,8 @@ type siteCacheListResponse struct {
 // SiteCacheSwitches is the pair of [webdetector] knobs that override every
 // per-vhost policy on this node.
 type SiteCacheSwitches struct {
-	// SiteCache false: this node caches nothing and the edge does not read
-	// the policies.
+	// SiteCache false: this node caches nothing. The Lua does not ask about a page, and the edge's
+	// policy file says no for static files (edge_cache.go).
 	SiteCache bool `json:"site_cache"`
 	// MicroCacheEnforce false: the micro tier is a dry run on this node,
 	// nothing is stored (the default is true).

@@ -44,6 +44,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   engine fall over is challenged instead (rule 614; logged only for a visitor who has solved a challenge).
 - `/etc/cfm/cfm_waf_config.lua` (a node's own WAF settings; no fleet node has one) works as before, but a setting or a value that nobody knows is without effect and named in the
   edge's error log: `true` is no mode any more, and a word like `"off"` no longer switches a rule off (`false` and `"disabled"` do).
+- **A request for a static file (css, js, images, fonts) is decided by cfm-edge itself**, about half of all requests: whether a banned client behind
+  Cloudflare asks, whether it is a plain read, and whether the file may come from the Site Cache. The rules are the same; no Lua decides there any more
+  (`edge-native/0022-static-files`). **Needs a cfm-edge with `cfm_flow`** (the package refuses an older one); in one
+  `yum update` cfm-edge goes first by itself.
+- `SITE_CACHE = 0` reaches static files through the daemon's policy file, in about 7 seconds instead of 15.
+- `edge_health` `native-tables` warns when the edge's config does not have `cfm_flow`, and counts the edge bans of static files apart.
 - **A token over the sites of several cPanel accounts must name the sites of a path exclude** (`scope_hosts`, 400 otherwise). An account's own
   token is as before.
 
@@ -58,6 +64,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Removed
 - **`[webdetector] WAF_JUDGE`** and the check `native-waf-judge`: there is one judge. A line that still sets it does nothing
   (`/etc/cfm/detectors.d/80-waf-judge.conf` on the fleet's nodes can be deleted).
+- A bypass of the WAF and the challenge for `cpanel.` / `webmail.` / `whm.` names in `cfm.lua` that only a variable could switch on which no
+  configuration sets.
 
 ## 2026.12.30
 

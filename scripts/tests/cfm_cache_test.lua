@@ -121,18 +121,6 @@ for _, s in ipairs({ { 2 }, { 0, 9, 0, "unarmed" } }) do
   says.page = s; request(); cache.note_skip("selfip"); eq(ngx.var.cfm_micro_why, "-", "not for another site")
 end
 
--- ---- a static file ---------------------------------------------------------------------------
-local function asset()
-  request(); cache.static_gate()
-  return ngx.var.cfm_cache_skip .. " " .. ngx.var.cfm_cache_gen
-end
-says.asset = { 1, 9 }; eq(asset(), "0 9", "a file")
-says.asset = { 0, 9, 0, "panel" }; eq(asset(), "1 0", "a no")
-says.asset = { 2 }; eq(asset(), "1 0", "no policy")
-says.asset = nil; eq(asset(), "1 0", "not reported")
-says.asset = { 1, 9 }; switch = { site_cache = false }; eq(asset(), "1 0", "SITE_CACHE = 0")
-switch = { site_cache = true, micro_cache_enforce = true }
-
 -- ---- an answer -------------------------------------------------------------------------------
 -- -> $cfm_sc_unsafe, the mark, its time
 local function answer(st, status, more)
@@ -232,7 +220,7 @@ eq((ngx.header["X-CFM-Cache"]):match("store=%S+"), "store=yes", "or that it was"
 metrics.data = {}
 switch = { site_cache = true, micro_cache_enforce = true }
 cache._reset(false)
-eq(page(), nil, "an older cfm-edge: no page"); eq(asset(), "1 0", "no file"); eq(answer("MISS"), "1", "nothing stored")
+eq(page(), nil, "an older cfm-edge: no page"); eq(answer("MISS"), "1", "nothing stored")
 eq(cache.stats().native, false, "and says so"); eq(next(metrics.data), nil, "without a count")
 cache._reset(setmetatable({}, { __index = function() error("no") end }), ffi, function() return "r" end)
 eq(page(), nil, "one that raises"); eq(cache.stats().none, 1, "is counted")

@@ -67,7 +67,7 @@ Caching is bypass-by-default. What is never cached, whatever a policy says
 
 | Knob | Default | Effect |
 |---|---|---|
-| `SITE_CACHE` | `1` | The node-wide kill switch. It is not an opt-in: the per-vhost store arms vhosts. `0` stops caching and stamping on this node within about 15 s, and leaves every policy as it is. |
+| `SITE_CACHE` | `1` | The node-wide kill switch. It is not an opt-in: the per-vhost store arms vhosts. `0` stops caching and stamping on this node within about 15 s (static files: 7 s), and leaves every policy as it is. |
 | `MICRO_CACHE_ENFORCE` | `1` | The Tier B kill switch (the default was `0` until 2026-09-23). `1` serves armed, anonymous, cacheable responses from the micro tier; `0` is a dry run on this node, and leaves every policy as it is. Arming a vhost's micro tier is the opt-in (§7). |
 | `SITE_CACHE_STORE_PATH` | `/var/lib/cfm/webdetector_site_cache.json` | The per-vhost policy store (file mode 0600). |
 
@@ -443,7 +443,7 @@ cfm webtop site-cache trial shop.example off
 Keep this order.
 
 1. Set `SITE_CACHE = 0` in `detectors.conf` and save. Caching stops on the
-   node within about 15 s, and no policy is lost.
+   node within about 15 s (of static files about 7 s), and no policy is lost.
 2. Run `cfm webtop site-cache purge --all`.
 3. Set `SITE_CACHE = 1` and save.
 
@@ -462,7 +462,7 @@ wildcard too (§6).
 
 | Change | Reaches the edge |
 |---|---|
-| `SITE_CACHE` / `MICRO_CACHE_ENFORCE` (save `detectors.conf`) | ~15 s (~5 s for the daemon, then ~10 s for the edge), no reload |
+| `SITE_CACHE` / `MICRO_CACHE_ENFORCE` (save `detectors.conf`) | ~15 s (~5 s for the daemon, then ~10 s for the edge; static files ~2 s), no reload |
 | Policy set / off / remove / purge | ~2 s |
 | Stats | as the requests are logged |
 
