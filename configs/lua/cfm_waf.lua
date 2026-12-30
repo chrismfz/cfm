@@ -247,6 +247,7 @@ local CFG = {
   -- rule_xxe (307): XXE DOCTYPE/ENTITY SYSTEM in request body. Promoted challenge_v2→block 2026-11-17 (85 hits / 55 IPs in 7 days, all datacenter scanners). Ban held through a burn-in, armed 2026-11-24 (220 hits / 91 IPs in 5.5 days, all datacenter, 0 GR/CY): RULE_307 = 1.
   -- rule_crlf_injection (605): CRLF / HTTP response-splitting in args or body; in the path (CRLF_PATH, added 2026-12-29) logonly at any mode.
   -- rule_template_injection (445): an expression that makes a template engine run code, or a server-side include, in the path or the query (added 2026-12-29 logonly); rule_template_injection_body (446): the same in a body. WAF_SSTI:EXPR, EXPR_BODY. In a week of access logs of five nodes its only matches were one scanner's.
+  -- rule_php_in_data_dir (447): a PHP file asked for in a folder of data or of code that others include: wp-content/uploads, cache, languages, mu-plugins and its root, wp-includes, wp-admin's css/js/images/includes/maint, .well-known, and /images, /tmp, /files and their like at the site's root (added 2026-12-29 logonly). WAF_PHP_DIR:<folder>.
                                         -- content-type/content-length are the FP-prone, low-impact tags:
                                         -- they appear legitimately in request BODIES (multipart part
                                         -- headers; page-builder/API/oEmbed save payloads embedding HTTP
@@ -698,6 +699,7 @@ local RULE_IDS = {
   rule_php_hidden_deep         = 444,
   rule_template_injection      = 445,
   rule_template_injection_body = 446,
+  rule_php_in_data_dir         = 447,
   rule_body_facts_past         = 418,
   rule_body_facts_disguise     = 419,
   rule_body_facts_glued        = 420,
@@ -3327,6 +3329,13 @@ local function check_impl(ctx, st)
         RULE_IDS.rule_template_injection_body)
     end
   end
+  -- A PHP file asked for in a folder of data (447), last for the same reason.
+  if said[447] then
+    local mode = rule_mode(CFG.rule_php_in_data_dir, "logonly")
+    if mode ~= "disabled" then
+      record("WAF_PHP_DIR:" .. said[447], (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode, RULE_IDS.rule_php_in_data_dir)
+    end
+  end
   if final_sev == 0 then
     return false, nil, nil, nil
   end
@@ -3413,6 +3422,9 @@ local PUSH_KEY_KEEPS_TAG = {
   -- (the wishlist link) carries the same three.
   WAF_CART_CRAWL = true,
   WAF_WISHLIST_CRAWL = true,
+  -- Rule 447's tag is the folder, nine of them, and its burn-in is read by folder: a sweep of one
+  -- client goes through them all. Logonly.
+  WAF_PHP_DIR = true,
 }
 
 -- Families whose push window is longer than push_cooldown_sec. Rule 530's

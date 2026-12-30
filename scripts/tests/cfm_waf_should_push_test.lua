@@ -90,6 +90,10 @@ check(sh4._store["wafpush|WAF_FETCH_METADATA|logonly|" .. IP] == nil,
 -- A colon-less reason of a tag-keeping family falls back to the family.
 check(push(sh4, "203.0.113.8", "WAF_FETCH_METADATA", "logonly") == true, "612: bare family reason pushes")
 check(sh4._store["wafpush|WAF_FETCH_METADATA|logonly|203.0.113.8"] ~= nil, "612: bare family reason keys on the family")
+-- 447: by folder, so a client that sweeps them is seen in each
+check(push(sh4, IP, "WAF_PHP_DIR:SITE_DIR", "logonly") == true, "447: a folder pushes")
+check(push(sh4, IP, "WAF_PHP_DIR:UPLOADS", "logonly") == true, "447: another folder pushes too")
+check(push(sh4, IP, "WAF_PHP_DIR:UPLOADS", "logonly") == false, "447: the same one again does not")
 -- Other families are unaffected: the score/tag suffix is still dropped.
 check(push(sh4, IP, "WAF_BAD_UA:emptyua:score=6", "logonly") == true, "other family: first hit pushes")
 check(push(sh4, IP, "WAF_BAD_UA:othertag:score=4", "logonly") == false, "other family: tag/score still collapsed")

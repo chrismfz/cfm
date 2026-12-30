@@ -3,7 +3,7 @@
 -- WAF rule has a Lua any more (edge-native/0008 and 0010 to 0014).
 --
 -- The rules on a body's bytes say it in $cfm_waf_hits, which cfm_waf.lua reads. These, of phase
--- `request` in configs/cfm-waf.rules, would be 116 questions on every GET, so they are asked in
+-- `request` in configs/cfm-waf.rules, would be 117 questions on every GET, so they are asked in
 -- one call where check() starts: ask(). 0 is "none of the rules this worker loaded hit", the
 -- answer of nearly every request. A hit comes as said[<rule id>], in the words of the log
 -- (RULES), which the rule's site in check() reads. A gate that only the host can answer is in
@@ -124,6 +124,12 @@ local RULES = {
   [601] = same,
   [605] = same,
   [445] = same,
+  -- cPanel's web disk serves a site's files to their owner, who may save a .php there. By its host
+  -- only: is_webdav_target also takes a /remote.php/ anywhere in the path, which stands behind a shell too
+  [447] = function(tag, _, ctx)
+    if det.is_webdav_target("", ctx.host) then return nil end
+    return tag
+  end,
   [606] = same,
   -- an ftp:// address among a WordPress plugin's own settings
   [701] = function(tag, _, ctx)

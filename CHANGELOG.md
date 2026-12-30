@@ -20,6 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **WAF rule 447 logs a PHP file asked for in a folder that holds none to run**: `wp-content/uploads`, `cache`, `languages`, `mu-plugins`,
+  `wp-includes`, `.well-known`, Joomla's `/images`, `/tmp` and others, where a backdoor is dropped and run whatever its name is.
+  `logonly`: nothing is refused. The log says the folder (`WAF_PHP_DIR:UPLOADS`). Autoptimize's and WebP Converter's scripts and two of
+  WordPress's own are left out
+  (`docs/waf.md`, "A PHP file in a folder of data").
+
 ### Fixed
 
 - **WAF rule 415 no longer refuses a photo of WordPress 7.1's media library by chance.** The browser now makes the small sizes and sends each by
