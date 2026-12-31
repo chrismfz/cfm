@@ -430,10 +430,22 @@ local count_key = tables_ok and tables.count_key or function(addr) return addr e
 -- WAF BODY INSPECTION
 -- ─────────────────────────────────────────────────────────────────────────────
 
+-- The body of any other method (DELETE, GET, …): WordPress's REST API and other frameworks read one whatever the
+-- method. Only cfm-edge's rule 448 is told of it, for the log. It is read under PUT's gate: a type the rules can read,
+-- and a length that was said and is within waf_body_read_max_cl. Nearly every GET has none, and ends at the first line.
+local function waf_should_read_other(method)
+  local cl = tonumber(ngx.var.http_content_length or "")
+  if not cl or cl <= 0 or method == "connect" then return false end
+  if not (wutil_ok and wutil.waf_body_gate(lower(ngx.var.http_content_type or ""), cl, CFG.waf_body_read_max_cl, false)) then return false end
+  -- one that cannot be read stays unread and goes on, as before anybody read it
+  ngx.ctx.cfm_body_extra = true
+  return true
+end
+
 local function waf_should_read_body(uri, method)
   uri    = lower(uri    or "")
   method = lower(method or "")
-  if method ~= "post" and method ~= "put" and method ~= "patch" then return false end
+  if method ~= "post" and method ~= "put" and method ~= "patch" then return waf_should_read_other(method) end
 
   -- A resumed POST (challenge replay, try_apply_post_resume) carries a body we
   -- captured and re-injected via ngx.req.set_body_data. Its length lives in the

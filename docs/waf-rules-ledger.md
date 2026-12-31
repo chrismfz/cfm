@@ -17,7 +17,7 @@ or deleted, and write the outcome here in the same change.
 
 ## To decide
 
-State of 2026-12-28.
+State of 2026-12-31.
 
 | Verdict | Means | Rules |
 |---|---|---|
@@ -25,7 +25,7 @@ State of 2026-12-28.
 | `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
 | `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (18) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 614, 701 |
+| `wait` (23) | burn-in still running | 105, 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 448, 614, 701, 10046, 10047, 10048 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (101) | right where it is | the rest |
 
@@ -77,6 +77,16 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
   `UPLOADS` first (why: `docs/waf.md`, "The tag"); `SITE_DIR` after a read of its own.
 - **418's `EARLY_…_FILE`:** logonly, new on 2026-12-30. Read it a week after its release: what 402 and 415 let through, and whether a visitor is among it. If
   none, it blocks as the rule's `PAST_…_FILE` does.
+- **105 (a path that climbs, in a field or a cookie):** new and logonly, with the release after 2026-12-31. Read it by tag
+  a week after it is on the nodes, `FILE` and `ABS` first. Attackers and visitors apart: file managers, page builders and
+  backup plugins send a path of their own, and those sites get an exclude or the tag stays. A tag without a visitor goes to
+  `block` with the ban held; `CLIMB` last.
+- **448 (a body that no POST sent):** new and logonly, same release. It names the rules that would have found something (`WAF_BODY_METHOD:<method>:<ids>`; more than would act, `docs/waf.md`),
+  and its evidence line their tags. Read it a week later, by method and by rule: if the hits are attacks, the rules named read these methods
+  themselves and 448 stays as the check for the rest; if editors and apps send them, it says which rules must not.
+- **10046, 10047, 10048:** new and logonly, same release. 10046 and 10047 match what the vendors' own fixes refuse, so a
+  visitor among the hits is a mistake of the rule: a week without one, with a sample that shows they fire, and they go to `block`, ban
+  held. 10048 is a question: which visitors, apps and plugins send a batch without a login. It blocks only if nobody does.
 - **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 447 on 2027-01-03 (above),
   418 on form fields on 2027-01-04.
 
@@ -129,6 +139,7 @@ who met a challenge and left.
 | 102 | `long_path_segment` | challenge_v2 | 2026-05-09 / 2026-11-14 | 37,639 | 604 | 7 | 8 | 2026-12-27 | Fixed: `data:` URIs and base64 template output (FP case 1, 84 hits to 3). Nearly all of the window is one cloud bot on one site. | keep |
 | 103 | `traversal_raw_path` | block | 2026-09-23 / 2026-09-23 | 1,310 | 659 | 5 | 0 | 2026-12-27 | No FP known. Ban held with the family. | keep |
 | 104 | `secret_file_path` | block, ban held | 2026-12-13 / 2026-12-20 | 331,743 (+964) | 102,340 | 47 | 0 | 2026-12-27 | 7 days logonly first: ~136 000 hits, 0 visitors. Ban held: the scanners rotate thousands of addresses. | keep |
+| 105 | `traversal_field` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): a path that climbs, or one to a file that no site gives, as the whole value of a field or a cookie (`docs/waf.md`, "A path in a field"). Before it: none of BlazeHTTP's 33 219 benign requests has one. | wait |
 
 ### 2xx client identity
 
@@ -223,6 +234,7 @@ who met a challenge and left.
 | 445 | `template_injection` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): an expression that makes a template engine run code, or a server-side include, in the path or the query. Access logs of a week on five nodes before it: its only matches were 66 requests of one scanner. | wait |
 | 446 | `template_injection_body` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): 445 in a POST body. Bodies are not logged, so its hits are the first to say who sends one: editors of templates and of code may. | wait |
 | 447 | `php_in_data_dir` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): a PHP file asked for in a folder of data, or of code that others include (`docs/waf.md`, "A PHP file in a folder of data"). Access logs of 3.5 to 7 days on 8 nodes before it: about 349 000 such requests, 86 % of them refused by other rules or bans, up to 25 000 at the origin. Scripts that visitors do run there, in a month of logs: Autoptimize's and WebP Converter's, which are let through (WordPress's `repair.php` and `wp-tinymce.php` too), and on two sites images with a name in `.php`, which are not. | wait |
+| 448 | `body_other_method` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): a body that no POST sent, asked about as if one had (`docs/waf.md`, "A body that no POST sent"). It decides nothing for the rules it names. Rare: about 60 PUT, PATCH and DELETE requests in half a day on one node. | wait |
 | 501 | `auth_burst` | challenge_v2 | 2026-05-05 / 2026-09-23 | 2,371 | 802 | 19 | 19 | 2026-12-27 | Real people logging in meet it by design and solve it. Never block. One site's own mobile login path meets it each time: an exclude of the rule for that path, on its node. | keep |
 | 502 | `auth_wp_checks` | challenge_v2 | 2026-05-05 / 2026-09-23 | 100 | 72 | 1 | 23 | 2026-12-27 | A third of the addresses solve the challenge; most of the rest are hosting networks with a tool User-Agent. The challenge does the job. | keep |
 | 510 | `xmlrpc_multicall` | block | 2026-05-05 / 2026-08-23 | 23,480 | 23,040 | 0 | 0 | 2026-12-27 | No FP known. Jetpack's own networks are exempt. | keep |
@@ -308,6 +320,9 @@ who met a challenge and left.
 | 10043 | `cve_vbulletin_runmaths` | block, ban held | 2026-12-22 / 2026-12-22 | 0 | 0 | 0 | 0 | none | Its predecessor 10015 was removed for banning on forum mathematics. Ban held. No hit yet. | keep |
 | 10044 | `cve_tatsu_font_upload` | block, ban held | 2026-12-23 / 2026-12-23 | 3 | 3 | 0 | 0 | 2026-12-27 | New. Ban held: an editor with an expired login can match. | keep |
 | 10045 | `cve_yootheme_customizer` | block | 2026-12-27 / 2026-12-27 | 0 | 0 | 0 | 0 | none | New (2026-12-27); fixed within hours of its first release. No hit yet. | keep |
+| 10046 | `cve_wbw_product_filter` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the vendor's fix. No hit yet. | wait |
+| 10047 | `cve_ppom_file_path` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the vendor's fix. No hit yet. | wait |
+| 10048 | `cve_wp_batch_guest` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): who sends WordPress's batch route a POST without a login. 199 such requests in 13 days on one node before it; who sent them was not read. 10011 and 10042 block the exploit. | wait |
 
 ## Retired
 

@@ -163,6 +163,9 @@ Every rule below ships at edge default **`block`**, except the tags that 10032 /
 | 10043 | `rule_cve_vbulletin_runmaths` | CVE-2026-61511 | vBulletin 5.x, 6.x < 6.2.2 | on the `ajax/render/<template>` route (path, or a `routestring` field): `PAGE_FIELD`, a number field (`pagenav[pagenumber]`, `pagenum`, `count` …) holding `^`, `\|`, `&`, a call or a string join; `PAYLOAD`, any other field that, after `runMaths()`'s own character filter, calls a name built from joined and XORed digits (`(…(9).(1)^…)(…)`); `OVERSIZE`, a POST whose body the edge did not hold whole. Source: vBulletin 5.7.0's `runMaths()`, templates and router; exploited on alfisti.gr 2026-12-22 (§3) | block, ban held |
 | 10044 | `rule_cve_tatsu_font_upload` | CVE-2021-25094 | Tatsu Builder < 3.3.12 (its Typehub plugin; the `nopriv` action was read in typehub 2.0.4 and is absent from 1.2 and 1.4) | POST `admin-ajax.php` with `action=add_custom_font`: `PHP_IN_ZIP`, a PHP-executable name, `.htaccess` or `.user.ini` in the uploaded zip, logged in or not; `ANON`, any other call without a `wordpress_logged_in_*` cookie; `CUT_PHP_IN_ZIP`, the zip sent before an `action` that lies past the bytes the edge reads, no login cookie. Residual: a junk field longer than those bytes in front of the rest, or a forged login cookie with the zip's PHP entry past them. Source: the plugin's code, Exploit-DB 52260, and the requests captured on orion (laicdesign.gr, 2026-12-03) | **block**, held (403 only) |
 | 10045 | `rule_cve_yootheme_customizer` | CVE-2026-154967 | YOOtheme Pro for Joomla 5.0.0-5.0.59, 4.5.0-4.5.36 (fixed 5.0.60 / 4.5.38) | POST field `customizer`, base64 JSON read as Joomla's BASE64 filter reads it: `CALL`, a GraphQL `call` directive, in one change, split over several or in a node given as a JSON string; `PHP`, a base64 `<?php` opener in the JSON (a payload the edge holds only in part). `GUEST_TOKEN`, a `customizer_session` of user 0. `TOKEN`, a guest's `p=customizer` page, which hands that token out | **block**, armed; `TOKEN` is `challenge_v2` at most, logonly after clearance |
+| 10046 | `rule_cve_wbw_product_filter` | CVE-2026-112866 | Product Filter by WBW (`woo-product-filter`) < 3.4.7 | The attribute (`f_list`) of a filter in the POST field `generalSettings`, as fields or as JSON in one, with a character that the fix refuses (`F_LIST`) | logonly |
+| 10047 | `rule_cve_ppom_file_path` | CVE-2026-104801 | PPOM for WooCommerce < 34.0.11 | `ppom[fields][<field>][<id>][org]`, the name of an uploaded file, with a folder in it: the fix takes a plain file name (`FILE_PATH`) | logonly |
+| 10048 | `rule_cve_wp_batch_guest` | CVE-2026-63030 | WordPress core, as 10011 | A POST to `batch/v1`, by path or by `rest_route`, without a login cookie, a nonce (`X-WP-Nonce`, or `_wpnonce` in the query) or an `Authorization` header (`BATCH_GUEST`). It measures who sends one | logonly |
 
 Tests: what each matches in cfm-edge's `modules/cfm_waf/tests` (`requests.rs`, `heads.rs`, `cve_cfm.rs`); what
 becomes of a hit in its `judge.rs`, and how a body reaches the engine in
@@ -722,6 +725,12 @@ becomes of a hit in its `judge.rs`, and how a body reaches the engine in
     check, so it is listed with 329's block through `also_rule_ids`). A chunked or large upload is refused on the
     upload route and off the read list (a renamed route, 10040's case)
     (`cfm_waf_cve_e2e_test.lua` pins both).
+- **10046, 10047** (2026-12-31): written from the vendors' code before and after the fix (3.4.6 and 3.4.7,
+  34.0.10 and 34.0.11, from downloads.wordpress.org): what the fixed version refuses, and nothing else. Data alone: cfm-edge's
+  `args*` targets read a field by its name as PHP registers it (its `NATIVE-WAF.md`, "Engine 23"), a JSON body's too. Tests: cfm-edge's
+  `modules/cfm_waf/tests/args.rs`.
+- **10048** (2026-12-31): no mark of an exploit, so never armed. WordPress's own editor sends a batch as a logged-in
+  user, with a nonce; who else does is what the log is to show. WooCommerce's cart has a batch route of its own, which this is not.
 
 ---
 

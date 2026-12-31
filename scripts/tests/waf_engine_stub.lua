@@ -13,10 +13,11 @@
 --   engine.decides(function(how, out, q) … return 0 end)   the call itself, by its structs
 --   engine.told                                what the Lua told it of the last request
 --   engine.node                                what cfm_waf_node_v1 was told, by name; engine.refuses[<name>] = true
+--   engine.version = 22; engine.back()         an older one, in a worker that starts anew
 --   engine.gone()                              this cfm-edge has no engine
 -- A login (501, 502, 512) is a hit from the engine.logins-th of a client on (3); engine.forget() starts anew.
 local ffi = require("ffi")
-local M = { node = {}, refuses = {}, logins = 3 }
+local M = { node = {}, refuses = {}, logins = 3, version = 23 }
 package.preload["resty.core.base"] = package.preload["resty.core.base"] or function() return { get_request = function() return nil end } end
 local req = require("cfm_waf_native_request")
 local MODES = require("cfm_waf_modes")
@@ -70,6 +71,7 @@ local function decide(how, out, q)
 end
 
 local C = {
+  cfm_waf_v1 = function() return M.version end,
   cfm_waf_loaded_v1 = function(_, _, id) return MODES[id] and 1 or 0 end,
   cfm_waf_node_v1 = function(name, name_len, value, value_len)
     name = name:sub(1, name_len)

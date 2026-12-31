@@ -6,6 +6,7 @@ return {
   [102] = { name = "rule_long_path_segment", family = "WAF_LONG_PATH", mode = "challenge_v2" },
   [103] = { name = "rule_traversal_raw_path", family = "WAF_TRAVERSAL", mode = "block" },
   [104] = { name = "rule_secret_file_path", family = "WAF_SECRET_FILE", mode = "block", hold = true },
+  [105] = { name = "rule_traversal_field", family = "WAF_TRAVERSAL_FIELD", mode = "logonly" },
   [201] = { name = "rule_bad_ua", family = "WAF_BAD_UA", mode = "challenge_v2" },
   [202] = { name = "rule_ua_quoted", family = "WAF_UA_QUOTED", mode = "block", hold = true },
   [301] = { name = "rule_sqli", family = "WAF_SQLI", mode = "block" },
@@ -79,6 +80,7 @@ return {
   [445] = { name = "rule_template_injection", family = "WAF_SSTI", mode = "logonly" },
   [446] = { name = "rule_template_injection_body", family = "WAF_SSTI_BODY", mode = "logonly" },
   [447] = { name = "rule_php_in_data_dir", family = "WAF_PHP_DIR", mode = "logonly" },
+  [448] = { name = "rule_body_other_method", family = "WAF_BODY_METHOD", mode = "logonly" },
   [501] = { name = "rule_auth_burst", family = "WAF_AUTH_BURST", mode = "challenge_v2" },
   [502] = { name = "rule_auth_wp_checks", family = "WAF_AUTH_BURST", mode = "challenge_v2" },
   [510] = { name = "rule_xmlrpc_multicall", family = "WAF_AUTH_BURST", mode = "block" },
@@ -144,4 +146,7 @@ return {
   [10043] = { name = "rule_cve_vbulletin_runmaths", family = "WAF_CVE", mode = "block", hold = true },
   [10044] = { name = "rule_cve_tatsu_font_upload", family = "WAF_CVE", mode = "block", hold = true },
   [10045] = { name = "rule_cve_yootheme_customizer", family = "WAF_CVE", mode = "block" },
+  [10046] = { name = "rule_cve_wbw_product_filter", family = "WAF_CVE", mode = "logonly" },
+  [10047] = { name = "rule_cve_ppom_file_path", family = "WAF_CVE", mode = "logonly" },
+  [10048] = { name = "rule_cve_wp_batch_guest", family = "WAF_CVE", mode = "logonly" },
 }

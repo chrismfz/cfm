@@ -21,6 +21,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **Five new WAF rules, all of them only log.** 105: a path that climbs out of its folder, in a form's field, a JSON body or a cookie. 448: a body sent
+  with another method than POST, and which rules it would meet. 10046: Product Filter by WBW before 3.4.7 (CVE-2026-112866). 10047: PPOM for
+  WooCommerce before 34.0.11 (CVE-2026-104801). 10048: a POST to WordPress's batch route from nobody who is logged in. None refuses or challenges anyone; what
+  becomes of each is decided from its hits (`docs/waf-rules-ledger.md`). They need the cfm-edge that comes with this release (engine 23), which the package asks for.
 - **ManageWP and the exit1.dev uptime monitor are no longer challenged for how they visit** (tickets 188782, 794934): their published addresses (90 and 4) are in the
   shipped `webdetector_challenge_exclude.txt`. ManageWP syncs all the sites of an account from one address, which read as a scan (`CHALLENGE_UNIQHOSTS_IP`), and neither
   can solve a challenge. A vhost-wide challenge is lifted for them too, except in lockdown. The WAF and the bans still apply, and so does a challenge from a WAF rule, a

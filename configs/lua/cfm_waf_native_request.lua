@@ -59,6 +59,8 @@ local COUNTS = { [501] = 1, [502] = 2, [512] = 4 } -- in `uncounted`
 
 local CFG, own, silent -- cfm_waf.lua's settings, those of the node's own that are the engine's, its native_silent
 local started, on, why = false, false, "start"
+local of_any_method = false -- the engine keeps a DELETE's or a GET's body from every rule but 448 (engine 23)
+local USUAL = { post = true, put = true, patch = true }
 local ffi, C_decide, get_request
 local C -- tests: the engine's functions by name
 local inp, how, out
@@ -126,6 +128,9 @@ local function start()
   C_decide = symbol("cfm_waf_decide_v1")
   local loaded = symbol("cfm_waf_loaded_v1")
   if not (C_decide and loaded) then why = "older"; return end
+  pcall(ffi.cdef, "int cfm_waf_v1(void);")
+  local version = symbol("cfm_waf_v1")
+  of_any_method = version ~= nil and tonumber(version()) >= 23
   local n, not_run = 0, {}
   for id in pairs(MODES) do
     -- without a set: whichever this worker has. 2: its mode is disabled in the rules file
@@ -154,8 +159,15 @@ local function give(to, s)
   end
 end
 
+-- An engine before 23 would let every rule act on the body of a DELETE or a GET, which no rule ever had: it is not
+-- told of one. The packages ask for 23, but an edge that was not restarted since may still be running.
+local function untold(ctx)
+  return not of_any_method and not USUAL[util.lower(ctx.method or "")]
+end
+
 -- What we have of this request, into the engine's struct.
 local function tell(ctx)
+  local no_body = untold(ctx)
   inp.max_headers = util.header_lines()
   give(inp.method, ctx.method or "GET")
   give(inp.uri, ctx.uri or "")
@@ -163,14 +175,14 @@ local function tell(ctx)
   give(inp.query, ctx.args or "")
   give(inp.host, ctx.host)
   give(inp.cookie, ctx.cookie or "")
-  give(inp.body, ctx.body or "")
+  give(inp.body, not no_body and ctx.body or "")
   inp.body_budget = math.min(util.body_budget(ctx.headers or {}), 1e9)
   -- 2: it was not read; 4: nobody said its length and it was not read
   inp.body_flags = (ctx.body_unread == true and 2 or 0) + (ctx.no_body_length == true and 4 or 0)
   inp.body_read = util.BODY_CUT
   give(inp.client, ctx.ip)
   give(inp.peer, ctx.peer)
-  give(inp.facts, ctx.body_facts_line)
+  give(inp.facts, not no_body and ctx.body_facts_line or nil)
   -- without the ranges of the trusted proxies nobody is one
   inp.client_flags = addr and select(2, addr(ctx.ip)) == true and 1 or 0
 end
@@ -207,6 +219,7 @@ end
 function _M.decide(ctx, line)
   if not started then start() end
   if not on then return nil, why end
+  if untold(ctx) then line = nil end
   how.flags = host_flags(ctx.host) + (ctx.critical_only == true and 1 or 0)
   how.skip, how.skips = skip_ids(ctx.skip_rule_ids)
   give(how.line, line)
@@ -255,6 +268,6 @@ function _M.init(cfg, own_settings, native_silent)
 end
 
 -- tests only: starts the worker anew; functions: in place of the engine's, by name.
-function _M._restart(functions) started, on, why, C = false, false, "start", functions end
+function _M._restart(functions) started, on, why, of_any_method, C = false, false, "start", false, functions end
 
 return _M

@@ -86,6 +86,33 @@ do
   r = post{ buffered = true, method = "PUT" }
   check(r.ok and r.reads == 0, "chunked PUT on `location /`: not read (" .. desc(r) .. " reads=" .. r.reads .. ")")
 
+  -- Any other method: a measured body of a type the rules can read, within the size gate, goes to cfm-edge (its rule 448
+  -- alone is told of it, for the log). Nothing else is read, and a GET without a body never.
+  for _, m in ipairs{ "DELETE", "GET", "OPTIONS", "PROPFIND" } do
+    r = post{ method = m, cl = "24", ct = "application/json", body = '{"a": "hello, world!!!"}' }
+    check(r.ok and r.reads == 1 and r.exited == nil, m .. " with a measured JSON body: read, goes on (" .. desc(r) .. " reads=" .. r.reads .. ")")
+    r = post{ method = m, buffered = true }
+    check(r.ok and r.reads == 0, m .. " that says no length: not read (" .. desc(r) .. ")")
+    r = post{ method = m, cl = "0" }
+    check(r.ok and r.reads == 0, m .. " with an empty body: not read (" .. desc(r) .. ")")
+    r = post{ method = m, buffered = true, cl = "2000000" }
+    check(r.ok and r.reads == 0, m .. " with a large body: not read (" .. desc(r) .. ")")
+    r = post{ method = m, cl = "24", ct = "application/octet-stream" }
+    check(r.ok and r.reads == 0, m .. " with a binary body: not read (" .. desc(r) .. ")")
+  end
+  -- the engine is told of that body, one before 23 is not: its rules would act on it
+  for _, version in ipairs{ 23, 22 } do
+    engine.version = version; engine.back()
+    r = post{ method = "DELETE", cl = "3", body = "a=b" }
+    check(r.ok and engine.told.q.body == (version == 23 and "a=b" or ""), "DELETE, engine " .. version .. ": told of " .. engine.told.q.body)
+    r = post{ method = "PUT", cl = "3", body = "a=b" }
+    check(r.ok and engine.told.q.body == "a=b", "PUT, engine " .. version .. ": told of its body as ever")
+  end
+  engine.version = 23; engine.back()
+  r = H.run{ method = "DELETE", uri = "/checkout", body = "a=b", fail_open = false, read_body_error = "no",
+             headers = { ["content-type"] = FORM, ["user-agent"] = "Mozilla/5.0" }, vars = { http_content_type = FORM, http_content_length = "3" } }
+  check(r.ok and r.exited == nil and r.action == "allow", "DELETE whose body cannot be read, under fail_closed: goes on (" .. desc(r) .. ")")
+
   -- wc-ajax rides in the query string, matched by argument name.
   r = post{ uri = "/", args = "wc-ajax=checkout", cl = tostring(#SQLI) }
   check(r.ok and r.exited == 403, "POST /?wc-ajax=… measured: blocked (" .. desc(r) .. ")")
