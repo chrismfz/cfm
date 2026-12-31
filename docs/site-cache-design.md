@@ -799,7 +799,7 @@ views is open, and the address says which (`?site=<host>`, `?tool=<key>`; Back w
 - **one site**: the next step, the switches (Files, Pages, how fresh, empty it when I save), what it gives; folded below, the reasons
   one by one, all the other numbers (by the hour, bots, data), and **Advanced**, the whole editor, which always holds the open site;
 - **the tools**: all settings (the policy table, Purge all), what it gave, cookies in the way, trials and candidates, live counts, the
-  rules and the node's switches; for an admin also the recipes (§8) and the §11.3 debug-stamp `curl`.
+  recipes (§8), the rules and the node's switches; for an admin also the §11.3 debug-stamp `curl` (it runs on the server).
 
 Nothing the page can tell is dropped when it is simplified: what leaves the front goes under Advanced, More or Tools (operator,
 2026-12-31). When the page cannot tell the node's switches it says to treat an armed micro tier as live.

@@ -13,6 +13,7 @@ export const siteCacheSiteMixin = {
       scSiteHistory: null,
       scSiteGain: null,
       scSiteError: "",
+      scSiteHistoryFailed: false,
       scSiteSeq: 0,
       scSiteChart: "people",
       scSiteChartOf: CHART_OF,
@@ -24,7 +25,8 @@ export const siteCacheSiteMixin = {
     scReport() {
       if (!this.scSite) return null;
       // Without the numbers the settings are still there: whose they are is then looked up in the list.
-      const history = this.scSiteHistory || (this.scSiteError ? { policy: policyHost(this.scSite, this.scEntries, this.scUnloadable) } : null);
+      // So too when they fail later: the policy that came with the last ones may have changed.
+      const history = this.scSiteHistoryFailed && this.scLoaded ? { ...this.scSiteHistory, policy: policyHost(this.scSite, this.scEntries, this.scUnloadable) } : this.scSiteHistory;
       return history && siteReport(this.scSite, { history, gain: this.scSiteGain, entries: this.scEntries, unloadable: this.scUnloadable, switches: this.scSwitches, scoped: this.isScoped });
     },
     scReportCan() { return this.scReport ? siteActions(this.scReport, { inScope: this.scInScope(this.scReport.policy || this.scSite) }) : {}; },
@@ -46,7 +48,7 @@ export const siteCacheSiteMixin = {
         this.scSiteError = `${host}: ${bad}.`;
         return undefined;
       }
-      if (h !== this.scSite) Object.assign(this, { scSite: h, scSiteHistory: null, scSiteGain: null, scSiteAt: 0 });
+      if (h !== this.scSite) Object.assign(this, { scSite: h, scSiteHistory: null, scSiteHistoryFailed: false, scSiteGain: null, scSiteAt: 0 });
       Object.assign(this, { scTool: "", scSiteError: "", actionMsg: "" });
       this.scURL();
       try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { /* non-fatal */ }
@@ -69,12 +71,13 @@ export const siteCacheSiteMixin = {
         let [gain, err] = (await gainP) || [];
         if (err && err.status === 400) [gain, err] = [{ no_site: true, rows: [] }, null]; // a panel's name, an address
         if (seq !== this.scSiteSeq) return;
-        this.scSiteHistory = history;
+        Object.assign(this, { scSiteHistory: history, scSiteHistoryFailed: false });
         if (!err) this.scSiteGain = gain || null;
         this.scSiteWindow = Number((history && history.hours) || hours);
         this.scSiteError = err ? `Could not load what it could gain: ${this.formatApiError(err)}` : "";
       } catch (err) {
         if (seq !== this.scSiteSeq) return;
+        this.scSiteHistoryFailed = true;
         this.scSiteError = `Could not load the numbers of ${host}: ${this.formatApiError(err)}`;
       }
     },

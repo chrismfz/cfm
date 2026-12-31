@@ -17,6 +17,7 @@ import {
   filterRows,
   sortRows,
   runsAsStored,
+  twinHost,
   durationText,
   purgePathError,
   microSeconds,
@@ -220,7 +221,7 @@ export const siteCacheMixin = {
     scExistingForNew() {
       if (this.scEditHost) return null;
       const h = canonHost(this.scForm.host);
-      return h ? this.scRows.find((r) => r.host === h) || null : null;
+      return h ? this.scRows.find((r) => r.host === h) || this.scRows.find((r) => r.host === twinHost(h)) || null : null;
     },
     canSaveSC() {
       if (this.scBusy || this.scValidation.errors.length) return false;
@@ -228,7 +229,7 @@ export const siteCacheMixin = {
       // needs a loaded list: without it the page cannot tell that the host
       // already has one.
       if (this.scEditHost) return this.scHasChanges && this.scEditStale !== "gone";
-      return this.scLoaded && !this.scLoadError;
+      return this.scLoaded && !this.scLoadError && !this.scExistingForNew;
     },
     // A pristine form (no host typed yet) shows no errors: the save button is
     // disabled anyway, and the sentence says what to do.

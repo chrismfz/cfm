@@ -778,12 +778,14 @@ export function validateForm(form, { original = null, inScope = () => true, exis
   return { errors, warnings };
 }
 
+// twinHost: a site's other name, www.x for x and x for www.x.
+export const twinHost = (h) => (h.startsWith("www.") ? h.slice(4) : `www.${h}`);
+
 // policyHost: whose policy decides for a host, by the list: its own, that of its other name (www.x and x), or a wildcard's.
 export function policyHost(host, entries, unloadable = []) {
   const h = canonHost(host);
   const has = new Set([...(entries || []).map((e) => canonHost(e && e.host)), ...(unloadable || []).map(canonHost)]);
-  const twin = h.startsWith("www.") ? h.slice(4) : `www.${h}`;
-  return has.has(h) ? h : has.has(twin) ? twin : coveringWildcard(h, entries);
+  return has.has(h) ? h : has.has(twinHost(h)) ? twinHost(h) : coveringWildcard(h, entries);
 }
 
 // coveringWildcard: the stored "*.suffix" policy the edge would apply to host

@@ -1,7 +1,7 @@
 // Site Cache page: which of its views is open (the list, one site, a tool), the list, and the switches of one site
 // (site-cache-overview-model.js). The daemon checks every write again; the rule of the trial for a scoped caller is its own.
 
-import { canonHost, hostError, isWildcard, longerText } from "./site-cache-model.js";
+import { canonHost, emptyForm, hostError, isWildcard, longerText, twinHost } from "./site-cache-model.js";
 import {
   FRESH, TABS, filesGlance, filesPatch, freshOf, freshPatch, glance, longerButton, overviewCounts, overviewRows, overviewShown, pagesAllowed, timesText,
   trialDone, workText,
@@ -13,7 +13,7 @@ const ROWS = 50;
 export const TOOLS = Object.freeze([
   { key: "policies", name: "All settings" }, { key: "numbers", name: "What it gave" }, { key: "cookies", name: "Cookies in the way" },
   { key: "gain", name: "Trials, and who could gain" }, { key: "hits", name: "Live counts" },
-  { key: "recipes", name: "Many sites at once", admin: true }, { key: "check", name: "Check one address", admin: true },
+  { key: "recipes", name: "Many sites at once" }, { key: "check", name: "Check one address", admin: true },
   { key: "rules", name: "What is never stored" },
 ]);
 
@@ -157,14 +157,16 @@ export const siteCacheOverviewMixin = {
     // says so and refuses the save.
     loadSCEditor(anew = false) {
       const s = this.scSet;
-      if (!s || (!anew && this.scFormDirty && canonHost(this.scForm.host) === s.host)) return;
+      const typed = canonHost(this.scForm.host);
+      if (!s || (!anew && this.scFormDirty && (typed === s.host || typed === twinHost(s.host)))) return; // (the policy may be of its other name)
       const row = s.entry && this.scRows.find((r) => r.host === s.entry.host);
       if (row) {
-        if (anew || this.scEditHost !== row.host) this.editSC(row);
+        if (anew || this.scEditHost !== row.host || typed !== row.host) this.editSC(row);
         return;
       }
       this.resetSCForm();
-      this.scForm.host = s.host;
+      // (which may have opened the policy of a token's only site)
+      Object.assign(this, { scForm: { ...emptyForm(), host: s.host }, scEditHost: "", scOriginal: null });
       this.scCheckHost = s.host;
     },
     undoSCEdit() {
@@ -187,7 +189,7 @@ export const siteCacheOverviewMixin = {
         const h = canonHost(q.get("site") || q.get("vhost") || q.get("host") || "");
         const site = h && !hostError(h) ? h : "";
         const tool = TOOLS.some((t) => t.key === q.get("tool")) ? q.get("tool") : "";
-        if (site !== this.scSite) Object.assign(this, { scSiteSeq: this.scSiteSeq + 1, scSite: site, scSiteHistory: null, scSiteGain: null, scSiteError: "", scSiteAt: 0 });
+        if (site !== this.scSite) Object.assign(this, { scSiteSeq: this.scSiteSeq + 1, scSite: site, scSiteHistory: null, scSiteHistoryFailed: false, scSiteGain: null, scSiteError: "", scSiteAt: 0 });
         this.scTool = site ? "" : tool;
       } catch (e) { /* non-fatal */ }
     },

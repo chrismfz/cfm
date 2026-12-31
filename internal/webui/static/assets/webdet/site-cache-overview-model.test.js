@@ -116,3 +116,9 @@ test("a site that a wildcard covers shows its switches; one whose settings canno
   assert.deepEqual([r.get("a.wild.gr").files, r.get("a.wild.gr").pages, r.get("a.wild.gr").act], [true, true, "open"]);
   assert.deepEqual([r.get("frozen.gr").frozen, r.get("frozen.gr").act, /cannot read/.test(r.get("frozen.gr").say)], [true, "open", true]);
 });
+
+test("unreadable settings: by either name, and slow besides", () => {
+  const gain = [{ host: "x.gr", people: 100, people_could: 0, bots: 0, avg_ms: 4000, saved_seconds: 0 }];
+  const r = rowsOf({ vhosts: ["x.gr"], unloadable: ["www.x.gr"], gain, scoped: true }).get("x.gr");
+  assert.deepEqual([r.frozen, r.act, /cannot read .* The site is slow too/.test(r.say)], [true, "open", true]);
+});

@@ -2,7 +2,7 @@
 // words. Pure and DOM-free. "Files" is the static tier, "Pages" the micro one. What a site gains and what could be done is
 // the daemon's to say (GET v1/site-cache/history `sites`); this shortens it, and never proposes another step.
 
-import { PRESETS, SITE_STATES, candidateView, canonHost, coveringWildcard, durationText, hostError, hoursText, isWildcard, microSeconds, presetName, trialView } from "./site-cache-model.js";
+import { PRESETS, SITE_STATES, candidateView, canonHost, coveringWildcard, durationText, hostError, hoursText, isWildcard, microSeconds, presetName, trialView, twinHost } from "./site-cache-model.js";
 import { countText, knownSites, pctText } from "./site-cache-site-model.js";
 
 const num = (v) => Number(v || 0);
@@ -83,7 +83,7 @@ export function overviewRows({ entries = [], history = null, advice = null, gain
     .filter((s) => e.has(s.host) || (!hostError(s.host) && !e.has(`www.${s.host}`))) // (x goes by the policy of www.x)
     .map((s) => overviewRow(s, {
       entry: e.get(s.host) || null, hist: h.get(s.host), advice: a.get(s.host), gain: g.get(s.host) || bare(g, s.host), scoped,
-      frozen: frozen.has(s.host) && !e.has(s.host), cover: e.has(s.host) ? null : e.get(coveringWildcard(s.host, entries)) || null, historyLoaded: Boolean(history), gainLoaded: Boolean(gain),
+      frozen: !e.has(s.host) && (frozen.has(s.host) || frozen.has(twinHost(s.host))), cover: e.has(s.host) ? null : e.get(coveringWildcard(s.host, entries)) || null, historyLoaded: Boolean(history), gainLoaded: Boolean(gain),
     }, nowMs))
     .sort((x, y) => Number(y.look) - Number(x.look) || y.weight - x.weight || x.host.localeCompare(y.host));
 }
@@ -107,9 +107,9 @@ function overviewRow(site, { entry, hist, advice, gain, scoped, cover, frozen, h
   const [ms, n] = p && num(p.fetch_n) ? [num(p.fetch_ms) / num(p.fetch_n), num(p.fetch_n)] : gain ? [num(gain.avg_ms), num(gain.people) + num(gain.bots)] : [0, 0];
   if (ms >= SLOW_MS && n >= SLOW_PAGES) {
     // Next to a step of its own it is a remark: the step stays, with its reason.
-    const own = out.look || out.worth || out.trial;
+    const own = out.look || out.worth || out.trial || out.frozen || out.cover;
     out.slow = `The site itself is slow: ${(ms / 1000).toFixed(1)} s a page. A cache does not fix that`;
-    Object.assign(out, own ? { say: `${out.say}. The site is slow too: ${(ms / 1000).toFixed(1)} s a page` } : { look: true, tone: "bad", say: out.slow });
+    Object.assign(out, own ? { say: `${out.say}${out.say.endsWith("?") ? "" : "."} The site is slow too: ${(ms / 1000).toFixed(1)} s a page` } : { look: true, tone: "bad", say: out.slow });
   }
   if (!out.on && !out.cover && !out.frozen && !out.trial && !out.look && !out.worth && scoped && site.kind !== "off" && !out.wildcard) Object.assign(out, { act: "trial", button: "Try it for a day", main: true });
   return out;

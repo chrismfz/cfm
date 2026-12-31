@@ -140,7 +140,7 @@
           <div class="callout warn compact" v-if="scRowOfSite && scRowOfSite.slow">{{ scRowOfSite.slow }}.</div>
 
           <div class="sc-next" v-if="scReport.say || scSet.trial || scReportCan.trial" :class="{ on: scReport.stepped || scSet.trial }">
-            <div><strong v-if="scReport.stepped && scReport.step.step === 'longer'">Copies end before the next visitor comes.</strong><strong v-else-if="scReport.stepped && !scSet.cover && scRowOfSite && !scRowOfSite.slow">{{ scRowOfSite.say }}.</strong><strong v-else-if="scSet.trial">{{ scSet.done ? 'The trial has run for a day.' : 'On trial: it stores nothing.' }}</strong>
+            <div><strong v-if="scReport.stepped && scReport.step.step === 'longer'">Copies end before the next visitor comes.</strong><strong v-else-if="scReport.stepped && !scSet.cover && scRowOfSite && !scRowOfSite.slow">{{ scRowOfSite.say }}</strong><strong v-else-if="scSet.trial">{{ scSet.done ? 'The trial has run for a day.' : 'On trial: it stores nothing.' }}</strong>
               <p>{{ scReport.say || (scSet.trial ? 'Its numbers did not load.' : 'A trial stores nothing and changes nothing for visitors: tomorrow it says whether the site gains.') }}</p></div>
             <div class="toolbar">
               <button class="btn-quiet" v-if="scSet.cover && scReport.stepped" @click="openSCSite(scSet.cover)">Open {{ scSet.cover }}</button>
@@ -360,7 +360,7 @@
               <ul class="msg-list warnings" v-if="scShownValidation.warnings.length"><li v-for="w in scShownValidation.warnings" :key="w">{{ w }}</li></ul>
               <ul class="msg-list warnings" v-if="scEditStale === 'changed'"><li>This policy changed since you opened it. Saving sends only what you changed here; <a href="#" @click.prevent="reloadSCEdit">reload it</a> to see the new values.</li></ul>
               <ul class="msg-list errors" v-if="scEditStale === 'gone'"><li>This policy was deleted since you opened it: saving is off, so it is not recreated by accident.</li></ul>
-              <div class="toolbar" v-if="scExistingForNew || scEditStale === 'gone'"><button class="btn-quiet btn-sm" @click="loadSCEditor(true)">Begin from its settings as they are now: what you typed here goes</button></div>
+              <div class="toolbar" v-if="scExistingForNew || scEditStale === 'gone'"><span v-if="scExistingForNew">{{ scExistingForNew.host }} has settings now: these cannot be saved next to them.</span> <button class="btn-quiet btn-sm" @click="loadSCEditor(true)">Begin from its settings as they are now: what you typed here goes</button></div>
               <p class="muted" v-if="scEditHost && !scHasChanges && !scEditStale">No changes to save.</p>
               <p class="muted" v-if="!scEditHost && scLoadError">The policy list did not load: creating a policy waits for it, so an existing one is not replaced.</p>
             </div>
@@ -639,8 +639,9 @@
         <p class="muted">STALE, UPDATING and REVALIDATED are served from cache too, but count against the strict ratio: read the breakdown, not only the percentage. Near-zero HIT with many MISS / EXPIRED usually means the origin sends <code>private</code>, <code>no-store</code> or <code>Set-Cookie</code>.</p>
         </section>
 
-        <section class="card wide" v-if="scToolNow === 'recipes' && isAdmin">
+        <section class="card wide" v-if="scToolNow === 'recipes'">
           <h2>Many sites at once</h2>
+          <p class="muted" v-if="isScoped">Pages can be turned on only for sites that were on trial for a day; Files for any.</p>
           <div class="recipes-pane">
           <p class="muted">A recipe applies a ready-made policy to one or more vhosts. It changes only the tier it names: a vhost that already caches static assets keeps them.</p>
           <div class="recipe-grid">

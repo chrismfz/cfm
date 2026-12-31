@@ -30,10 +30,13 @@ test("the switches are of the policy that decides, and a wildcard's are not chan
 test("without the numbers the settings are still there", () => {
   const p = page([{ host: "www.a.gr", static: FILES }, { host: "*.w.gr", static: FILES }], { scSite: "a.gr" });
   assert.equal(p.scReport, null); // on their way
-  p.scSiteError = "Could not load";
+  p.scSiteHistoryFailed = true;
   assert.deepEqual([p.scSet.host, p.scSet.files, p.scSet.can], ["www.a.gr", true, true]);
   p.scSite = "x.w.gr";
   assert.deepEqual([p.scSet.cover, p.scSet.can], ["*.w.gr", false]);
+  see(p, "b.gr", ""); // they came once, and fail since: a policy made meanwhile shows
+  p.scEntries = [...p.scEntries, { host: "b.gr", static: FILES }];
+  assert.deepEqual([p.scSet.host, p.scSet.files], ["b.gr", true]);
 });
 
 test("Pages: an owner is offered the trial first; an admin turns them on", async () => {
@@ -79,12 +82,36 @@ test("the editor is of the open site, and never loses what was typed for it", ()
 });
 
 test("the address: a site, a tool, and a tool that is not the caller's", () => {
-  const p = page([], { search: "?tool=recipes" });
+  const p = page([], { search: "?tool=check" });
   p.scFromURL();
-  assert.equal(p.scToolNow, "recipes");
+  assert.equal(p.scToolNow, "check");
   p.isAdmin = false;
   assert.equal(p.scToolNow, "");
   globalThis.window.location.search = "?vhost=A.gr";
   p.scFromURL();
   assert.deepEqual([p.scSite, p.scTool], ["a.gr", ""]);
+});
+
+test("the editor and a site's other name", () => {
+  const w = { host: "www.a.gr", static: FILES, updated_at: "1" };
+  const p = page([w]);
+  see(p, "a.gr", "www.a.gr").loadSCEditor();
+  p.scForm.authCookies = "mine";
+  p.scEntries = [];
+  see(p, "a.gr", "").loadSCEditor();
+  assert.deepEqual([p.scForm.authCookies, p.scEditStale, p.canSaveSC], ["mine", "gone", false]);
+  p.undoSCEdit();
+  Object.assign(p.scForm, { staticOn: true, authCookies: "new" });
+  assert.equal(p.canSaveSC, true);
+  p.scEntries = [w];
+  see(p, "a.gr", "www.a.gr").loadSCEditor();
+  assert.deepEqual([p.scForm.authCookies, p.canSaveSC], ["new", false]); // not a second policy next to the first
+});
+
+test("a token of one site: another's name does not stay in its editor", () => {
+  const p = page([{ host: "own.gr", static: FILES }], { isScoped: true, isAdmin: false, allowedVhosts: ["own.gr"] });
+  see(p, "other.gr", "").loadSCEditor();
+  assert.deepEqual([p.scEditHost, p.scForm.host, p.canSaveSC], ["", "other.gr", false]);
+  see(p, "own.gr", "own.gr").loadSCEditor();
+  assert.deepEqual([p.scEditHost, p.scForm.host], ["own.gr", "own.gr"]);
 });
