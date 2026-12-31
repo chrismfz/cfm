@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.31
+
 ### Added
 - **Attacks on Advanced Popup Creator for PrestaShop before 1.1.25 are refused** (WAF rule 10049, CVE-2023-27032): a 403, no ban. The module's own requests pass.
 - **Two more WAF rules that only log.** 340: a serialized PHP object in a form's field, a JSON body or a cookie. 341: SQL without `UNION` or a wait, in the query, a form's field or
@@ -41,8 +45,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   what waits there can no longer take room from bans and decisions. Nothing changes yet: the edge's Lua does it, cfm-edge does it too and says whether it
   would have put back the same (`edge_health` `native-post`). For one site cfm-edge does it with `example.com on;` in `/etc/cfm-edge/cfm-post.conf` and a
   reload; the site then gets the address byte for byte as the visitor sent it. **Needs the cfm-edge of the same day**: upgrade both together.
-
-## 2026.12.31
 
 ### Added
 - **Five new WAF rules, all of them only log.** 105: a path that climbs out of its folder, in a form's field, a JSON body or a cookie. 448: a body sent
