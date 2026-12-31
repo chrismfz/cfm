@@ -47,8 +47,8 @@
 --       shdict's ts was non-zero (set by an earlier refresh on this or
 --       another worker). Result: every WAF-eligible request paid an
 --       unnecessary cjson.decode of the wxhosts/wxpaths shdict snapshot.
---       Not a leak (Lua tables GC cleanly) but a perf hit. Fixed by
---       moving the cache state to `cfm_waf_excl.lua`.
+--       Not a leak (Lua tables GC cleanly) but a perf hit. Fixed the same
+--       way; that Lua is gone too (edge-native/0023-waf-excludes).
 --
 -- THE RULE for new code in this file:
 --
@@ -64,10 +64,6 @@
 --     an extra `require` is one map lookup per request; the cost of
 --     getting it wrong is the kind of thing operators only catch with
 --     `cfm debug` after a memory chart turns the wrong shape.
---
--- See:
---   * configs/lua/cfm_waf_excl.lua  — the excludes-cache module (case 2)
---   * Its require site in this file is commented to point back here.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 local cjson = require "cjson.safe"
@@ -292,13 +288,6 @@ end
 -- for the pure ct_is_inspectable() classifier used by the body-read gate (F07).
 -- If it fails to load, the F07 Content-Type branch fails closed (skips the read).
 local wutil_ok, wutil = pcall(require, "cfm_waf_util")
-
--- HTTP/3 Alt-Svc emission is intentionally NOT hooked here. It lives in a
--- server-level header_filter_by_lua_block (see cfm-edge.conf)
--- so every served response is covered regardless of which allow path fires
--- (Step 4, clearance-cookie fast-path, panel/self-IP bypass, ...). Wiring
--- it into the access phase would silently miss the clearance-cookie path
--- — which is the bulk of real production traffic on logged-in vhosts.
 
 local SH = ngx.shared.cfm_decisions
 -- Dedicated bounded dict for the post-clearance cadence shadow (B2). May be nil
@@ -1107,104 +1096,8 @@ decision = require("cfm_decision").new(CFG, {
 })
 
 
--- WAF-excludes module: the per-worker cache state, the row builder and the
--- matcher. The cache state MUST be in a require'd module — it once was
--- `local wx_local_ts = 0` etc. here, but top-level locals reset on every
--- request under access_by_lua_file (see the "PITFALL" block at the top of
--- this file). The reset made the timestamp-equality shortcut in
--- load_waf_excludes_local_cache a permanent miss, so every WAF-eligible
--- request paid an unnecessary cjson.decode of the shdict snapshot. Moving the
--- state to a require'd module restores the cache.
-local wx = require "cfm_waf_excl"
-local wxn_ok, wxn = pcall(require, "cfm_waf_excluded") -- cfm-edge's answer to the same, compared
-
--- WAF excludes snapshot
---
--- Each entry from /nginx/waf/excludes has shape {type, value, scope_hosts?,
--- rule_ids?}. rule_ids is an optional array of integers; absent/empty means
--- "whole-WAF skip" (legacy semantics). Present means "skip only these rule
--- IDs when the WAF runs". scope_hosts narrows the entry to those vhosts
--- (absent = every vhost). The two cached lists carry both alongside the
--- value (cfm_waf_excl.rows_from_entries) so per-request matching honours
--- them the way the Go matcher does.
---
--- The shdict keys carry a "4" (wxsnap4_ts / wxsnap4_lock / wxhosts4 /
--- wxpaths4; "2" until rows gained keep_critical and the expiry, 2026-11-26,
--- "3" until country_in / asn_in: a draining worker of the older Lua would
--- rewrite the snapshot without them, and an owner's switch would read as a
--- plain whole-WAF exclude; one that reads a newer row would apply an exclude
--- for some clients to all of them). client=1 tells the daemon that this Lua
--- knows country_in / asn_in; without it the daemon leaves those entries out.
--- A number of their own since rows carry the scope: the shdict outlives a
--- reload, and an
--- old worker still draining connections after one would otherwise keep
--- rewriting the snapshot with scope-less rows (every scoped exclude global
--- again, each time it refreshed). With its own keys the new code ignores
--- them and refreshes on its first request.
-local function refresh_waf_excludes_if_needed()
-  if not SH then return end
-  local now = ngx.now()
-  local last = tonumber(SH:get("wxsnap4_ts") or "0") or 0
-  if (now - last) < CFG.waf_excl_refresh_sec then return end
-  if not SH:add("wxsnap4_lock", "1", 1) then return end
-  local body, _ = decision:rpc("waf_excludes", "GET", "/nginx/waf/excludes?client=1")
-  if not body then
-    SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
-    SH:delete("wxsnap4_lock"); return
-  end
-  local answer = cjson.decode(body) or {}
-  local entries = answer.entries or {}
-  local hosts, paths = wx.rows_from_entries(entries)
-  -- the list's number in the daemon's file (cfm_waf_excluded.lua): none while the list is written, and gone before it
-  SH:set("wxseq4", 0)
-  SH:set("wxhosts4", cjson.encode(hosts), math.max(1, CFG.waf_excl_meta_ttl_sec))
-  SH:set("wxpaths4", cjson.encode(paths), math.max(1, CFG.waf_excl_meta_ttl_sec))
-  SH:set("wxseq4", tonumber(answer.seq) or 0, math.max(1, CFG.waf_excl_meta_ttl_sec - 1))
-  SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
-  SH:delete("wxsnap4_lock")
-end
-
--- Exclude matching (scope, then value) lives in cfm_waf_excl (the excludes
--- module) so it is unit-testable and has one canonical Lua home; it mirrors
--- the Go enforcement matcher (internal/webdetector/exclude_store.go
--- MatchWAFRules: wafExcludeMatcher). See that
--- module for the scope and host/path boundary semantics.
-
-local function load_waf_excludes_local_cache()
-  if not SH then wx.ts = 0; wx.hosts = {}; wx.paths = {}; wx.seq = nil; return end
-  local ts = tonumber(SH:get("wxsnap4_ts") or "0") or 0
-  -- This shortcut is the whole point of the cache; before the
-  -- access_by_lua_file pitfall fix, wx.ts (then `wx_local_ts`) reset
-  -- to 0 on every request and this comparison was always false. Now
-  -- wx.ts persists across requests via package.loaded, so subsequent
-  -- requests on a worker that's already at the latest snapshot
-  -- short-circuit here without re-decoding the shdict snapshot.
-  if ts == wx.ts then return end
-  wx.ts = ts
-  local seq = SH:get("wxseq4")
-  wx.hosts = cjson.decode(SH:get("wxhosts4") or "[]") or {}
-  wx.paths = cjson.decode(SH:get("wxpaths4") or "[]") or {}
-  wx.seq = seq == SH:get("wxseq4") and seq or nil -- another worker wrote between the reads: of no one list
-end
-
--- waf_skip_for(host, uri, client) returns (cfm_waf_excl.skip_for; client: its
--- country and ASN as functions, for an exclude on some clients only):
---   skip_all (bool)     true if any matching exclude whose scope_hosts take
---                        host is whole-WAF (no rule_ids)
---   skip_ids (table)    set of waf_rule_id integers to suppress when WAF runs;
---                        nil if no rule-scoped exclude applies
---   critical_only (bool) a site owner switched this site's WAF off: the WAF
---                        runs, and only the CVE / webshell families count
--- A whole-WAF exclude short-circuits: caller skips the WAF entirely. Otherwise
--- the WAF runs and skip_ids is passed through ctx.skip_rule_ids so cfm_waf
--- silently drops any rule-fire whose ID is in the set. An exclude narrowed to
--- other vhosts (scope_hosts) is skipped. A bare-string row (the cache shape of
--- a Lua before rule_ids) stays a whole-WAF exclude on every host, its old
--- meaning.
-local function waf_skip_for(host, uri, client)
-  refresh_waf_excludes_if_needed(); load_waf_excludes_local_cache()
-  return wx.skip_for(wx.hosts, wx.paths, host, uri, client)
-end
+-- What is excluded from the WAF for a request: cfm-edge says it, by the daemon's file (edge-native/0023-waf-excludes)
+local wx_ok, wx = pcall(require, "cfm_waf_excluded")
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- THE CLIENT'S COUNTRY (cfm-edge's own table, through cfm_native.lua)
@@ -1337,6 +1230,23 @@ end
 -- skip every step below); the request just keeps its cfm_nc.
 pcall(strip_cdn_bust_arg)
 
+-- ── What cfm-edge did of the steps 0 to 0c ──────────────────────────────────
+-- NATIVE: these steps move into cfm-edge (`cfm_flow front`, its NATIVE-FLOW.md, step 2; edge-native/README.md "In
+-- flight"). $cfm_flow says how far it is with this request:
+--   ""             nothing: every step below is taken (an older cfm-edge or conf, a host that is off, a request it leaves)
+--   "on:<floor>"   they are taken and none ended the request; <floor> is the fingerprint policy's challenge, if any
+--   "held:<floor>" the same, for a crawler whose vhost is in lockdown
+--   "=<word>"      compared: the Lua takes them all and decides, and took() says whether it came to the same word
+-- A request that ended there never comes here.
+local flow = ngx.var.cfm_flow or ""
+local flow_did, flow_floor = flow:match("^(%l+):([%w_]*)$")
+local flow_word = flow:sub(1, 1) == "=" and flow:sub(2) or nil
+local function took(word)
+  if not flow_word then return end
+  if native_ok then pcall(native.flow_compared, flow_word, word) end
+  flow_word = nil -- the first step that ends or decides it is the one
+end
+
 -- ── Step 0: Static IP/CIDR bypass ───────────────────────────────────────────
 -- challenge_waf_bypass.conf: "1" = a crawler, "2" = a CDN fetching for a
 -- site's visitors (QUIC.cloud). A vhost in LOCKDOWN (a manual vhost challenge
@@ -1358,17 +1268,19 @@ pcall(strip_cdn_bust_arg)
 local lockdown_held = false
 do
   local bp = ngx.var.cfm_bypass_ip
+  if flow_did then bp = flow_did == "held" and "1" or "0" end
   if bp == "1" or bp == "2" then
-    local held = false
+    local held = flow_did == "held"
     if bp == "1" then
       ngx.ctx.cfm_micro_class = "crawler"
-      if tables_ok then
+      if tables_ok and not held then
         local ok, act = pcall(tables.lockdown, host)
         held = ok and act == true
       end
     end
     lockdown_held = held
     if not held then
+      took(bp == "2" and "cdn" or "crawler")
       ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
       if bp == "2" then micro_skip("cdn") return end
       local crawler_target = micro_cache_target()
@@ -1390,9 +1302,10 @@ end
 -- EDGE_BAN_MODE=log it only counts and logs (enforce, 403, is the default). Never
 -- raises (verdict pcalls itself) and fails open: a missing module or list
 -- answers "not banned".
-do
+if not flow_did then
   local ok, eb = pcall(require, "cfm_edgeban")
   if ok and type(eb) == "table" and eb.verdict and eb.verdict(ip) == "block" then
+    took("ban")
     ngx.header["X-CFM-Action"] = "block"
     ngx.header["X-CFM-Edge-Ban"] = "1"
     ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
@@ -1401,25 +1314,21 @@ do
 end
 
 -- ── Step 0a: Local-origin hard bypass ────────────────────────────────────────
-do
-  local p = peer_ip; local has_cf = cf_ip ~= ""; local srv = ngx.var.server_addr or ""
+-- Whom CFM leaves alone (the node's own addresses, loopback, IGNORE_IPS / IGNORE_NETS), and the node itself where that list is
+-- not there yet. A neighbour in a private network (10/8, 172.16/12, 192.168/16) passed here too until 2026-12-31: name one
+-- that has to in IGNORE_NETS.
+if not flow_did then
+  local srv = ngx.var.server_addr or ""
   if is_self_origin(ip) then
+    took("alone")
     ngx.header["X-CFM-Bypass"] = "self_ip"
     log_route(ngx.INFO, "bypass=self_ip ip=" .. tostring(ip) .. " peer=" .. tostring(peer_ip) .. " host=" .. host)
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
     micro_skip("self-ip")
     return
   end
-  if not has_cf and p ~= "" then
-    local b2 = tonumber(p:match("^172%.(%d+)%."))
-    if (p == srv)
-       or (p:sub(1, 8) == "192.168.") or (p:sub(1, 3) == "10.")
-       or (b2 and b2 >= 16 and b2 <= 31) then
-      ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
-      return
-    end
-  end
-  if has_cf and srv ~= "" and ip == srv then
+  if srv ~= "" and (cf_ip == "" and peer_ip or ip) == srv then
+    took("own")
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
     return
   end
@@ -1467,10 +1376,11 @@ end
 -- origin). Read from the header: $cfm_ws_upgrade keeps the value of its first
 -- read, which must come after the POST resume below. The log has no Upgrade,
 -- so the engine's test does not know this one.
-do
+if not flow_did then
   if lower(uri):find("/.well-known/", 1, true) == 1
      and well_known_plain(method, uri, ngx.var.args, ngx.var.request_uri)
      and not lower(ngx.var.http_upgrade):find("websocket", 1, true) then
+    took("well-known")
     ngx.header["X-CFM-Bypass"] = "well-known"
     log_route(ngx.INFO, "bypass=well-known host=" .. host .. " uri=" .. uri)
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
@@ -1485,9 +1395,10 @@ end
 --
 -- Only "throttle" and "block" are supported. An "allow" action keyed on
 -- the UA string would be a trivially spoofable WAF bypass.
-if tables_ok then
+if tables_ok and not flow_did then
   local emerg = tables.ua(ngx.var.http_user_agent)
   if emerg then
+    took("ua-" .. emerg.action)
     if emerg.action == "block" then
       log_route(ngx.WARN, "ua_emerg=block ua=" .. tostring(emerg.ua) ..
         " ip=" .. tostring(ip) .. " host=" .. host)
@@ -1530,12 +1441,14 @@ if CFG.fp_policy and tables_ok then
     -- asking again.
     local raw = require("cfm_tlsfp").value()
     ngx.ctx.cfm_tlsfp_raw = raw or false
+    if flow_did then return flow_floor, nil end -- cfm-edge asked; the tuple is still wanted (Step 2, the decision RPC)
     if not raw then return "", nil end
     return tables.fp(raw)
   end)
   if ok_fp and type(act) == "string" and act ~= "" then
     fp_action = act
     if fp_action == "deny" then
+      took("fp-deny")
       ngx.header["X-CFM-Action"] = "fp_deny"
       ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
       log_route(ngx.WARN, "fp_deny ip=" .. ip .. " host=" .. host ..
@@ -1544,6 +1457,9 @@ if CFG.fp_policy and tables_ok then
     end
   end
 end
+
+-- (FP_POLICY = 0 reaches this Lua and cfm-edge's list some seconds apart: nothing to compare then)
+if CFG.fp_policy then took((lockdown_held and "held:" or "on:") .. fp_action) end
 
 -- ── POST resume ──────────────────────────────────────────────────────────────
 try_apply_post_resume(ip, host)
@@ -1658,16 +1574,10 @@ local waf_allow_action
 -- A crawler a vhost lockdown held at Step 0 skips it (see there).
 local waf_runs = not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled()
 if waf_runs then
-  local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri, {
-    country = function() return geo_country(ip) end,
-    -- only where cfm-edge's own table decides: there is no other here
-    asn = function()
-      local ok, asn = pcall(function() return native.asn(ip) end)
-      return ok and asn or nil
-    end,
-  })
-  -- NATIVE: cfm-edge says the same from the daemon's file (cfm_waf_excluded.lua, X1): compared, the Lua decides
-  if wxn_ok then pcall(wxn.compare, host, uri, native_ok and native.ours and native.ours(ip), skip_all, skip_rule_ids, waf_critical_only, wx.seq) end
+  -- the whole WAF off; the numbers of rules that do not count ({ [<id>] = true }, nil: none); a site's owner
+  -- switched its WAF off, so only the CVE / webshell families count. Not known: every rule runs.
+  local skip_all, skip_rule_ids, waf_critical_only
+  if wx_ok then skip_all, skip_rule_ids, waf_critical_only = wx.skip_for(host, uri, native_ok and native.ours and native.ours(ip)) end
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
   else

@@ -72,6 +72,8 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | T | `native-log` | the edge's `/cfm-admin/native-stats` |
 | U | `native-waf-excludes` | the daemon's list of WAF excludes, `/var/lib/cfm/waf-excludes.policy`, `/run/cfm/waf-excludes.policy`, the edge's `/cfm-admin/native-stats` |
 | V | `native-uploads` | `/var/lib/cfm/nginx/uploads.conf`, the edge's `/cfm-admin/native-stats` |
+| W | `native-flow` | the edge's `/cfm-admin/native-stats` |
+| Y | `native-http3` | `/var/lib/cfm/http3.policy`, `/run/cfm/http3.policy`, the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -781,20 +783,18 @@ was stopped while they waited); `failed` (could not be made: a bug); `away_at`, 
 
 ### U. What is excluded from the WAF (`native-waf-excludes`)
 
-The daemon writes its WAF excludes for cfm-edge into a file, within a second of a change and every minute
-(cfm-edge `NATIVE-WAF-EXCLUDES.md`). Today the edge's Lua still decides, by the list it asks the bridge for, and
-compares cfm-edge's answer with its own on each request the WAF runs for (`cfm_waf_excluded.lua`).
+cfm-edge decides what is excluded for a request, by a file that the daemon writes within a second of a change and every minute
+(cfm-edge `NATIVE-WAF-EXCLUDES.md`). Where it has none, every rule runs on every site: a site whose WAF was switched off is protected, and may be refused.
 
-- `critical`: the daemon cannot read its own list (`webdetector_waf_excludes.json`: damaged, empty). Then what is excluded is not
-  known (the edge excludes nothing meanwhile), nothing is written over the file, and no new exclude is taken. Repair the file (a copy, or `[]` for none) and restart the daemon.
-- `warn`: the last change could not be saved (a full disk; tried again every 10 seconds, lost if the daemon ends first); the edge's config has no
-  `cfm_waf_excludes`; cfm-edge has no list, refuses the file, has not read it for 3 minutes, cannot read an entry, is behind a change for more than 10 seconds
-  or fell over on a question; the daemon has not written the file for 3 minutes, or left entries out of it (`file.left_out`; the daemon's log names them).
-- `warn`: the two differed within the last day. They are compared only while both have the same list (the daemon tells the Lua which content number its list
-  has in the file), so any difference is a real one; `kind=waf_excludes_differ` in the edge's error log says what each made of which request, one line per 5
-  minutes. Also: the comparison raised an error (`failed`), or the two never had the same list.
-- `ok` with counts: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`; `behind`: not compared, the Lua's list
-  was another one for some seconds, or the worker is new and has not read the file), or "nothing is compared yet". A cfm-edge that does not read them: `measured: false`.
+- `critical`: the daemon cannot read its own list (`webdetector_waf_excludes.json`: damaged, empty). cfm-edge goes on with the last one, nothing is written over
+  the file, and no new exclude is taken. Repair the file (a copy, or `[]` for none) and restart the daemon.
+- `critical`: cfm-edge has no list (the edge's config has no `cfm_waf_excludes`, the file is not there, an older cfm-edge), refuses the file, has not read it for
+  3 minutes or is behind a change for more than 10 seconds; or the daemon has not written it for 3 minutes. Then an exclude that was taken back goes on.
+- `warn`: the last change could not be saved (a full disk; tried again every 10 seconds, lost if the daemon ends first); entries that do not count (the daemon left
+  them out, `file.left_out`, its log names them, or this cfm-edge cannot read them); requests of the last hour for which cfm-edge did not say what is excluded
+  (`kind=waf_excludes_unknown` in the edge's error log, one line per 5 minutes).
+- `ok` with counts since the edge's start: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`).
+- After an upgrade, until the edge is reloaded, its older Lua still decides by the list it asks the bridge for; the lines about cfm-edge say so, and are `warn` then.
 
 ### V. The uploads for ClamAV (`native-uploads`)
 
@@ -804,6 +804,25 @@ cfm-edge hands them to the daemon ([clamav.md](clamav.md), "How an upload gets t
   the last day, `failed` uploads could not be handed over (the edge's error log says why: too much waited, a full disk), or `unknown` forms came while
   there was no policy (the daemon was stopped for over 3 minutes).
 - `unknown`: a cfm-edge that does not count them.
+
+### W. The first steps of a request (`native-flow`)
+
+The bypass list, edge bans, the node's own addresses and `IGNORE_NETS`, `/.well-known/`, user-agent rules and a fingerprint's policy: `cfm.lua`'s steps 0 to 0c,
+which move into cfm-edge (its `NATIVE-FLOW.md`, step 2). By host, `$cfm_front` in `cfm-edge.conf` says who takes them: `compare` (the default: `cfm.lua`,
+with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf`, a line `example.com on;`, then a reload) or `off`.
+
+- `warn`: cfm-edge's answer was another one than `cfm.lua`'s (`differ`; `flow_differ edge=… lua=…` in the edge's error log says which), or it failed on a
+  request, which `cfm.lua` then had whole (`front_failed`); or, in the last hour, it was asked about a list or a counter it did not have, and let the request go on (`none`).
+- `ok` with counts: what cfm-edge did (`passed`, `bans`, `ua`, `fp`, `went_on`), what was compared (`same`), what it leaves to `cfm.lua` (`left`: a URL with
+  `cfm_nc`, a crawler of a site with the page cache).
+
+### Y. The sites that offer HTTP/3 (`native-http3`)
+
+`cfm webtop http3 enable <host>`: cfm-edge adds `Alt-Svc` for these hosts, by the list the daemon writes. Without it a visitor is on HTTP/2, so this is never critical.
+
+- `warn`: no site offers it though some may be on the list (an older cfm-edge, a config without `cfm_http3` or `cfm_alt_svc`, no list); or cfm-edge refuses the daemon's list, is
+  behind it, or cannot read some of its lines; or the daemon cannot read its own (`webdetector_http3_overrides.json`): then the edge goes on with the sites it has.
+- `ok`: how many sites offer it, `0` on most nodes.
 
 ## Output
 
@@ -824,7 +843,7 @@ cfm-edge hands them to the daemon ([clamav.md](clamav.md), "How an upload gets t
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–U, most severe first
+    // one finding per check A–C, E–W, Y, most severe first
   ]
 }
 ```

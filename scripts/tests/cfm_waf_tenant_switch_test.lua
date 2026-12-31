@@ -8,10 +8,9 @@
 -- false positives on its site, not open it to a known exploit. The operator's
 -- own whole-WAF exclude still switches everything off.
 --
--- 1. cfm_waf_excl.skip_for: keep_critical -> critical_only; a plain whole-WAF
---    entry wins; an expired entry (expires_unix) matches nothing.
--- 2. cfm_waf.check with ctx.critical_only: ordinary rules record nothing (the
---    deferred 201 / 511 blocks included), the kept families still block.
+-- cfm-edge says which site it is (cfm_waf_excluded.lua; its excludes.rs). Here: cfm_waf.check with
+-- ctx.critical_only: ordinary rules record nothing (the deferred 201 / 511 blocks included), the kept
+-- families still block.
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -21,7 +20,6 @@ _G.ngx = {
   ERR           = 0, WARN = 1, INFO = 2,
 }
 package.path = "configs/lua/?.lua;" .. package.path
-local wx  = require("cfm_waf_excl")
 local waf = require("cfm_waf")
 
 local fails = 0
@@ -31,56 +29,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 
--- ── 1. skip_for ───────────────────────────────────────────────────────────────
-do
-  local function skip(entries, host, uri)
-    local hosts, paths = wx.rows_from_entries(entries)
-    return wx.skip_for(hosts, paths, host, uri or "/")
-  end
-  local owner = { type = "host", value = "shop.gr", scope_hosts = { "shop.gr" }, keep_critical = true }
-
-  local all, ids, crit = skip({ owner }, "shop.gr")
-  check(all == false and ids == nil and crit == true, "owner switch: the WAF runs, critical only")
-  all, ids, crit = skip({ owner }, "www.shop.gr")
-  check(all == false and crit == true, "owner switch covers the www. alias")
-  all, ids, crit = skip({ owner }, "other.gr")
-  check(all == false and crit == false, "owner switch: another site is untouched")
-
-  -- The operator's whole-WAF exclude still switches everything off.
-  all, ids, crit = skip({ owner, { type = "host", value = "shop.gr" } }, "shop.gr")
-  check(all == true and crit == false, "operator whole-WAF exclude wins over the owner switch")
-  all, ids, crit = skip({ { type = "host", value = "shop.gr" }, owner }, "shop.gr")
-  check(all == true and crit == false, "operator whole-WAF exclude wins, either order")
-  all, ids, crit = skip({ { type = "host", value = "shop.gr", keep_critical = false } }, "shop.gr")
-  check(all == true and crit == false, "keep_critical = false is a plain whole-WAF exclude")
-  all, ids, crit = skip({ { type = "host", value = "shop.gr", keep_critical = "true" } }, "shop.gr")
-  check(all == true and crit == false, "only a boolean true is keep_critical")
-
-  -- With a rule exclude next to it, both are reported.
-  all, ids, crit = skip({ owner, { type = "path", value = "/api/", scope_hosts = { "shop.gr" }, rule_ids = { 402 } } }, "shop.gr", "/api/x")
-  check(all == false and crit == true and ids and ids[402] == true, "owner switch + a rule exclude")
-
-  -- Expiry: ngx.time() is 1000 here.
-  local rule = { type = "path", value = "/api/", scope_hosts = { "shop.gr" }, rule_ids = { 402 } }
-  rule.expires_unix = 2000
-  all, ids = skip({ rule }, "shop.gr", "/api/x")
-  check(ids and ids[402] == true, "an exclude that expires later applies")
-  rule.expires_unix = 1000
-  all, ids = skip({ rule }, "shop.gr", "/api/x")
-  check(all == false and ids == nil, "an exclude at its expiry no longer applies")
-  rule.expires_unix = 999
-  all, ids = skip({ rule }, "shop.gr", "/api/x")
-  check(all == false and ids == nil, "an expired exclude does not apply")
-  rule.expires_unix = 0
-  all, ids = skip({ rule }, "shop.gr", "/api/x")
-  check(ids and ids[402] == true, "expires_unix = 0 means no expiry")
-  all = skip({ { type = "host", value = "shop.gr", expires_unix = 999 } }, "shop.gr")
-  check(all == false, "an expired whole-WAF exclude does not switch the WAF off")
-  all, ids, crit = skip({ { type = "host", value = "shop.gr", keep_critical = true, expires_unix = 999 } }, "shop.gr")
-  check(all == false and crit == false, "an expired owner switch is off")
-end
-
--- ── 2. cfm_waf.check under critical_only ──────────────────────────────────────
+-- ── cfm_waf.check under critical_only ──────────────────────────────────────
 do
   local function run(t, critical)
     local hit, reason, _, action, hits, rule_id = waf.check({
@@ -130,7 +79,7 @@ do
   check(r.hit and r.reason:find("^WAF_WEBSHELL") and r.n == 1, "owner switch: only the kept hit is recorded (" .. show(r) .. ")")
 end
 
--- ── 2b. the counting rules do not count on a switched-off site ───────────────
+-- ── the counting rules do not count on a switched-off site ───────────────
 -- Their counters are per client, not per site: counted on the switched-off
 -- site, the client's first XML-RPC call or login on ANOTHER site was blocked
 -- or challenged for requests this site had dropped.

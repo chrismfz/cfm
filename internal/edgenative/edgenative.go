@@ -326,6 +326,8 @@ type Stats struct {
 		// Uploads counts what was not handed over for its scan; nil: a cfm-edge that does not say.
 		Uploads *Uploads `json:"uploads"`
 		Flow    *Flow    `json:"flow"` // nil: a cfm-edge without it
+		// HTTP3 is the list of the sites that offer HTTP/3; nil: a cfm-edge without it.
+		HTTP3 *HTTP3 `json:"http3"`
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
@@ -356,20 +358,33 @@ type Excludes struct {
 	Panics  int64   `json:"panics"`
 }
 
-// ExcludesSeen is how the edge's Lua found cfm-edge's answer next to its own (cfm_waf_excluded.lua), since the edge's
-// start. Neither: nothing was excluded, by both.
+// HTTP3 is cfm-edge's list of the sites that offer HTTP/3 (cfm_http3), in the worker that answered.
+type HTTP3 struct {
+	State  string `json:"state"`   // on, off, failed
+	AltSvc bool   `json:"alt_svc"` // the config has cfm_alt_svc on somewhere
+	Loaded *struct {
+		Seq     uint64 `json:"seq"`
+		Written int64  `json:"written"`
+		At      int64  `json:"at"`
+		Spare   bool   `json:"spare"`
+		Hosts   int    `json:"hosts"`
+		Wild    int    `json:"wild"`     // "*.example.com"
+		LeftOut int    `json:"left_out"` // lines this cfm-edge cannot read
+	} `json:"loaded"`
+	Trouble *string `json:"trouble"` // why the last file was not taken
+}
+
+// ExcludesSeen is what the edge's Lua was told of its requests (cfm_waf_excluded.lua), since the edge's start. Neither:
+// nothing was excluded.
 type ExcludesSeen struct {
-	Since    int64 `json:"since"`
-	Neither  int64 `json:"neither"`
-	All      int64 `json:"all"`
-	Critical int64 `json:"critical"`
-	Rules    int64 `json:"rules"`
-	Behind   int64 `json:"behind"` // not compared: the two did not have the same list just then
-	Differ   int64 `json:"differ"`
-	DifferAt int64 `json:"differ_at"`
-	None     int64 `json:"none"` // cfm-edge said nothing
-	NoneAt   int64 `json:"none_at"`
-	Failed   int64 `json:"failed"` // the comparison itself raised
+	By       string `json:"by"` // "native": cfm-edge decides; "": a Lua from before 2026-12-31, by a list of its own
+	Neither  int64  `json:"neither"`
+	All      int64  `json:"all"`
+	Critical int64  `json:"critical"`
+	Rules    int64  `json:"rules"`
+	None     int64  `json:"none"` // cfm-edge said nothing: every rule ran
+	NoneAt   int64  `json:"none_at"`
+	Failed   int64  `json:"failed"` // asking it raised: every rule ran
 }
 
 // Flow is what cfm-edge does with a request by itself (its NATIVE-FLOW.md), counted since the edge's start.
@@ -378,6 +393,22 @@ type Flow struct {
 	Refused     int64 `json:"refused"`
 	WouldRefuse int64 `json:"would_refuse"`
 	Failed      int64 `json:"failed"` // cfm.lua had the request instead
+
+	// The first steps of cfm.lua (cfm_flow front), where cfm-edge takes them.
+	Front       bool  `json:"front"`
+	Passed      int64 `json:"passed"`  // to the site unchecked: the bypass list, the node's own, /.well-known/
+	WentOn      int64 `json:"went_on"` // to cfm.lua's later steps
+	Bans        int64 `json:"bans"`    // refused by an edge ban
+	WouldBan    int64 `json:"would_ban"`
+	UA          int64 `json:"ua"`   // refused by a user agent's rule
+	FP          int64 `json:"fp"`   // refused by a fingerprint's policy
+	None        int64 `json:"none"` // it was asked about a list or a counter it does not have, and let the request go on
+	NoneAt      int64 `json:"none_at"`
+	FrontFailed int64 `json:"front_failed"` // cfm.lua had the request instead
+	Left        int64 `json:"left"`         // to cfm.lua whole
+	// Where cfm.lua takes them and cfm-edge's answer is compared.
+	Same   int64 `json:"same"`
+	Differ int64 `json:"differ"`
 }
 
 // Uploads is what cfm-edge could not hand the daemon for its ClamAV scan since the edge's start.

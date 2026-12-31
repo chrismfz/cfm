@@ -386,12 +386,10 @@ binds `::1`.
   someone else's whole /64 (as the kernel autoblock stays per address).
   Revisit only if the burn-in shows a client rotating its /64 there.
 
-- **The RFC1918 peer bypass at cfm.lua Step 0a** — [open]. Found while
-  closing the `fe80::` self bypass (2026-11-19): a direct (non-Cloudflare)
-  peer in 10/8, 172.16/12 or 192.168/16 skips WAF and challenge, so a host on
-  the same private L2 segment (a provider VLAN) can too. Pre-existing and
-  IPv4 only; it exists for private-network origins and proxies. Decide
-  whether to narrow it to the node's own networks or to an explicit list.
+- **The RFC1918 peer bypass at cfm.lua Step 0a** — [decided] 2026-12-31: removed. A direct
+  peer in 10/8, 172.16/12 or 192.168/16 skipped WAF and challenge, so a host on the same
+  private L2 segment could too; none had come in 8 days on 8 nodes. `[global] IGNORE_NETS`
+  is where a private network that has to pass is named.
 - **IPv6 link-local neighbours cannot be nft-banned** — [open]. The edge no
   longer treats `fe80::/10` as self (WAF and challenge apply), but nft's
   `self_v6` set still holds `fe80::/10` and is accepted early in the input
@@ -989,10 +987,10 @@ carries it, then removed with its `edge-native/` record:
 11. **libinjection**: [decided 2026-12-24] not built, §1's entry. Since rule
     334 it would add 17 attack requests against 11 ordinary ones in a week.
 
-The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
+The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`,
 `cfm_purge`, `cfm_filecache`, `cfm_hostmatch`) goes with the
 last job that needs it. Policy that stays: `cfm.lua`'s steps, `cfm_waf*`,
-`cfm_waf_excl`, `cfm_panel*`, and `cfm_cache` (its C form is "Site Cache in the edge"
+`cfm_panel*`, and `cfm_cache` (its C form is "Site Cache in the edge"
 above).
 
 Notes on entries above: the response side (`cfm_body`'s scanner on the

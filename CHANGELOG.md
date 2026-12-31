@@ -27,13 +27,38 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   becomes of each is decided from its hits (`docs/waf-rules-ledger.md`). They need the cfm-edge that comes with this release (engine 23), which the package asks for.
 
 ### Changed
+- **HTTP/3 for a site (`cfm webtop http3`) is cfm-edge's to say** (`edge-native/0024-http3-header`): the edge's Lua no longer adds the header, nor asks the daemon for the
+  list every minute. A change is in force within about two seconds. `edge_health` `native-http3` warns where cfm-edge does not have the list. **Needs a cfm-edge with `cfm_http3`**:
+  upgrade both together (the packages ask for it).
+- **A list of sites with HTTP/3 that the daemon cannot read is not an empty one any more**: the edge goes on with the sites it has, nothing is saved over the file, and
+  `edge_health` says so. A URL, or letters that are not ASCII, are refused as a site's name; they never matched.
+
+## 2026.12.31
+
+### Added
+- **Another panel can say how many accounts a reseller's token covers** (`accounts` in `POST /api/v1/auth/token`, for NGM's resellers): the
+  WAF exclude limits then count per account, an exclude for a path must name its sites, and no form starts filled in with a customer's site.
+  On cPanel CFM counts them itself, as before.
+
+### Changed
+- **What is excluded from the WAF is cfm-edge's to say, alone** (`edge-native/0023-waf-excludes`). The edge's Lua no longer asks the daemon for the list every 10
+  seconds: a change is in force within about two seconds, and the excludes stay while the daemon is away (they ended after 15 seconds, and the WAF ran on sites that
+  have it off). Which requests an exclude covers is as before. `edge_health` `native-waf-excludes` is critical now where cfm-edge has no list or is behind.
 - **CFM in WHM for resellers comes with the cPanel plugin**, as the page in cPanel does: this upgrade adds it where it is missing. There is
   nothing to turn on or off any more (`reseller.sh` is gone).
 - **On a new cPanel server, close `https://<server>/~account/`** (WHM > Security Center > Apache mod_userdir Tweak, `DefaultHost` not
   excluded): cPanel leaves it open, and a customer's page there could use the cfm-admin that you, or a reseller, have open. It is closed on
   every node of the fleet (`docs/node-setup.md`).
+- **A client in a private network (10.x, 172.16–31.x, 192.168.x) no longer skips the WAF and the challenge just for that.** None had come in 8 days on the 8
+  nodes. One that has to pass goes into `[global] IGNORE_NETS`, where the shipped config has all three ranges: a node whose own list names fewer now checks the rest.
+- **The first steps of a request move into cfm-edge** (its `NATIVE-FLOW.md`, step 2): bypass list, edge bans, the node's own addresses, `/.well-known/`,
+  user-agent rules, a fingerprint's policy. Nothing changes yet: the edge's Lua decides, cfm-edge's answer is compared, and `edge_health` `native-flow` warns of
+  a difference. For one site cfm-edge decides with `example.com on;` in `/etc/cfm-edge/cfm-flow.conf` and a reload. **Needs the cfm-edge of the same day**: upgrade both together.
 
 ### Fixed
+- **`cfm edge check` said OK over all while cfm-edge had none of its tables (bans, denies) or sent the daemon no line of its requests.** The two checks had their line, but
+  with a severity that nothing knew, so neither the summary nor `whats_wrong` showed them.
+- `edge_health` `native-waf-excludes` warned on a node that never had an exclude ("never had the same list").
 - **Site cache: a trial and "Would gain most" no longer count the server's own requests as visitors.** A plugin that preloads its cache, such as WP Rocket, asks for every
   page of its site from the server itself: one site's trial said 2 % instead of about 23 %, and such sites stood too high on the list. The addresses of
   `IGNORE_IPS` / `IGNORE_NETS` are left out too, as the edge never gives them a copy. A trial that runs is put right by itself at the upgrade, the list within a day; only a site

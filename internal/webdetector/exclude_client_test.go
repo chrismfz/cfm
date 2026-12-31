@@ -18,7 +18,7 @@ import (
 
 func clientOpt(cc []string, asn []uint32) excludeOpts { return excludeOpts{CountryIn: cc, ASNIn: asn} }
 
-// The fixture the edge runs too (scripts/tests/cfm_waf_excl_scope_test.lua).
+// The fixture the edge runs too (cfm-edge's modules/cfm_waf/tests/excludes.rs).
 func TestWAFExcludeClient_EdgeParity(t *testing.T) {
 	f, err := os.Open("../../scripts/tests/fixtures/waf_exclude_client.txt")
 	if err != nil {

@@ -770,6 +770,10 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	findings = append(findings, nativeTablesFinding(ctx, engine, time.Unix(now, 0), &sev))
 	findings = append(findings, nativeLogFinding(ctx, engine, time.Unix(now, 0), &sev))
 	findings = append(findings, nativeUploadsFinding(ctx, engine, time.Unix(now, 0), &sev))
+	findings = append(findings, nativeFlowFinding(ctx, engine, time.Unix(now, 0), &sev))
+
+	// ── Check Y: the sites that offer HTTP/3 (edge_health_native_http3.go) ─
+	findings = append(findings, nativeHTTP3Finding(ctx, engine, time.Unix(now, 0), &sev))
 
 	// ── Check U: what is excluded from the WAF (edge_health_native_waf_excludes.go) ─
 	findings = append(findings, nativeWAFExcludesFinding(ctx, engine, time.Unix(now, 0), &sev))

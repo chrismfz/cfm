@@ -148,7 +148,7 @@ check(cfg.site_cache ~= false and cfg.micro_cache_enforce ~= true,
 
 -- ── token() accessor ─────────────────────────────────────────────────────────
 -- Same loadfile-patch trick for the token path; every edge consumer
--- (cfm.lua, cfm_panel, cfm_purge, cfm_h3_config) goes through this single
+-- (cfm.lua, cfm_panel, cfm_purge) goes through this single
 -- load+validate implementation.
 local TOKEN_PATH = "/var/lib/cfm/lua/cfm_bridge_token.lua"
 local token_fixture = nil

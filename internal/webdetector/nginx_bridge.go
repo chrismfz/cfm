@@ -175,11 +175,12 @@ type NginxBridge struct {
 	// (host entries; XOR against the global CLAM_SCAN_MODE), for the same policy.
 	ListClamModeOverrides func() []excludeEntry
 
-	// ListHTTP3Hosts returns the per-vhost HTTP/3 opt-in list. The Lua
-	// worker polls this every ~60s to refresh its per-worker cache and
-	// decide whether to emit the Alt-Svc header on responses. See
-	// configs/lua/cfm_h3_config.lua and http3_overrides_store.go.
+	// ListHTTP3Hosts returns the per-vhost HTTP/3 opt-in list
+	// (http3_overrides_store.go). edge_http3.go writes it to the file cfm-edge
+	// adds the Alt-Svc header by.
 	ListHTTP3Hosts func() []string
+	// HTTP3Known: nil, or why that list is not known; nil itself: it always is.
+	HTTP3Known func() error
 
 	// ListCachePolicy returns the per-vhost Site Cache policy feed: every vhost
 	// with an enabled tier, plus an opt-out row (no tier) for an all-off entry
@@ -1841,6 +1842,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	go b.runEdgeTables(ctx)
 	go b.runEdgeCache(ctx)
 	go b.runEdgeExcludes(ctx)
+	go b.runEdgeHTTP3(ctx)
 	go b.runEdgeUploads(ctx)
 
 	<-ctx.Done()
@@ -3212,17 +3214,18 @@ func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) 
 			items = append(items, e)
 		}
 	}
-	// seq: the content number of the file with this same list; the edge's Lua compares cfm-edge's answer
-	// with its own only where both have it (cfm_waf_excluded.lua). 0: not written yet, or not the whole of it.
+	// Asked only by an edge that still runs the Lua from before cfm-edge read the list itself (2026-12-31): one whose
+	// reload failed after an upgrade. The route goes in the release after. seq: the content number of the file with
+	// this same list, for that Lua's comparison. 0: not written yet, or not the whole of it.
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"entries": items, "seq": seq})
 }
 
-// handleHTTP3Config returns the per-vhost HTTP/3 opt-in list. Polled by
-// every nginx worker every ~60s via configs/lua/cfm_h3_config.lua. The
-// payload is intentionally minimal — just the list of hosts (exact and
-// wildcard) that should have Alt-Svc advertised. Default for every other
-// vhost is "no Alt-Svc" → browsers stay on HTTP/2.
+// handleHTTP3Config returns the per-vhost HTTP/3 opt-in list: the hosts (exact
+// and wildcard) that should have Alt-Svc advertised. Asked only by an edge that
+// still runs the Lua from before cfm-edge read the list itself
+// (edge-native/0024-http3-header): one whose reload failed after an upgrade. The
+// route goes in the release after.
 func (b *NginxBridge) handleHTTP3Config(w http.ResponseWriter, r *http.Request) {
 	if !b.checkToken(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)

@@ -9,7 +9,7 @@ package webdetector
 // (decided 2026-12-24) is the operator's only, always names its rules and a
 // host or a path, and never takes a rule of wafTenantKeptFamilies.
 //
-// The edge decides (cfm_waf_excl.lua skip_for), with its own country and ASN:
+// The edge decides (cfm-edge, excludes.rs), with its own country and ASN:
 // what it does not know matches nothing, so the rule runs. Both are known
 // there only where cfm-edge's table decides (`cfm edge geo native on`).
 //
@@ -155,7 +155,7 @@ func (e excludeEntry) loaded() (excludeEntry, bool) {
 }
 
 // coversClient: country is a code or "", asn 0 when unknown or without a
-// record. The edge's twin is cfm_waf_excl.lua row_client; both run
+// record. The edge's twin is cfm-edge's excludes.rs; both run
 // scripts/tests/fixtures/waf_exclude_client.txt.
 func (e excludeEntry) coversClient(country string, asn uint32) bool {
 	if len(e.CountryIn) > 0 {
