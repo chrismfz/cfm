@@ -1505,7 +1505,7 @@ engine (`cfm edge waf`, on by default; cfm-edge `NATIVE-WAF.md`) runs them from
 (below).
 
 - **How far each reads is fixed** in the rules file: 2 KB (402, 404, 431, 434, 436 to 439), 8 KB (403,
-  405), 16 KB of files (415), 32 KB (401, 414, 417, 444, 446), a file's first 64 bytes (412), all of it (426,
+  405), 16 KB of files (415), 32 KB (401, 414, 417, 444, 446, 450), a file's first 64 bytes (412), all of it (426,
   427, 428, 441 to 443). `max_scan_len` and `body_scan_budget` in `cfm_waf_config.lua` do not move
   them, and the keys `php_webshell_*`, `script_obfuscation_*` and `upload_obfuscation_*` do nothing
   any more: switch one off by its mode or an exclude.
@@ -3626,6 +3626,49 @@ cookie too, 341 each argument of the query. They stand behind most rules that bl
 | `WAF_SQLI_SUBQUERY:CHAR` | a string read letter by letter: `ascii(substr(…`, `substr((select …` |
 
 **Will be hits though nobody attacks:** a database plugin or an import that sends SQL or objects of its own; an article about SQL; software that keeps an object in a cookie.
+
+### A backdoor's cookie, a program uploaded (449, 450, 451) — all `logonly`
+
+Since 2026-12-31. Three steps of one attack that no rule read: a shell that takes its orders from a cookie, and a root exploit in Python or as
+an ELF file that a file manager puts beside it.
+
+**449, `rule_cookie_command`, `WAF_COOKIE_COMMAND:<tag>`.** Looks through the `Cookie` header of any request, as it was sent. The name of the
+cookie says nothing, for each backdoor has its own; the value does. One tag is told, the first of these in this order (of `COUNT` and `FUNC`, one at the header's end before all):
+
+| Tag | In the header |
+|---|---|
+| `COUNT` | a cookie whose value is `array2` to `array40`: a family wants the number of cookies among them (`array11`) |
+| `FUNC`, `B64_FUNC` | a cookie whose value begins with the name of a PHP function (`shell_exec`, `gzinflate`, `base64_`, …) or is `eval`, `assert`, `popen` or a piece (`64_`, `create_`, `e_function`); or begins with such a name in base64. `system`, `function`, `decode` and `base` do not count: themes and settings use them |
+| `PHP` | `<?php`, `$_POST[` and its like, a call of `shell_exec(`, `base64_decode(` and their like, `eval($`, `assert($` |
+| `HEX_PHP`, `HEX_SHELL` | the same in hex, and `/dev/tcp/`, `/bin/sh`, `/bin/bash`, `wget http`, `curl http` |
+| `B64_PHP` | the same in base64, wherever it stands in the value; `<?php`, `eval(`, `assert(` and `system(` where the value begins. `$_GET[` only in one place of three, for its letters stand in Laravel's cookies by chance |
+| `B64B64_PHP`, `B64B64_SHELL` | in base64 twice: `<?php`, `eval(`, `assert(`, `system(` where the value begins; `base64_decode`, `shell_exec(`, `gzinflate(`, `$_POST[`, `$_REQUEST[`; `/dev/tcp/`, `/bin/bash`, `wget http`, `curl http` |
+| `SHELL`, `B64_SHELL` | `/dev/tcp/`, `/bin/sh `, `/bin/bash `, `wget http`, `curl http`, `python -c`, `python3 -c`, `chmod +x`, `uname -a`, `/etc/passwd` |
+
+A hit is first of all **a site to look at**: whoever sends such a cookie expects the shell to be there. **Not covered:** a value that is XORed with a
+key (several published backdoors do, and nothing tells it from a session), one with its letters as `%xx`, base64 in the URL's alphabet, a function's name cut
+where none of the pieces above is left (`crea` and `te_function`). The hit does not say which cookie it was, nor is its value in any log. Samples: Sucuri's
+"Assemble the Cookies" (2020) and the family with `array11`, reported again in 2025.
+
+**It undoes no encoding, on purpose.** Every visitor has cookies. A draft that decoded each one took the engine from 7.6 to 16.7 µs on a shop's page and from 23
+to 79 µs with 2.8 KB of cookies; this one looks for the words as base64 writes them, and takes 9.5 and 34 µs.
+
+**450, `rule_upload_program`, `WAF_UPLOAD_PROGRAM:<tag>`.** A file part of a multipart POST that is `ELF` or `SCRIPT` (`#!` and an interpreter in any folder that ends in `bin/`) by its first bytes,
+whatever its name, or else by its name: `NAME_PY` (`.py`, `.pyc`, `.pyw`, `.pyz`), `NAME_SO` (`.so`, `.ko`), `NAME_SH` (`.bash`, `.zsh`, `.ksh`), `NAME_RB`, `NAME_ELF` (`.elf`,
+`.run`, `.appimage`). 401 blocks `.sh`, `.pl`, `.cgi` and `.exe`. **Not covered:** a file inside an archive, one that begins past the first 32 KB of the body, one sent in
+pieces (each piece but the first has no such start), a name with a version or a dot behind it (`a.so.1`, `x.py.`).
+
+**451, `rule_script_field`, `WAF_SCRIPT_FIELD:<tag>`.** The same file saved through a form's field or a JSON body, as elFinder's `cmd=put` does: `SCRIPT` where the value begins with `#!` and
+an interpreter, `B64_SCRIPT` where it is base64 of something that begins with `#!/usr/`, `#!/bin/` or `#!/opt/`, `B64_ELF`. **Not covered:** a script further down in a text, one past the first 32 KB of the
+body, a Python file without a `#!` line, a `data:` URI, a body that is the script itself.
+
+All three are recorded behind the blocks, so they are logged next to one, **but by number alone**: `also_rule_ids` has no tags. An upload through a known shell is 410's or 413's line with 450 in
+that list, and what was uploaded is in the node's `body_facts.log` (its extension and class). The tag is there only where nothing else hit.
+
+As every rule that only logs, a hit keeps that answer out of the page cache: whoever has a cookie that 449 hits for good (an address with `curl https` in it) gets each page from the origin.
+
+**451 stands last in `configs/cfm-waf.rules`, on purpose.** The rules on arguments spend one budget, in the file's order. In front of 10049, which blocks, it could leave that one unread on a form of 16,000 empty
+fields, and 614 then challenged a request that nothing had hit. A new rule on arguments that only logs goes behind those that block. Tests: cfm-edge's `modules/cfm_waf/tests/programs.rs`.
 
 ### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
 

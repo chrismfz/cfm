@@ -9,6 +9,7 @@
 // same order the monolith ran them.
 
 import { expandPartials } from "./partials.js";
+import { autoRefresh } from "../shared/auto-refresh.js";
 import { csvSplit } from "./rules-model.js";
 import * as anomalyModel from "./anomaly-model.js";
 
@@ -33,6 +34,8 @@ export function createWebdetApp(config) {
     },
   });
 
+  const pageTimer = autoRefresh(() => _appVm?.refreshAll(), clampRefresh(0) * 1000);
+
   function waitForScopedToken(timeoutMs = 1200) {
     return controller.waitForToken(timeoutMs);
   }
@@ -53,7 +56,6 @@ export function createWebdetApp(config) {
         loading: false,
         autoRefresh: autoRefreshByDefault,
         refreshIntervalSec: clampRefresh(5),
-        timer: null,
         refreshInProgress: false,
         lastRefreshAt: null,
         actionMsg: "",
@@ -310,11 +312,10 @@ export function createWebdetApp(config) {
 
       // ── Refresh loop ──────────────────────────────────────────────────
       startAutoRefresh() {
-        if (this.timer) clearInterval(this.timer);
         const sec = clampRefresh(this.refreshIntervalSec);
         this.refreshIntervalSec = sec;
         this.autoRefresh = true;
-        this.timer = setInterval(() => this.refreshAll(), sec * 1000);
+        pageTimer.start(sec * 1000);
       },
       applyRefreshInterval() {
         const sec = clampRefresh(this.refreshIntervalSec);
@@ -323,10 +324,7 @@ export function createWebdetApp(config) {
       },
       stopAutoRefresh() {
         this.autoRefresh = false;
-        if (this.timer) {
-          clearInterval(this.timer);
-          this.timer = null;
-        }
+        pageTimer.stop();
       },
       async logout() {
         this.stopAutoRefresh();
@@ -573,7 +571,7 @@ export function createWebdetApp(config) {
 
     beforeUnmount() {
       if (_appVm === this) _appVm = null;
-      if (this.timer) clearInterval(this.timer);
+      pageTimer.stop();
     },
   };
 

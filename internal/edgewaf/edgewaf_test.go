@@ -130,7 +130,7 @@ func TestReadTheShippedFile(t *testing.T) {
 			want = 17
 		} else if x.ID == 614 { // phase unanswered
 			want = 18
-		} else if slices.Contains([]int{105, 340, 341, 448, 10046, 10047, 10048, 10049}, x.ID) { // the arguments by name, and a body of another method
+		} else if slices.Contains([]int{105, 340, 341, 448, 451, 10046, 10047, 10048, 10049}, x.ID) { // the arguments by name, and a body of another method
 			want = 23
 		}
 		if x.EngineMin != want {

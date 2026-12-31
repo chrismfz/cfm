@@ -11,6 +11,8 @@
 //
 // Admin-only endpoints; scoped tokens never see this page's data.
 
+import { autoRefresh } from "./shared/auto-refresh.js";
+
 (() => {
   const controller = window.CFMControllerBootstrap.initSharedController({});
   const api = controller.createApiClient({
@@ -42,7 +44,6 @@
 
   const st = {
     auto: true,
-    timer: null,
     rows: [],
     total: 0,
     permanent: 0,
@@ -254,12 +255,12 @@
     }
   }
 
+  const auto = autoRefresh(loadAll, 10000);
   function setAuto(on) {
     st.auto = on;
     if (el.autoState) el.autoState.textContent = on ? 'ON' : 'OFF';
     if (el.toggleAutoBtn) el.toggleAutoBtn.textContent = on ? 'Stop' : 'Start';
-    if (st.timer) { window.clearInterval(st.timer); st.timer = null; }
-    if (on) st.timer = window.setInterval(loadAll, 10000);
+    if (on) auto.start(); else auto.stop();
   }
 
   el.refreshBtn?.addEventListener('click', loadAll);

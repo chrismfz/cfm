@@ -23,6 +23,7 @@
 // hosts, IPs) is attacker-controlled and goes through escapeHTML; rows are
 // addressed by index, never by putting a UA into an attribute.
 
+import { autoRefresh } from "./shared/auto-refresh.js";
 import {
   CLASS_ORDER, CLASS_LABELS, CLASS_COLORS, OTHER_KEY,
   share, fmtPct, fmtCount, fmtBytes, fmtMbps, fmtRate, fmtSeconds,
@@ -68,7 +69,7 @@ import { THROTTLE_PROFILES } from "./webdet/rules-model.js";
   };
 
   const st = {
-    auto: true, timer: null, mix: null, challenged: new Map(), rules: [], chart: null, dialogClient: null, busy: false,
+    auto: true, mix: null, challenged: new Map(), rules: [], chart: null, dialogClient: null, busy: false,
     opener: null, lastIPs: [], undoTimer: null,
     trules: [], trulesLoaded: false, emClient: null, emAction: "", emOpener: null,
     sort: (() => { try { return clientSort(localStorage.getItem("cfm-traffic-sort")); } catch (e) { return clientSort(""); } })(),
@@ -359,9 +360,9 @@ import { THROTTLE_PROFILES } from "./webdet/rules-model.js";
     }
   }
 
+  const auto = autoRefresh(loadAll, REFRESH_MS);
   function schedule() {
-    clearTimeout(st.timer);
-    if (st.auto) st.timer = setTimeout(async () => { await loadAll(); schedule(); }, REFRESH_MS);
+    if (st.auto) auto.start(); else auto.stop();
   }
 
   // ── actions ───────────────────────────────────────────────────────────────

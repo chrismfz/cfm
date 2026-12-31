@@ -1,4 +1,5 @@
 import { lookupDetectorKeySchema, normalizeSchemaValue, setDetectorKeyTypes, cleanScalar, isCfgDuration, schemaValueError } from './detector-key-schema.js';
+import { autoRefresh } from "./shared/auto-refresh.js";
 import { runtimeBadge } from './runtime-badge.js';
 import { coverageBadge, coverageSummaryItems, unitStateText } from './detector-coverage.js';
 import {
@@ -1204,7 +1205,7 @@ function init(){
   });
   window.addEventListener('hashchange',()=>{ const v = viewFromHash(); if(v && v !== state.view && state.draft){ state.view = v; renderAll(); } });
   window.addEventListener('beforeunload',(e)=>{ if(!state.draft || countChanges(state.original, state.draft).total === 0) return; e.preventDefault(); e.returnValue=''; });
-  window.setInterval(()=>{ if(!document.hidden) refreshRuntimeStatus(); }, RUNTIME_REFRESH_INTERVAL_MS);
+  autoRefresh(refreshRuntimeStatus, RUNTIME_REFRESH_INTERVAL_MS).start();
   load().catch((e)=>setStatus(e.message,true));
   refreshSourceResolution().catch(()=>{});
 }

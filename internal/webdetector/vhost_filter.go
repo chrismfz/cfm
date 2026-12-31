@@ -140,21 +140,6 @@ func vhostAllowed(host string, filter map[string]struct{}) bool {
 	return ok
 }
 
-// applyShortFilter filters []ShortRow in-place. No allocation when filter is nil.
-func applyShortFilter(rows []ShortRow, filter map[string]struct{}) []ShortRow {
-	if filter == nil {
-		return rows
-	}
-	n := 0
-	for _, row := range rows {
-		if vhostAllowed(row.Host, filter) {
-			rows[n] = row
-			n++
-		}
-	}
-	return rows[:n]
-}
-
 // applySuspiciousFilter filters []SuspiciousRow in-place. No allocation when filter is nil.
 func applySuspiciousFilter(rows []SuspiciousRow, filter map[string]struct{}) []SuspiciousRow {
 	if filter == nil {

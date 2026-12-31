@@ -177,6 +177,7 @@ func TestScopedTenantSeesNothingOfAnotherTenant(t *testing.T) {
 		"/api/v1/challenge/vhost/active",
 		"/api/v1/waf/exclude/list",
 		"/api/v1/waf/engine/summary",
+		"/api/v1/waf/engine/counts",
 		"/api/v1/waf/rules",
 		"/api/v1/clam/override/list",
 		"/api/v1/clam/mode/list",
