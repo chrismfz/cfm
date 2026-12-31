@@ -20,6 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Fixed
+- **An unblocked client is not banned again for 65 minutes.** An unblock lifted the ban and left the node's detectors free to ban the client again: a customer on earth
+  whose mail program still had the old password was out again 3 minutes after the unblock. Only an address on a `BLOCK` feed got a timed allow, and a GR/CY client's soft ban
+  never reaches one. Every unblock (unblock.myip.gr, cfm-web, the API, `cfm unblock`) now puts the client on the ignore list for that long: no port is opened, and the WAF,
+  manual bans and the block feeds still apply. `ip_locate` shows it as `no_ban: unblock grace` (`docs/ignore-list.md`).
+
 ### Changed
 - **HTTP/3 for a site (`cfm webtop http3`) is cfm-edge's to say** (`edge-native/0024-http3-header`): the edge's Lua no longer adds the header, nor asks the daemon for the
   list every minute. A change is in force within about two seconds. `edge_health` `native-http3` warns where cfm-edge does not have the list. **Needs a cfm-edge with `cfm_http3`**:

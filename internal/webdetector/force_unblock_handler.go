@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"cfm/internal/edgeban"
+	"cfm/internal/proxyipfilter"
 	"cfm/internal/ttlban"
 	"cfm/internal/unblock"
 )
@@ -46,10 +47,15 @@ func (e *Engine) handleForceUnblockIP(w http.ResponseWriter, r *http.Request) {
 		ip = strings.TrimSpace(body.IP)
 	}
 
-	if net.ParseIP(ip) == nil {
+	addr := net.ParseIP(ip)
+	if addr == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid or missing ip"})
 		return
 	}
+
+	// `cfm unblock` has lifted the nft ban by now, in its own process; the
+	// ignore list is in this one's memory.
+	proxyipfilter.GraceUnblocked(addr)
 
 	// No bridge wired (tests / early startup): nothing to clear, report empty
 	// — but the edge ban goes all the same (ForceUnblock would drop it).

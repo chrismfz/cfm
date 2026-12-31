@@ -2,6 +2,7 @@ package proxyipfilter
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -92,5 +93,51 @@ func TestIgnoreFileEntryEnds(t *testing.T) {
 	SetIgnoreFile(nil)
 	if NoBan("192.0.2.2") != nil {
 		t.Fatal("an emptied file still answers")
+	}
+}
+
+// An unblocked client is on the ignore list until its grace ends: an IPv6 one
+// as its /64, as it is banned. A later unblock starts it over.
+func TestGraceUnblocked(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	at := time.Unix(1_800_000_000, 0)
+	setClock(func() time.Time { return at })
+	GraceUnblocked()
+	GraceUnblocked(nil, net.ParseIP("192.0.2.1"), net.ParseIP("192.0.2.2"), net.ParseIP("2001:db8:1:2::7"))
+
+	for ip, want := range map[string]string{
+		"192.0.2.1": "[unblock grace]", "192.0.2.3": "[]",
+		"2001:db8:1:2::7": "[unblock grace]", "2001:db8:1:2:ffff::1": "[unblock grace]", "2001:db8:1:3::7": "[]",
+	} {
+		if got := fmt.Sprint(NoBan(ip)); got != want {
+			t.Errorf("NoBan(%s) = %s, want %s", ip, got, want)
+		}
+	}
+	if !NoBanOverlaps(netip.MustParsePrefix("2001:db8:1:2::/64")) {
+		t.Error("its /64 can be banned")
+	}
+	if Allows("192.0.2.1") != nil {
+		t.Error("the grace is an allow: it would open every port")
+	}
+
+	at = at.Add(UnblockGrace / 2)
+	GraceUnblocked(net.ParseIP("192.0.2.2"))
+	at = at.Add(UnblockGrace / 2)
+	refreshGrace()
+	if NoBan("192.0.2.1") != nil || NoBan("2001:db8:1:2::7") != nil {
+		t.Error("still there after its end")
+	}
+	if NoBan("192.0.2.2") == nil {
+		t.Error("the second unblock did not start it over")
+	}
+	SetIgnoreFile([]IgnoreEntry{{Elem: "192.0.2.9"}})
+	if NoBan("192.0.2.2") == nil {
+		t.Error("a save of cfm.ignore ended it")
+	}
+	at = at.Add(UnblockGrace)
+	refreshGrace()
+	if NoBan("192.0.2.2") != nil || NoBan("192.0.2.9") == nil {
+		t.Errorf("at the end: %v %v", NoBan("192.0.2.2"), NoBan("192.0.2.9"))
 	}
 }

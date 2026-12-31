@@ -1,8 +1,8 @@
 # The ignore list: "never ban it automatically", without opening ports
 
 The ignore list holds the addresses a node must not ban on its own: an uptime
-monitor, a payment provider, a customer's office. It has two sources, which do
-the same:
+monitor, a payment provider, a customer's office. It has two lists as sources,
+which do the same, and one that comes and goes by itself:
 
 - **`/etc/cfm/cfm.ignore`**, the node's own. One address or network per line; a
   comment, or `until=2027-06-30T00:00:00Z` for a line that ends, may follow.
@@ -15,6 +15,7 @@ the same:
   ```
   MYIGNORE|IGNORE|3600|0|https://cfm.myip.gr/ignore.txt
   ```
+- **The unblock grace**: a client just unblocked (below).
 
 ## Which list
 
@@ -56,6 +57,29 @@ can send a request from: an uptime service fetches the URL its user types. On
   last fetch.
 - **A network wider than /8 (IPv6: /16) is skipped**, with a log line: one
   `0.0.0.0/0` would end every automatic ban.
+
+## The unblock grace
+
+An unblock puts the client on the ignore list for 65 minutes
+(`proxyipfilter.UnblockGrace`): time to correct what got it banned, such as a
+phone that still sends the old mail password. Without it the detector bans the
+client again within minutes.
+
+- **Every unblock gives it**: unblock.myip.gr and cfm-web on every node, the
+  node's API, `cfm unblock` (through the webdetector's API in the daemon: none while either is off).
+  A new unblock starts it over. An IPv6 client gets it as its /64.
+- **Why 65 minutes**: an ignore or whitelist row that staff add right after the
+  unblock is on the node by then (the feeds are hourly).
+- It opens nothing and lifts no manual ban, `BLOCK` feed, WAF rule or vhost
+  challenge, as the rest of the list. fail2ban does not know of it; imunify360
+  gets its own white entry for an hour.
+- `ip_locate` shows it as `unblock grace` under `no_ban`, the detector log as
+  `never auto-banned: unblock grace`.
+- In memory only: a daemon restart ends it.
+
+It is apart from cfm-web's own grace (`FLEET_UNBLOCK_GRACE_HOURS`, 24 hours),
+which keeps the address off the fleet's blacklist and stops no node's own ban,
+and from the timed allow an unblock adds where a `BLOCK` feed lists the address.
 
 ## Where it lives
 

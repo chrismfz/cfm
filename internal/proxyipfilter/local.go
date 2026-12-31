@@ -139,6 +139,7 @@ func StartLocalRefresh(ctx context.Context, list func(set string) ([]string, err
 		}
 		publishBans()
 		refreshIgnoreFile()
+		refreshGrace()
 		pruneForgotten()
 	}
 	go func() {

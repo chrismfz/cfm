@@ -136,6 +136,8 @@ The history behind each rule below is in the code comments it names.
   `/var/lib/cfm/ttlbans.json` and restores them after EnsureBase. A new unblock
   path (not an allow: the block element stays under an allow) calls
   `ttlban.Forget` next to `edgeban.Unban`, or a restart resurrects the ban.
+  It also calls `proxyipfilter.GraceUnblocked` before it lifts the ban, or the
+  detector bans the client again within minutes (`docs/ignore-list.md`).
   `cfm flush` is the intended clear. Details (the lost-bans heuristic, the
   `.flushed` marker): `docs/DETECTORS.md` "TTL bans across a restart".
 - **A feed set is replaced in ONE transaction** (`ReplaceSetFlushAdd`, both
