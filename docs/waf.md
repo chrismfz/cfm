@@ -1628,8 +1628,7 @@ the JSP leg needs longer words or fewer file classes.
 `WAF_PADDED:<kind>[_PAST]`, **`logonly`** since 2026-12-28. The plain words of other rules,
 looked for in the whole of a POST body that the WAF reads ("Which request bodies the WAF
 reads"), but on the installer and editor endpoints, like 402. 301, 309 and 328 read its first
-8 KB in a form, 16 in multipart and 32 in JSON (`body_scan_budget`), 322 to 325 and 327 its
-first 2, so text in front of an attack took it out of their sight.
+32 KB (`body_scan_budget`), 322 to 325 and 327 its first 2, so text in front of an attack took it out of their sight.
 
 - **427** reads each text field of a form, decoded as PHP does. **428** reads a body that is
   JSON, XML, text or says no type, as it was sent, so it looks for JSON's spellings too
@@ -1639,8 +1638,7 @@ first 2, so text in front of an attack took it out of their sight.
   `SQL` (309's, and a few of 301's), `LOOKUP` (328's), `READ` (`php://filter`, `/etc/passwd`
   and their like), and since 2026-12-29 `SQLI` (more of 301's) and `XSS` (330's). 427 and 428 have the same
   words (`TestNativeWAFRules_PaddedWords`). `WIDE:<ids>` is another thing: "A longer body, asked about twice".
-- **`SQLI` and `XSS` count only past the first 32 KB**, which 301 and 330 read ("A longer body, asked about
-  twice"), and `XSS` not from whom 330 lets post markup (a logged-in user, an admin page, the site's own page).
+- **`SQLI` and `XSS` count only past the first 32 KB**, which 301 and 330 read, and `XSS` not from whom 330 lets post markup (a logged-in user, an admin page, the site's own page).
 - **`_PAST`** is a match past the first 32 KB. In them the engine tells
   the first match alone, and it is no hit where a rule that knows the word has hit: 322 to 325
   and 327; 301, 309, 319 and 334; 328; 305, 307 and 701 (`PADDED_OWNERS`).
@@ -3065,7 +3063,6 @@ path.
 | Body | Content-Type | Effective cap | Per-request CPU |
 |---|---|---|---|
 | 2 KB plain JSON | application/json | 2 KB | ~10 µs |
-| 30 KB plain JSON | text/plain | 2 KB (`other` budget) | ~11 µs |
 | 30 KB plain JSON | application/json | 30 KB (`json` budget 32K) | ~71 µs |
 | 500 KB plain JSON | application/json | 32 KB (`json` budget) | ~87 µs |
 | 30 KB %-encoded | application/json | 30 KB | ~0.6 ms (two table-driven gsub passes) |
@@ -3259,11 +3256,15 @@ The rules on the query together with the body (in cfm-edge's engine) read a norm
 
 | Key | Default | Matches |
 |---|---|---|
-| `urlencoded` | `8192`  | `application/x-www-form-urlencoded` |
+| `urlencoded` | `32768` | `application/x-www-form-urlencoded` |
 | `json`       | `32768` | a `json` subtype or `+json` suffix (`application/json`, `application/vnd.api+json`, `text/json`; since 2026-10-09, before that `application/json` only) |
-| `multipart`  | `16384` | `multipart/form-data` |
-| `xml`        | `16384` | an `xml` subtype or `+xml` suffix (`application/xml`, `text/xml`, `application/soap+xml`) |
-| `other`      | `2048`  | Everything else (incl. unset / unknown / `text/plain`) |
+| `multipart`  | `32768` | `multipart/form-data` |
+| `xml`        | `32768` | an `xml` subtype or `+xml` suffix (`application/xml`, `text/xml`, `application/soap+xml`) |
+| `other`      | `32768` | Everything else (incl. unset / unknown / `text/plain`) |
+
+**32 KB for every type** since the release after 2026-12-31; before it a form was read to 8 KB, multipart and XML to 16, everything else to 2.
+A request with neither a body nor a `Content-Type` (nearly every GET) is told of with `max_scan_len`, as before, so its query is read to 8 KB. To
+go back on one node, or for one type, set the table with the old numbers in `cfm_waf_config.lua`; what the rules would then find further on is logged again (below).
 
 Every type the header names counts and the largest budget wins (since 2026-10-09), so a
 parameter naming another type (`application/json; x=multipart/form-data`) never shrinks it.
@@ -3276,12 +3277,10 @@ value="wide=301:SQLI len=<bytes>"`). The first question, and what is done with i
 one costs it nothing (`kind=waf_wide_error`; after three the worker asks it no more). A rule that is excluded
 or `disabled` is not named, and an exclude of 427 / 428 ends it for a site.
 
-- **It is a burn-in:** once the hits are read (`scripts/waf_rule_ledger.py look --rules 427,428 --tag WIDE`; behind another hit only the evidence line tells) and no visitor is among
-  them, `body_scan_budget` goes up and the second question away.
+- **It was the burn-in of the 32 KB.** `cfm.lua` holds no more of a body than the budgets now have, so nothing is asked twice, but on a node that
+  sets one of them lower. A wider step would begin with it again.
 - **Which rules:** those that read by the budget. 322 to 325 and 327 read 2 KB whatever it is, and the rules of phase
-  `body` have limits of their own ("How far each reads is fixed"). On a POST the query is read to 32 KB too, so a hit may be there.
-- **What it costs:** a second check of those bodies, 0.3 to 1.3 ms: a form over 8 KB, multipart (most photos) and XML over 16, text over
-  2. Of the forms of four nodes on 2026-12-28, 1.7 % were over 8 KB. `body_scan_wide = 0` in `cfm_waf_config.lua` turns it off.
+  `body` have limits of their own ("How far each reads is fixed").
 - What stands past 32 KB is for 427, 428 and 441 to 443, which read all of it.
 
 That budget caps the **body** side. The query side of the same string gets the request-line
@@ -3292,7 +3291,7 @@ that opens with `{` / `[`) has its printable `\u0020`-`\u007E` and `\/` escapes 
 escapes (`\n`, `\t`, `\u000a` …) are not: the block editor saves a post's newlines as `\n`, and a
 multi-line SQL example in a code block would read as an injection.
 JSON / XML are matched by subtype or suffix (`/json`, `+json`, `/xml`, `+xml`): an office
-document (`vnd.openxmlformats-…`) is a zip and keeps the 2 KB budget.
+document (`vnd.openxmlformats-…`) is a zip, no XML.
 
 The `util.body_budget(headers)` helper is hardened against malformed user overrides (non-table values, missing keys, non-positive numbers, non-numeric values) — it falls back to `body_scan_budget.other`, then `CFG.max_scan_len`, then `2048`, so a bad `cfm_waf_config.lua` cannot crash the worker on every body-aware request.
 

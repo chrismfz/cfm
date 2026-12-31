@@ -35,6 +35,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `/var/lib/cfm/edge-node.policy` for it. **Needs the cfm-edge of the same day**: upgrade both together.
 
 ### Changed
+- **The WAF's rules read 32 KB of every body** (`body_scan_budget`). A form was read to 8 KB, multipart and XML to 16, everything else to 2, and only JSON to 32; what stood
+  behind that was logged since 2026-12-29 and acts now. The second look at a long body is gone with it. A request without a body is read as before.
+  To go back on one node, set the old numbers in `/etc/cfm/cfm_waf_config.lua` (`docs/waf.md`, "Content-Type-keyed body scan budget").
 - **The Site cache page is one list, with one step for each site.** It opens on what needs a look: copies that end too early, a plugin that opens a session for everyone, a site that is slow by itself. A click on a
   site shows its switches in plain words (Files, Pages, how fresh, empty it when I save) and what they give. Every number and setting of the old page is still there: under "Why not more?", "More numbers" and
   "Advanced" of the site, and under Tools (More, for who is no admin; the command that checks one address, which runs on the server, is shown to an admin only). A reseller or a site's owner sees their sites with the two switches in each row.

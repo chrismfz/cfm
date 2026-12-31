@@ -82,6 +82,12 @@ local function url_decode_once(s)
 end
 _M.url_decode_once = url_decode_once -- tests
 
+-- of a request that has no body and names no type of one
+local function no_body_budget()
+  local n = CFG and CFG.max_scan_len
+  return type(n) == "number" and n > 0 and n or 2048
+end
+
 -- Pick the body-scan byte budget for a request based on its Content-Type.
 -- Falls back to body_scan_budget.other when the header is missing/empty/
 -- unrecognised, and to CFG.max_scan_len when the table itself is absent
@@ -94,10 +100,7 @@ _M.url_decode_once = url_decode_once -- tests
 -- numbers) must never bubble a nil or bad value to the caller, whose
 -- numeric comparison would raise on every request.
 local function body_budget(headers)
-  local fallback = 2048
-  if CFG and type(CFG.max_scan_len) == "number" and CFG.max_scan_len > 0 then
-    fallback = CFG.max_scan_len
-  end
+  local fallback = no_body_budget()
   local budget = CFG and CFG.body_scan_budget
   if type(budget) ~= "table" then
     return fallback
@@ -193,6 +196,7 @@ _M.waf_body_gate                      = waf_body_gate
 _M.header_string                      = header_string
 _M.lower                              = lower
 _M.body_budget                        = body_budget
+_M.no_body_budget                     = no_body_budget
 
 -- s without the spaces and tabs around it (HTTP's optional white space). Byte
 -- loops, not a pattern: on tens of KB of tabs find() costs seven times more.

@@ -36,11 +36,11 @@ do
   local cases = {
     { ct = "application/json",                             want = 32768, label = "json" },
     { ct = "application/json; charset=utf-8",              want = 32768, label = "json+charset" },
-    { ct = "multipart/form-data; boundary=----abc",        want = 16384, label = "multipart" },
-    { ct = "application/x-www-form-urlencoded",            want = 8192,  label = "urlencoded" },
-    { ct = "application/x-www-form-urlencoded; charset=utf-8", want = 8192, label = "urlencoded+charset" },
-    { ct = "application/xml",                              want = 16384, label = "xml-app" },
-    { ct = "text/xml; charset=utf-8",                      want = 16384, label = "xml-text" },
+    { ct = "multipart/form-data; boundary=----abc",        want = 32768, label = "multipart" },
+    { ct = "application/x-www-form-urlencoded",            want = 32768, label = "urlencoded" },
+    { ct = "application/x-www-form-urlencoded; charset=utf-8", want = 32768,label = "urlencoded+charset" },
+    { ct = "application/xml",                              want = 32768, label = "xml-app" },
+    { ct = "text/xml; charset=utf-8",                      want = 32768, label = "xml-text" },
   }
   for _, c in ipairs(cases) do
     local got = util.body_budget({ ["content-type"] = c.ct })
@@ -51,11 +51,11 @@ end
 
 -- ── Test 2: missing / empty / unknown content-type returns "other" ───────────
 do
-  check(util.body_budget(nil) == 2048,           "nil headers -> other")
-  check(util.body_budget({}) == 2048,            "no content-type -> other")
-  check(util.body_budget({ ["content-type"] = "" })   == 2048, "empty content-type -> other")
-  check(util.body_budget({ ["content-type"] = "text/plain" }) == 2048, "text/plain -> other")
-  check(util.body_budget({ ["content-type"] = "application/octet-stream" }) == 2048, "octet-stream -> other")
+  check(util.body_budget(nil) == 32768,           "nil headers -> other")
+  check(util.body_budget({}) == 32768,            "no content-type -> other")
+  check(util.body_budget({ ["content-type"] = "" })   == 32768, "empty content-type -> other")
+  check(util.body_budget({ ["content-type"] = "text/plain" }) == 32768, "text/plain -> other")
+  check(util.body_budget({ ["content-type"] = "application/octet-stream" }) == 32768, "octet-stream -> other")
 end
 
 -- ── Test 3: table-form header values (multiple Content-Type headers) ─────────
@@ -130,14 +130,23 @@ do
   engine.says(function(q) told = q return {} end)
   local body = '{"pad":"' .. string.rep("a", 40000) .. '"}'
   for ct, want in pairs({
-    ["application/json"] = 32768, ["application/vnd.api+json"] = 32768, ["text/plain"] = 2048, [""] = 2048,
-    ["application/x-www-form-urlencoded"] = 8192, ["multipart/form-data; boundary=x"] = 16384, ["text/xml"] = 16384,
+    ["application/json"] = 32768, ["application/vnd.api+json"] = 32768, ["text/plain"] = 32768, [""] = 32768,
+    ["application/x-www-form-urlencoded"] = 32768, ["multipart/form-data; boundary=x"] = 32768, ["text/xml"] = 32768,
   }) do
     told = nil
     waf.check({ uri = "/", args = string.rep("x=1&", 2500), method = "POST", ip = "1.2.3.4", headers = { ["content-type"] = ct }, body = body })
     -- and how far its second look goes (body_scan_wide)
     check(told.wide == 32768, "a second look at " .. ct .. ": " .. tostring(told.wide))
     check(told.budget == want and told.body == body and #told.query == 10000, "the engine is told " .. want .. " of " .. ct .. ": " .. tostring(told.budget))
+  end
+  -- a request with neither a body nor a type of one is told of as before; with either it is read to 32 KB
+  for _, c in ipairs({
+    { 2048, "GET", {}, nil }, { 2048, "GET", {}, "" }, { 2048, "POST", {}, "" }, { 32768, "POST", {}, "a=1" },
+    { 32768, "GET", { ["content-type"] = "application/json" }, nil },
+  }) do
+    told = nil
+    waf.check({ uri = "/", args = string.rep("x=1&", 2500), method = c[2], ip = "1.2.3.4", headers = c[3], body = c[4] })
+    check(told.budget == c[1], c[2] .. " with body " .. tostring(c[4]) .. " is told of with " .. c[1] .. ": " .. tostring(told.budget))
   end
   engine.says({})
 end

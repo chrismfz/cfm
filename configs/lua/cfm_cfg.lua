@@ -53,7 +53,7 @@ local M = {
 
   -- Upper bound on the request-body bytes handed to the WAF (audit F08). This
   -- must be >= the largest per-Content-Type budget in cfm_waf.lua's
-  -- `body_scan_budget` (json = 32768 today), otherwise this reader truncates
+  -- `body_scan_budget` (32768 for every type), otherwise this reader truncates
   -- the body BEFORE the WAF applies its budget and the larger budgets are never
   -- realised — a payload past byte 8192 in a JSON/multipart/xml body escaped
   -- every body-aware rule. Kept at the max budget so the

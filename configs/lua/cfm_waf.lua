@@ -55,22 +55,25 @@ local CFG = {
   -- here, or that reader truncates the body before these budgets ever apply.
   -- If you raise any entry above 32768, raise waf_body_max_len to match.
   -- scripts/tests/cfm_waf_body_budget_test.lua asserts the relationship.
+  --
+  -- 32 KB for every type: a form was read to 8 KB, multipart and XML to 16, the rest to 2, and what
+  -- stood behind that was only logged (427 / 428, WIDE).
   body_scan_budget = {
-    urlencoded = 8192,
+    urlencoded = 32768,
     json       = 32768,
-    multipart  = 16384,
-    xml        = 16384,
-    other      = 2048,
+    multipart  = 32768,
+    xml        = 32768,
+    other      = 32768,
   },
 
   -- How much of a longer body is asked about once more, for the log only (0: not at all; never more
   -- than cfm.lua holds, 32 KB). What only that finds is a logonly hit of 427 or 428, WIDE, with the
-  -- rules' ids. When the fleet's hits say that no visitor is among them, body_scan_budget
-  -- goes up instead.
+  -- rules' ids. With the budgets above there is nothing left to ask: it is for a node that sets
+  -- one of them lower.
   body_scan_wide    = 32768,
 
-  -- body_scan_budget where the table above is missing. How far the engine reads of a path or a
-  -- query is its own (configs/cfm-waf.rules).
+  -- body_scan_budget where the table above is missing, and what the engine is told of a request without a
+  -- body. How far it reads of a path or a query is its own (configs/cfm-waf.rules).
   max_scan_len      = 2048,
 }
 
