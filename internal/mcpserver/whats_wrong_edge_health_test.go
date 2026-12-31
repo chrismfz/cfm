@@ -87,7 +87,6 @@ func TestWhatsWrong_EdgeHealthOKAndUnknownAreSilent(t *testing.T) {
 		"edge_health", edgeHealthBody(
 			[4]string{"origin-premature-close", "ok", "no gateway 5xx without a response header", ""},
 			[4]string{"engine-version-trap", "unknown", "version unreadable", "check the edge binary"},
-			[4]string{"origin-ka-tier", "unknown", "could not read the edge error log", ""},
 		),
 	))
 	if n := countCat(got.Findings, "edge"); n != 0 {

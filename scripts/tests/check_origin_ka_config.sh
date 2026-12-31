@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 # check_origin_ka_config.sh — static regression gate for the origin-keepalive
-# 443 SNI-safety invariant (see docs/proxy-performance.md and
-# configs/lua/cfm_origin_ka.lua).
+# 443 SNI-safety invariant (see docs/proxy-performance.md).
 #
 # WHY THIS EXISTS
-# The Lua unit tests (scripts/tests/cfm_origin_ka_test.lua) prove the balancer
-# state machine but never read the edge config, so they cannot catch a config
-# refactor that silently re-enables 443 connection/TLS reuse — exactly the class
-# of bug behind the 2026-08 cross-SNI 421 incident (nginx-core's native upstream
+# A config refactor can silently re-enable 443 connection/TLS reuse — exactly the class
+# of bug behind the 2026-08 cross-SNI 421 incident (nginx's upstream
 # keepalive is ON by default since nginx 1.29.7 and is SNI-blind). This gate
 # asserts, purely by static inspection of the reference confs:
 #
 #   configs/cfm-edge.conf
-#     * both cfm_origin_http and cfm_origin_https upstreams carry `keepalive 0;`
-#       (disables the default-on, SNI-blind native pool; Lua owns the 80 pool).
+#     * cfm_origin_https is `cfm_origin 443;` with `keepalive 0;` and no other keepalive;
+#     * cfm_origin_http is `cfm_origin 80;`, keeps connections, and lets one go
+#       before Apache does (KeepAliveTimeout 5 with cPanel): keepalive_timeout 1s to 4s.
 #   and
 #     * every HTTPS-origin location — a location INSIDE an `ssl` server block
 #       that proxies over HTTPS to the origin, i.e. `proxy_pass $cfm_pass` or
@@ -44,48 +42,22 @@ EDG=configs/cfm-edge.conf
 fail=0
 err() { echo "❌ [origin-ka-config] $*" >&2; fail=1; }
 
-# upstream_state FILE NAME → prints "yes" / "no" / "absent":
-#   whether the brace-delimited `upstream <name> { ... }` block in FILE contains
-#   a `keepalive <n>;` directive line (matches keepalive with any value).
-upstream_keepalive_state() {
+# ── The two upstreams ────────────────────────────────────────────
+upstream_block() { # <file> <name>: its directives, one a line, without comments
   awk -v name="$2" '
-    !inb && $0 ~ ("^[[:space:]]*upstream[[:space:]]+" name "[[:space:]]*\\{") { inb=1; found_any=1 }
-    inb {
-      if ($0 ~ /^[[:space:]]*keepalive[[:space:]]+[0-9]+[[:space:]]*;/) hit=1
-      a=$0; o=gsub(/\{/,"",a); b=$0; c=gsub(/\}/,"",b); depth += o - c
-      if (depth <= 0) { print (hit?"yes":"no"); done=1; exit }
-    }
-    END { if (!found_any) print "absent"; else if (!done) print (hit?"yes":"no") }
-  ' "$1"
+    !inb && $0 ~ ("^[[:space:]]*upstream[[:space:]]+" name "[[:space:]]*\\{") { inb=1 }
+    inb { a=$0; sub(/#.*/, "", a); print a; t=a; o=gsub(/\{/,"",t); u=a; c=gsub(/\}/,"",u); d+=o-c; if (d<=0) exit }
+  ' "$1" | tr ';' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g'
 }
-
-# ── Both origin upstreams MUST disable the native pool ───────────
-for conf in "$EDG"; do
-for up in cfm_origin_http cfm_origin_https; do
-  st=$(upstream_keepalive_state "$conf" "$up")
-  case "$st" in
-    yes)     ;;  # has a keepalive directive — expected (keepalive 0)
-    no)      err "$conf: upstream '$up' has NO 'keepalive 0;' — nginx>=1.29.7 native pool (SNI-blind) stays ON; 443 reuse can return." ;;
-    absent)  err "$conf: upstream '$up' block not found — did the origin upstreams get renamed/removed?" ;;
-  esac
-done
-# Confirm the value is specifically 0, not some N (which would re-enable pooling).
-if ! grep -Eq '^[[:space:]]*keepalive[[:space:]]+0[[:space:]]*;' "$conf"; then
-  err "$conf: no 'keepalive 0;' directive found at all (expected one per origin upstream)."
-fi
-if grep -Eq '^[[:space:]]*keepalive[[:space:]]+[1-9][0-9]*[[:space:]]*;' "$conf"; then
-  # A non-zero keepalive anywhere in the origin upstreams would re-enable native pooling.
-  for up in cfm_origin_http cfm_origin_https; do
-    blk=$(awk -v name="$up" '
-      !inb && $0 ~ ("^[[:space:]]*upstream[[:space:]]+" name "[[:space:]]*\\{"){inb=1}
-      inb{print; a=$0;o=gsub(/\{/,"",a);b=$0;c=gsub(/\}/,"",b);depth+=o-c; if(depth<=0)exit}
-    ' "$conf")
-    if printf '%s\n' "$blk" | grep -Eq '^[[:space:]]*keepalive[[:space:]]+[1-9]'; then
-      err "$conf: upstream '$up' sets a NON-zero keepalive — that re-enables the SNI-blind native pool."
-    fi
-  done
-fi
-done
+https="$(upstream_block "$EDG" cfm_origin_https)"
+http="$(upstream_block "$EDG" cfm_origin_http)"
+[ -n "$https" ] && [ -n "$http" ] || err "$EDG: an upstream cfm_origin_http / cfm_origin_https is not there"
+grep -qx 'cfm_origin 443' <<<"$https" || err "$EDG: cfm_origin_https is not 'cfm_origin 443;'"
+grep -qx 'keepalive 0' <<<"$https" || err "$EDG: cfm_origin_https has no 'keepalive 0;': nginx >= 1.29.7 keeps connections by default and is SNI-blind; 443 reuse can return."
+if grep -E '^keepalive' <<<"$https" | grep -qvx 'keepalive 0'; then err "$EDG: cfm_origin_https keeps connections: one of a site would serve another (421)"; fi
+grep -qx 'cfm_origin 80' <<<"$http" || err "$EDG: cfm_origin_http is not 'cfm_origin 80;'"
+grep -qxE 'keepalive [1-9][0-9]*' <<<"$http" || err "$EDG: cfm_origin_http keeps no connection"
+grep -qxE 'keepalive_timeout [1-4]s' <<<"$http" || err "$EDG: cfm_origin_http: keepalive_timeout has to be 1s to 4s, below Apache's KeepAliveTimeout (5)"
 
 # ── Every HTTPS-origin location carries the full SNI-safe trio ────
 # A pure count/adjacency check has a blind spot: deleting BOTH the
@@ -178,8 +150,7 @@ done
 #     to $cfm_origin_bind would send an IPv6 client's hop from ::1 to 127.0.0.1);
 #   * every balancer fallback brackets its peer on the line before
 #     set_current_peer(a, …), and none passes ngx.var.server_addr directly.
-# The Lua sides are tested by cfm_origin_ka_test.lua and
-# cfm_origin_pass_v6_test.lua. These checks are awk programs (no grep exit
+# The Lua side is tested by cfm_origin_pass_v6_test.lua. These checks are awk programs (no grep exit
 # codes to get wrong); awk failing to run fails the check under set -e.
 for f in "$EDG"; do
   v6err=$(awk '
@@ -268,4 +239,4 @@ if [ "$fail" -ne 0 ]; then
   echo "[origin-ka-config] FAILED — see errors above (invariant: 443 origin reuse blocked at every layer)." >&2
   exit 1
 fi
-echo "[origin-ka-config] OK: origin upstreams set keepalive 0 (cfm-edge.conf); every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."
+echo "[origin-ka-config] OK: port 80 keeps connections for less than Apache does, port 443 keeps none; every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."

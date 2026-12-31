@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The edge's connections to the sites' own web server are cfm-edge's and nginx's, no Lua.** Port 80 keeps its connections on every node now, as seven of the eight had it; HTTPS to the origin still opens one for each
+  request (the 421 of 2026-08). An origin that is down is asked once, not twice. Needs the cfm-edge released with this version; the packages ask for it.
+
+### Removed
+- **`ORIGIN_KEEPALIVE`, `ORIGIN_KEEPALIVE_IDLE_SEC` and `ORIGIN_KEEPALIVE_MAX_REQS`** in `detectors.conf`. A file that still has them is fine; they mean nothing. An Apache whose `KeepAliveTimeout` is below 4 seconds needs a lower
+  `keepalive_timeout` in the edge's configuration (`docs/proxy-performance.md`).
+- `edge_health`: the check `origin-ka-tier` and the fields `origin_keepalive_knob` / `origin_keepalive_source`.
 
 ## 2026.12.31
 

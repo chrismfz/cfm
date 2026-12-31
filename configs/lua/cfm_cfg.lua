@@ -15,11 +15,11 @@
 -- byte-identical to the per-request read, minus the per-request garbage.
 --
 -- ONLY request-invariant fields belong here. The bridge-derived fields (token,
--- ok_ttl_sec, clearance_refresh, origin_keepalive) refresh on the bridge file's
+-- ok_ttl_sec, clearance_refresh) refresh on the bridge file's
 -- 10s TTL and MUST stay per-request; cfm.lua layers those onto this table via a
 -- metatable __index (a small per-request table shadows them). Do NOT move a
 -- bridge-derived value here — it would freeze operator toggles (e.g.
--- ORIGIN_KEEPALIVE) until a worker restart.
+-- CHALLENGE_COOKIE_REFRESH) until a worker restart.
 
 local M = {
   sock_path = "/var/run/cfm/cfm_nginx.sock",

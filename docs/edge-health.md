@@ -53,7 +53,6 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 |---|---|---|
 | A | `engine-version-trap` | engine + version, the D knob, B's live warm 421s |
 | B | `origin-421-fingerprint` | edge access log |
-| C | `origin-ka-tier` | edge error log |
 | D | — (input to A) | `/var/lib/cfm/lua/cfm_bridge_config.lua` |
 | E | `origin-premature-close` | edge access log (same pass as B) |
 | F | `cdn-cached-challenge` | the challenge server's in-memory counts |
@@ -84,12 +83,11 @@ turns native upstream keepalive ON by default and SNI-blind.
 
 - Engine not detected ⇒ `unknown`. An edge with an unreadable version
   ⇒ `unknown` (the trap cannot be ruled out).
-- Trap + knob on + live warm-reuse 421s (check B) ⇒ `critical`.
-- Trap + knob on, no live warm 421s ⇒ `ok` (informative). This check does NOT
+- Trap + live warm-reuse 421s (check B) ⇒ `critical`.
+- Trap, no live warm 421s ⇒ `ok` (informative). This check does NOT
   verify the `keepalive 0` / `proxy_ssl_session_reuse off` invariant (the CI
   gate `check_origin_ka_config.sh` checks the reference config); warning here
   would fire on every healthy node.
-- Trap + knob off ⇒ `ok`. Trap + knob unreadable ⇒ `unknown`.
 - Not the trap engine/version ⇒ `ok`.
 
 ### B. Origin 421 / warm-reuse fingerprint (`origin-421-fingerprint`)
@@ -112,41 +110,10 @@ Recency: an edge reload empties the upstream pool, so only warm 421s inside a
   vhost, not pooling).
 - None ⇒ `ok`. Access log unreadable ⇒ `unknown` (and E is skipped).
 
-### C. `[cfm_origin_ka]` tiers (`origin-ka-tier`)
-
-Classifies the edge error-log lines into the `tiers` map:
-
-- fatal: `ngx.balancer unavailable` (`balancer_unavailable`: every origin
-  request through `cfm_origin_*` fails) and `cfm_origin_ka load failed`
-  (`module_load_failed`, a `[cfm]` line: balancer_by_lua fell back to inline
-  `set_current_peer`);
-- degraded: `keepalive-race retry is unavailable` (`degraded_no_retry`) and the
-  `enable_keepalive` lines (`degraded_unpooled_80`);
-- activation (counted, never a problem): `HTTP(80) origin pooling active`,
-  `origin port 443: per-request`.
-
-These lines are written once per worker, so each problem tier is aged by its
-own newest line (local-time stamp at the start of the line; `tier_age_sec`),
-against a 6-hour window:
-
-- fatal tier, fresh ⇒ `critical`; stale ⇒ `warn`, never `ok` (the fault is
-  still live if the edge has not been reloaded since; its acute symptom, a 502
-  storm, surfaces in E);
-- degraded tier, fresh ⇒ `warn`; stale ⇒ `ok`, still shown in the summary,
-  `tiers` and `tier_age_sec`;
-- no problem tier ⇒ `ok`, including an empty map (activation lines age out of
-  a healthy log); error log unreadable ⇒ `unknown`.
-
-### D. ORIGIN_KEEPALIVE knob
-
-Not a finding of its own: `origin_keepalive` (`true`/`false`) is read from
-`/var/lib/cfm/lua/cfm_bridge_config.lua` and reported top-level as
-`origin_keepalive_knob` (`unknown` when unreadable). It feeds A.
-
 ### E. Origin premature-close / gateway 5xx (`origin-premature-close`)
 
 A gateway status (502/503/504) where **every** upstream attempt logged no
-response header (`uht="-"`, or `"-, -"` after the `cfm_origin_ka` retry) and
+response header (`uht="-"`, or `"-, -"` where a kept port-80 connection turned out closed and nginx tried a new one) and
 `uaddr=` names a real peer: the edge chose an origin and never got a header
 back (a dropped connection, or a connect/TLS failure). An application 500
 always carries a header, and a response the edge produced itself (a block, a
@@ -858,8 +825,6 @@ too, and says whether it would have put back the same), `on` (`/etc/cfm-edge/cfm
   "schema": "system.edge_health.v1",
   "engine": "cfm-edge", "version": "nginx/1.31.11", "nginx_base": "1.31.11",
   "native_keepalive_trap": true,
-  "origin_keepalive_knob": "true",
-  "origin_keepalive_source": "/var/lib/cfm/lua/cfm_bridge_config.lua",
   "overall": "critical",
   "findings": [
     {

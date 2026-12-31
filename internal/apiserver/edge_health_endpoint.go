@@ -18,8 +18,6 @@ package apiserver
 //   B. 421 / SNI-mismatch fingerprint from the edge access log (warm-reuse shape),
 //      RECENCY-AWARE: only 421s inside a freshness window drive `critical`, so a
 //      resolved storm still in the file tail reads `warn`, not a stale `critical`.
-//   C. [cfm_origin_ka] activation/degradation tiers from the edge error log
-//   D. ORIGIN_KEEPALIVE knob state (from the published bridge config)
 //   E. origin premature-close / gateway-5xx rate from the edge access log —
 //      the "the origin is dying under us" class (see below).
 //   F. a CDN in front of the edge caching CFM's challenge: cleared visitors
@@ -65,7 +63,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -85,8 +82,7 @@ import (
 var (
 	edgeHealthDetect     = edgeengine.Detect
 	edgeHealthScanAccess = edgelog.ScanAccess
-	edgeHealthScanError  = edgelog.ScanError
-	// Where the daemon publishes the ORIGIN_KEEPALIVE knob for the edge.
+	// What the daemon publishes to the edge's Lua (Check P reads its FP_POLICY).
 	edgeHealthBridgeConfigPaths = []string{"/var/lib/cfm/lua/cfm_bridge_config.lua"}
 	// Wall-clock seam (tests stub it) so the 421 recency verdict is deterministic.
 	edgeHealthNow = func() int64 { return time.Now().Unix() }
@@ -132,7 +128,6 @@ var (
 	// a comma-joined list (uct="0.000, 0.052") — a genuine fresh connect — which
 	// this deliberately does NOT match (the quote must follow 0.000 directly).
 	ehUctZeroRe = regexp.MustCompile(`uct="0\.000"`)
-	ehKnobRe    = regexp.MustCompile(`origin_keepalive\s*=\s*(true|false)`)
 	ehDigitsRe  = regexp.MustCompile(`^(\d+)`)
 	// uht carries ONE value per upstream attempt, comma-joined; it is read with
 	// quotedFieldValue, not a regex (see there). See noResponseHeader for why
@@ -151,10 +146,6 @@ var (
 	// ONLY from a stripQuoted line: cf="…" sits before it and can carry a
 	// client-written " up=cfm_own" that would otherwise hide a real origin drop.
 	ehUpRe = regexp.MustCompile(`(?:^|\s)up=(\S+)`)
-	// The edge ERROR log opens each line with local-time "YYYY/MM/DD HH:MM:SS".
-	// Unlike the access log there is no epoch field, so this is the only way to
-	// age a tier line.
-	ehErrTSRe = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})`)
 	// The edge writes msec=<unix epoch with millis> on every access line
 	// (log_format cfm). We use the integer seconds to age a 421 against now,
 	// which is timezone-proof (unlike the human ts="…" field).
@@ -168,7 +159,6 @@ var nativeKeepaliveDefaultVer = []int{1, 29, 7}
 const (
 	edgeHealthDefaultWindow = 50_000
 	edgeHealthMaxWindow     = 500_000
-	edgeHealthErrWindow     = 20_000
 	// A warm-reuse 421 older than this, with NONE newer, reads as a resolved
 	// incident (warn) rather than a live one (critical). A real cross-SNI storm
 	// under load emits many 421s/min, so 5 min can't miss a live one; keeping it
@@ -191,16 +181,6 @@ const (
 	edgeHealthOriginDropCritRate             = 0.002  // 0.2%
 	edgeHealthOriginDropFreshWindowSec int64 = 900    // 15 minutes
 
-	// Check C freshness. A fatal cfm_origin_ka tier is WORKER-LIFETIME, not
-	// per-request: the module loads once at worker start, so an old line can
-	// still describe a live condition if the edge has not been reloaded since.
-	// It is therefore degraded to `warn` when stale — never to `ok` — with the
-	// age spelled out. Without this the line stays a PERMANENT critical for as
-	// long as it sits in the error-log tail, which (now that Check C feeds
-	// whats_wrong) is exactly the cry-wolf failure Checks B and E avoid. The
-	// acute symptom of a genuinely-still-broken module is a 502 storm, and
-	// Check E carries that as its own critical, so nothing is hidden.
-	edgeHealthOriginKAFreshWindowSec int64 = 6 * 3600 // 6 hours
 )
 
 func handleSystemEdgeHealth(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +211,6 @@ func handleSystemEdgeHealth(w http.ResponseWriter, r *http.Request) {
 func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	engine, version, _ := edgeHealthDetect(ctx)
 	nginxBase, trap := nativeKeepaliveTrap(engine, version)
-	knob, knobPath := readOriginKeepaliveKnob()
 
 	sev := severityTracker{}
 	findings := []map[string]any{}
@@ -339,7 +318,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		}
 		findings = append(findings, sev.add("origin-421-fingerprint", "critical",
 			itoa(warm421)+" warm-reuse 421s (uct≈0 via cfm_origin_https) in the last "+itoa(accScanned)+" access lines — the cross-SNI 443-reuse signature; "+itoa(recentWarm421)+" in the last "+itoa(int(edgeHealth421FreshWindowSec/60))+"m"+note,
-			warmEv(), "check that the live edge conf has `keepalive 0` in every cfm_origin_* upstream and `proxy_ssl_session_reuse off` on the 443 origin locations, then reload the edge (edge_error_tail for the 421 lines; check_origin_ka_config.sh checks the reference conf)"))
+			warmEv(), "check that the live edge conf has `keepalive 0` in cfm_origin_https and `proxy_ssl_session_reuse off` on the 443 origin locations, then reload the edge (edge_error_tail for the 421 lines; check_origin_ka_config.sh checks the reference conf)"))
 	case warm421 > 0:
 		// Warm-reuse 421s exist but ALL are older than the freshness window: the
 		// incident is in the file tail but has stopped (fix/restart took hold).
@@ -446,7 +425,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	// ── Check A: engine + version trap ──────────────────────────────────────────
 	aEv := map[string]any{
 		"engine": engine, "version": version, "nginx_base": nginxBase,
-		"native_keepalive_default_on": trap, "origin_keepalive_knob": knob,
+		"native_keepalive_default_on": trap,
 	}
 	switch {
 	case engine == "":
@@ -459,12 +438,12 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		findings = append(findings, sev.add("engine-version-trap", "unknown",
 			engineLabel(engine, version)+": version unreadable — cannot confirm whether native upstream keepalive is default-on (nginx ≥ 1.29.7); the 443-reuse trap cannot be ruled out",
 			aEv, "check the edge binary path / `-v` output; verify `keepalive 0` on cfm_origin_* regardless"))
-	case trap && knob == "true" && warm421Live:
+	case trap && warm421Live:
 		findings = append(findings, sev.add("engine-version-trap", "critical",
-			engineLabel(engine, version)+": native upstream keepalive is ON by default and SNI-blind, ORIGIN_KEEPALIVE is on, and LIVE warm-reuse 421s are present — classic 443 cross-SNI reuse",
-			aEv, "ensure `keepalive 0` on cfm_origin_* + proxy_ssl_session_reuse off; deploy + edge reload"))
-	case trap && knob == "true":
-		// Knob on, no LIVE warm-reuse 421s (either none at all, or only a resolved
+			engineLabel(engine, version)+": native upstream keepalive is ON by default and SNI-blind, and LIVE warm-reuse 421s are present — classic 443 cross-SNI reuse",
+			aEv, "ensure `keepalive 0` on cfm_origin_https + proxy_ssl_session_reuse off; deploy + edge reload"))
+	case trap:
+		// No LIVE warm-reuse 421s (either none at all, or only a resolved
 		// storm still in the file tail — Check B reports that separately). The
 		// 443-reuse CLASS applies, but this check does not read the live conf, so
 		// it cannot verify the SNI-safety invariant (keepalive 0 /
@@ -473,146 +452,12 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		// warning here would fire forever on every correctly-configured node (cry
 		// wolf), and anything wiring whats_wrong on `overall` would too.
 		findings = append(findings, sev.add("engine-version-trap", "ok",
-			engineLabel(engine, version)+": native keepalive default-on & SNI-blind, ORIGIN_KEEPALIVE on, no live cross-SNI 421s — the SNI-safety config MUST be present; this check does not read the live conf to verify it (the CI gate check_origin_ka_config.sh checks the reference conf only)",
+			engineLabel(engine, version)+": native keepalive default-on & SNI-blind, no live cross-SNI 421s — the SNI-safety config MUST be present; this check does not read the live conf to verify it (the CI gate check_origin_ka_config.sh checks the reference conf only)",
 			aEv, ""))
-	case trap && knob == "false":
-		findings = append(findings, sev.add("engine-version-trap", "ok",
-			engineLabel(engine, version)+": native keepalive default-on, but ORIGIN_KEEPALIVE is off — origin traffic is not routed through cfm_origin_*, so nothing pools",
-			aEv, ""))
-	case trap:
-		// knob == "unknown": the bridge config couldn't be read, so we can't
-		// confirm whether origin traffic is pooled — never an all-clear.
-		findings = append(findings, sev.add("engine-version-trap", "unknown",
-			engineLabel(engine, version)+": native keepalive default-on & SNI-blind, but the ORIGIN_KEEPALIVE knob state could not be read — cannot confirm whether origin traffic is routed through cfm_origin_*",
-			aEv, "check /var/lib/cfm/lua/cfm_bridge_config.lua"))
 	default:
 		findings = append(findings, sev.add("engine-version-trap", "ok",
 			engineLabel(engine, version)+": native upstream keepalive not default-on for this engine/version",
 			aEv, ""))
-	}
-
-	// ── Check C: [cfm_origin_ka] tiers (edge error log) ─────────────────────────
-	tiers := map[string]int{}
-	// Recency is tracked PER TIER, not as one max across tiers: the switch below
-	// reports whichever problem tier matches first, so a shared "newest" would
-	// let a fresh module_load_failed grade an already-fixed, 10h-old
-	// balancer_unavailable as a live critical — wrong severity AND wrong root
-	// cause. tierNoTS marks a tier whose line carried no parseable timestamp,
-	// which fails safe to "fresh".
-	tierTS := map[string]int64{}
-	tierNoTS := map[string]bool{}
-	classify := func(line string) {
-		key := ""
-		switch {
-		case strings.Contains(line, "ngx.balancer unavailable"):
-			tiers["balancer_unavailable"]++
-			key = "balancer_unavailable"
-		case strings.Contains(line, "cfm_origin_ka load failed"):
-			tiers["module_load_failed"]++
-			key = "module_load_failed"
-		case strings.Contains(line, "HTTP(80) origin pooling active"):
-			tiers["http80_pooling_active"]++
-		case strings.Contains(line, "origin port 443: per-request"):
-			tiers["https443_per_request"]++
-		case strings.Contains(line, "keepalive-race retry is unavailable"):
-			tiers["degraded_no_retry"]++
-			key = "degraded_no_retry"
-		case strings.Contains(line, "engine lacks balancer.enable_keepalive"),
-			strings.Contains(line, "enable_keepalive raised"),
-			strings.Contains(line, "enable_keepalive failed"):
-			tiers["degraded_unpooled_80"]++
-			key = "degraded_unpooled_80"
-		}
-		if key == "" {
-			return // an activation tier — nothing to age
-		}
-		// Fail safe, as everywhere else here: an unparseable timestamp counts as
-		// fresh rather than silently downgrading a live fault.
-		if ts := parseErrorLogUnix(line); ts > 0 {
-			if ts > tierTS[key] {
-				tierTS[key] = ts
-			}
-		} else {
-			tierNoTS[key] = true
-		}
-	}
-	// The fatal load-failure line is tagged `[cfm]`, not `[cfm_origin_ka]`, so it
-	// needs its own pre-filter substring or scanLog would drop it before classify.
-	errLog, _, errErr := edgeHealthScanError(ctx, []string{"[cfm_origin_ka]", "cfm_origin_ka load failed"}, "", edgeHealthErrWindow, classify)
-	// tierFresh reports whether THIS tier's newest line is inside the window (or
-	// carried no parseable timestamp → fail safe to fresh).
-	tierFresh := func(key string) bool {
-		if tierNoTS[key] {
-			return true
-		}
-		ts := tierTS[key]
-		return ts > 0 && ts >= now-edgeHealthOriginKAFreshWindowSec
-	}
-	tierAgeHours := func(key string) int { return int((now - tierTS[key]) / 3600) }
-	cEv := map[string]any{"tiers": tiers, "log_file": errLog}
-	if len(tierTS) > 0 {
-		ages := map[string]int64{}
-		for k, ts := range tierTS {
-			ages[k] = now - ts
-		}
-		cEv["tier_age_sec"] = ages
-	}
-	// staleNote spells out that old evidence is NOT the same as a fixed fault:
-	// these lines are once-per-worker, so the condition stays live until reload.
-	staleNote := func(key string) string {
-		return " — NOTE: newest such line is " + itoa(tierAgeHours(key)) +
-			"h old, so it is downgraded rather than reported at full severity; these lines are written once per worker, so if the edge has NOT been reloaded since, the condition is still live (the acute symptom, a 502 storm, would surface as origin-premature-close)"
-	}
-	// fatalFinding grades a fatal tier: fresh ⇒ critical, stale ⇒ warn. Never
-	// `ok` — a stale fatal line can still describe a live fault.
-	fatalFinding := func(key, summary, next string) map[string]any {
-		if tierFresh(key) {
-			return sev.add("origin-ka-tier", "critical", summary, cEv, next)
-		}
-		return sev.add("origin-ka-tier", "warn", summary+staleNote(key), cEv, next)
-	}
-	switch {
-	case errErr != nil:
-		findings = append(findings, sev.add("origin-ka-tier", "unknown",
-			"could not read the edge error log", map[string]any{
-				"error": errErr.Error(), "available_logs": edgelog.AvailableErrorLogs(),
-			}, ""))
-	case tiers["balancer_unavailable"] > 0:
-		findings = append(findings, fatalFinding("balancer_unavailable",
-			"ngx.balancer is unavailable in some workers — every origin request through the cfm_origin_* upstreams fails (502/ngx.exit ERROR)",
-			"edge_error_tail grep=cfm_origin_ka; check the lua-resty-core/balancer module"))
-	case tiers["module_load_failed"] > 0:
-		findings = append(findings, fatalFinding("module_load_failed",
-			"cfm_origin_ka failed to load in some workers — the balancer_by_lua fell back to inline set_current_peer",
-			"edge_error_tail grep=cfm_origin_ka; validate the Lua and reload"))
-	case tiers["degraded_unpooled_80"] > 0 || tiers["degraded_no_retry"] > 0:
-		// Degraded tiers are once-per-worker too, so they need the same ageing or
-		// they sit in whats_wrong as a permanent warning until they scroll out of
-		// the error-log window — weeks on a quiet node. Unlike a fatal tier these
-		// describe a CAPABILITY gap the edge tolerates (traffic still flows, just
-		// unpooled or without the keepalive-race retry), so stale evidence drops
-		// out of triage rather than being downgraded one step: it stays fully
-		// visible here in the summary, the tiers map and tier_age_sec.
-		key := "degraded_unpooled_80"
-		if tiers["degraded_no_retry"] > 0 && tierTS["degraded_no_retry"] > tierTS[key] {
-			key = "degraded_no_retry"
-		}
-		if tierFresh(key) {
-			findings = append(findings, sev.add("origin-ka-tier", "warn",
-				"cfm_origin_ka is running degraded on some workers (see tiers)", cEv, "edge_error_tail grep=cfm_origin_ka"))
-		} else {
-			findings = append(findings, sev.add("origin-ka-tier", "ok",
-				"cfm_origin_ka logged a degraded tier (see tiers) but the newest such line is "+itoa(tierAgeHours(key))+
-					"h old; these are once-per-worker lines, so this is stale evidence of a capability gap rather than a live fault — re-check with edge_error_tail if the edge has not been reloaded since",
-				cEv, ""))
-		}
-	default:
-		// No degraded/failed tiers. An EMPTY tiers map is NOT a problem: the
-		// activation lines are once-per-worker and age out of the live error log
-		// (logrotate reopen, or > the scan window), so their absence is not
-		// evidence the module is inactive — only a genuine degradation is.
-		findings = append(findings, sev.add("origin-ka-tier", "ok",
-			"cfm_origin_ka reporting no degradation (activation lines are once-per-worker and may have aged out of the window; the knob may also be off)", cEv, ""))
 	}
 
 	// ── Check F: a CDN caching CFM's challenge (challenge server, in memory) ────
@@ -788,16 +633,14 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	})
 
 	return map[string]any{
-		"ok":                      true,
-		"schema":                  "system.edge_health.v1",
-		"engine":                  engine,
-		"version":                 version,
-		"nginx_base":              nginxBase,
-		"native_keepalive_trap":   trap,
-		"origin_keepalive_knob":   knob,
-		"origin_keepalive_source": knobPath,
-		"overall":                 sev.overall(),
-		"findings":                findings,
+		"ok":                    true,
+		"schema":                "system.edge_health.v1",
+		"engine":                engine,
+		"version":               version,
+		"nginx_base":            nginxBase,
+		"native_keepalive_trap": trap,
+		"overall":               sev.overall(),
+		"findings":              findings,
 	}
 }
 
@@ -853,21 +696,6 @@ func geVersion(a, b []int) bool {
 		}
 	}
 	return true
-}
-
-// ── ORIGIN_KEEPALIVE knob (published bridge config) ────────────────────────────
-
-func readOriginKeepaliveKnob() (state, path string) {
-	for _, p := range edgeHealthBridgeConfigPaths {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		if m := ehKnobRe.FindStringSubmatch(string(b)); m != nil {
-			return m[1], p
-		}
-	}
-	return "unknown", ""
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────────
@@ -937,7 +765,7 @@ func lineStatus(line string) string {
 
 // noResponseHeader reports whether NO upstream attempt returned a response
 // header. nginx logs one uht value per attempt, comma-joined, and
-// cfm_origin_ka arms set_more_tries(1) on every POOLED port-80 origin request
+// nginx tries once more where a KEPT port-80 connection to the origin turned out closed
 // — so `uht="-, -"` is the normal shape of a failed request on that path, not
 // an exotic one. Matching only the single-valued `uht="-"` would miss it
 // entirely and report `ok` through exactly the outage this check exists to
@@ -1053,21 +881,6 @@ func countHost(counts map[string]int, line string) {
 	if _, seen := counts[h]; seen || len(counts) < 4096 {
 		counts[h]++
 	}
-}
-
-// parseErrorLogUnix extracts Unix seconds from an edge ERROR log line's leading
-// "YYYY/MM/DD HH:MM:SS" stamp, which nginx write in LOCAL time. Returns 0
-// when absent/unparseable so the caller can fail safe (treat it as fresh).
-func parseErrorLogUnix(line string) int64 {
-	m := ehErrTSRe.FindStringSubmatch(line)
-	if m == nil {
-		return 0
-	}
-	t, err := time.ParseInLocation("2006/01/02 15:04:05", m[1], time.Local)
-	if err != nil {
-		return 0
-	}
-	return t.Unix()
 }
 
 func topHosts(counts map[string]int, n int) []map[string]any {
