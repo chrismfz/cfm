@@ -1,0 +1,52 @@
+package apiserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"cfm/internal/edgenative"
+)
+
+func TestNativeFlowFinding(t *testing.T) {
+	oAsk, oPorts := edgeHealthGeoAsk, edgeHealthCertPorts
+	t.Cleanup(func() { edgeHealthGeoAsk, edgeHealthCertPorts = oAsk, oPorts })
+	edgeHealthCertPorts = func() (int, int) { return 9080, 9043 }
+	now := time.Unix(1_800_000_000, 0)
+	is := func(more string) string {
+		return `{"native":{"flow":{"static":true,"refused":1,"would_refuse":0,"writes":0,"front":true,"passed":3,"bans":5,"went_on":4,"ua":1,"fp":2,"left":0,"same":9` + more + `}}}`
+	}
+	for _, x := range []struct {
+		name, engine, stats, sev, text string
+		askErr                         error
+	}{
+		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
+		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
+		{name: "an older cfm-edge", stats: `{"native":{}}`, sev: "ok", text: "does not have cfm_flow front"},
+		{name: "not in the config", stats: `{"native":{"flow":{"static":true}}}`, sev: "ok", text: "does not have cfm_flow front"},
+		{name: "good", stats: is(`,"differ":0,"front_failed":0,"failed":7`), sev: "ok", text: "first steps of 15 requests (to the site 3, refused by a ban 5, by a user agent's rule 1, by a fingerprint's 2, on to cfm.lua 4), cfm.lua did with the same result as cfm-edge's for 9"},
+		{name: "a difference", stats: is(`,"differ":2,"front_failed":1`), sev: "warn", text: "something else than cfm.lua with 2 requests"},
+		{name: "a failure", stats: is(`,"differ":0,"front_failed":1`), sev: "warn", text: "failed on 1 requests"},
+		{name: "a list it does not have", stats: is(`,"differ":0,"none":4,"none_at":1799999000`), sev: "warn", text: "was asked 4 times about bans"},
+		{name: "one it did not have yesterday", stats: is(`,"differ":0,"none":4,"none_at":1799900000`), sev: "ok", text: "15 requests"},
+	} {
+		edgeHealthGeoAsk = func(context.Context, int) (st edgenative.Stats, err error) {
+			if x.stats != "" {
+				if err := json.Unmarshal([]byte(x.stats), &st); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return st, x.askErr
+		}
+		if x.engine == "" {
+			x.engine = "cfm-edge"
+		}
+		f := nativeFlowFinding(context.Background(), x.engine, now, &severityTracker{})
+		if f["severity"] != x.sev || !strings.Contains(f["summary"].(string), x.text) {
+			t.Errorf("%s: %v %v", x.name, f["severity"], f["summary"])
+		}
+	}
+}

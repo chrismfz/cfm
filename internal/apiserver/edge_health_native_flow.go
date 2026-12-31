@@ -1,0 +1,43 @@
+package apiserver
+
+// Check W: the first steps of a request (`native-flow`; cfm-edge's NATIVE-FLOW.md, step 2): cfm-edge takes them, or cfm.lua does
+// with cfm-edge's answer compared, by host ($cfm_front in cfm-edge.conf).
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"cfm/internal/edgenative"
+)
+
+func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *severityTracker) map[string]any {
+	const check = "native-flow"
+	if engine != "cfm-edge" {
+		return sev.add(check, "ok", "no cfm-edge is active here", map[string]any{"measured": false}, "")
+	}
+	httpPort, _ := edgeHealthCertPorts()
+	st, err := edgeHealthGeoAsk(ctx, httpPort)
+	if err != nil {
+		return sev.add(check, "unknown", "cannot ask the edge about its first steps: "+err.Error(), map[string]any{"error": err.Error()}, "")
+	}
+	var f *edgenative.Flow
+	if st.Native != nil {
+		f = st.Native.Flow
+	}
+	if f == nil || !f.Front {
+		return sev.add(check, "ok", "cfm.lua takes a request's first steps: this cfm-edge or its config does not have cfm_flow front", map[string]any{"measured": false}, "")
+	}
+	ev := map[string]any{"measured": true, "flow": f}
+	line := fmt.Sprintf("since the edge's start cfm-edge took the first steps of %d requests (to the site %d, refused by a ban %d, by a user agent's rule %d, by a fingerprint's %d, on to cfm.lua %d), "+
+		"cfm.lua did with the same result as cfm-edge's for %d", f.Passed+f.Bans+f.UA+f.FP+f.WentOn, f.Passed, f.Bans, f.UA, f.FP, f.WentOn, f.Same)
+	switch {
+	case f.Differ > 0:
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm.lua with %d requests; ", f.Differ)+line, ev, "\"flow_differ\" in the edge's error log; turn no host on in /etc/cfm-edge/cfm-flow.conf")
+	case f.FrontFailed > 0:
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests, and cfm.lua had them; ", f.FrontFailed)+line, ev, "\"cfm_flow failed\" in the edge's error log")
+	case f.None > 0 && now.Unix()-f.NoneAt < 3600:
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge was asked %d times about bans, user agents' rules or a throttle it did not have, and let the request go on; ", f.None)+line, ev, "cfm edge tables; is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf?")
+	}
+	return sev.add(check, "ok", line, ev, "")
+}

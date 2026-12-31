@@ -556,7 +556,7 @@ node's first micro vhost (a site you control). For a new kind of app (a shop,
 a membership site) follow runbook §7: arm it `--strict-cookies`, find its
 session cookies with the debug stamp, add them with `--auth-cookies`, then run
 steps 5–7 here. Who never takes the micro path: requests from loopback, the
-box's own IPs, `IGNORE_IPS` / `IGNORE_NETS` and RFC 1918 peers (they bypass
+box's own IPs and `IGNORE_IPS` / `IGNORE_NETS` (they bypass
 `cfm.lua` at Step 0a), the verified-crawler prefixes of
 `challenge_waf_bypass.conf` (`$cfm_bypass_ip`, Step 0), any other request an
 earlier step allows outright (a plain `/.well-known/` fetch at Step 0a1, …),

@@ -26,6 +26,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **On a new cPanel server, close `https://<server>/~account/`** (WHM > Security Center > Apache mod_userdir Tweak, `DefaultHost` not
   excluded): cPanel leaves it open, and a customer's page there could use the cfm-admin that you, or a reseller, have open. It is closed on
   every node of the fleet (`docs/node-setup.md`).
+- **A client in a private network (10.x, 172.16–31.x, 192.168.x) no longer skips the WAF and the challenge just for that.** None had come in 8 days on the 8
+  nodes. One that has to pass goes into `[global] IGNORE_NETS`, where the shipped config has all three ranges: a node whose own list names fewer now checks the rest.
+- **The first steps of a request move into cfm-edge** (its `NATIVE-FLOW.md`, step 2): bypass list, edge bans, the node's own addresses, `/.well-known/`,
+  user-agent rules, a fingerprint's policy. Nothing changes yet: the edge's Lua decides, cfm-edge's answer is compared, and `edge_health` `native-flow` warns of
+  a difference. For one site cfm-edge decides with `example.com on;` in `/etc/cfm-edge/cfm-flow.conf` and a reload. **Needs the cfm-edge of the same day**: upgrade both together.
 
 ### Fixed
 - **Site cache: a trial and "Would gain most" no longer count the server's own requests as visitors.** A plugin that preloads its cache, such as WP Rocket, asks for every
