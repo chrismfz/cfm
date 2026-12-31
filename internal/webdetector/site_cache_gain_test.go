@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/edgenative"
 )
 
@@ -25,6 +27,9 @@ func newGainStore(t *testing.T) {
 	}
 	reset()
 	t.Cleanup(reset)
+	old := siteCacheAlone // (the machine may have an address the tests use)
+	siteCacheAlone = func(string) bool { return false }
+	t.Cleanup(func() { siteCacheAlone = old })
 }
 
 type gainReply struct {
@@ -160,6 +165,79 @@ func TestSiteCacheGain(t *testing.T) {
 	}
 	if got := gainAsk(t, e, "?host=www.old.test").Rows; len(got) != 1 || got[0].People != 4 || got[0].PeopleCould != 1 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// The requests of an address the edge leaves alone (the server's own, a plugin that preloads its cache) are nobody's
+// pages, on a trial or not, and leave no copy that a visitor's next request could have had.
+func TestSiteCacheGainLeavesTheServerOut(t *testing.T) {
+	real := siteCacheAlone
+	newGainStore(t)
+	siteCacheAlone = func(ip string) bool { return ip == "192.0.2.80" }
+	s := newTestSiteCacheStore(t)
+	e := &Engine{siteCache: s}
+	siteCachePut(t, s, SiteCachePatch{Host: "try.test", Trial: boolp(true)})
+	const preload = "wp rocket/preload mozilla/5.0 (iphone; cpu iphone os 9_1 like mac os x)"
+	for _, h := range []string{"off.test", "try.test"} {
+		gainLine(t, e, "192.0.2.80", h, "/a", preload, "", 200, "1.0", 60)
+		gainLine(t, e, "192.0.2.80", h, "/a", preload, `{"cy":"self-ip"}`, 200, "1.0", 50)
+		gainLine(t, e, "192.0.2.81", h, "/a", preload, `{"cy":"self-ip"}`, 200, "1.0", 50) // (the edge's word is enough)
+	}
+	if r := gainAsk(t, e, "").Rows; len(r) != 1 || r[0].People+r[0].Bots != 0 || r[0].Trial.Other+r[0].Trial.Bots != 0 || len(r[0].Trial.Why) != 0 {
+		t.Errorf("%+v", r)
+	}
+	gainLine(t, e, "192.0.2.1", "off.test", "/a", gainPerson, "", 200, "1.0", 40)
+	if r := gainAsk(t, e, "?host=off.test").Rows; len(r) != 1 || r[0].People != 1 || r[0].PeopleCould != 0 {
+		t.Errorf("%+v", r)
+	}
+	// whose address: the edge's list, IGNORE_NETS too, as soon as there is one and with every change of it
+	is := func(want string) {
+		t.Helper()
+		got := ""
+		for _, ip := range []string{"127.0.0.1", "::1", "fe80::1%eth0", "203.0.113.77", "::ffff:203.0.113.77", "198.51.100.7", "2001:db8:1::5", "203.0.113.78", "-", ""} {
+			got += map[bool]string{true: "y", false: "n"}[real(ip)]
+		}
+		if got != want {
+			t.Errorf("%s, not %s", got, want)
+		}
+	}
+	edgealone.Reset()
+	t.Cleanup(edgealone.Reset)
+	is("yyynnnnnnn")
+	edgealone.SetOwn([]string{"203.0.113.77"})
+	is("yyynnnnnnn") // (half a list)
+	edgealone.SetIgnore([]netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:1::/48")})
+	is("yyyyyyynnn")
+	edgealone.SetIgnore(nil)
+	is("yyyyynnnnn")
+}
+
+// A trial that had counted them is put right when its numbers are read back, and not twice.
+func TestSiteCacheTrialDropsOldSelf(t *testing.T) {
+	for name, c := range map[string]struct{ other, bots, hit, self, wantOther, wantBots int }{
+		"people's": {5000, 1133, 152, 4923, 77, 1133}, "some of bots": {10, 30, 5, 15, 0, 25}, "more than there are": {1, 6, 5, 50, 0, 5}, "none": {7, 3, 1, 0, 7, 3},
+	} {
+		newGainStore(t)
+		tr := &siteCacheTrial{Since: 1, Copies: 113, First: 306, Other: c.other, Bots: c.bots, BotsHit: c.hit}
+		tr.Seen.Pages.Why = map[string]int{"waf": 77}
+		if c.self > 0 {
+			tr.Seen.Pages.Why[siteCacheSelfWhy] = c.self
+		}
+		siteCacheGains.trials["a.test"] = tr
+		path := filepath.Join(t.TempDir(), "gain")
+		for range 2 {
+			if err := siteCacheGains.save(path); err != nil {
+				t.Fatal(err)
+			}
+			newGainStore(t)
+			if err := siteCacheGains.load(path, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			got := siteCacheGains.trials["a.test"]
+			if got.Other != c.wantOther || got.Bots != c.wantBots || got.Copies != 113 || fmt.Sprint(got.Seen.Pages.Why) != "map[waf:77]" {
+				t.Errorf("%s: %+v", name, got)
+			}
+		}
 	}
 }
 

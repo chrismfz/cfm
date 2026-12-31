@@ -24,13 +24,17 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/edgenative"
+	"cfm/internal/firewall/selfip"
 	"cfm/internal/ipkey"
 )
 
@@ -44,7 +48,8 @@ const (
 	siteCacheGainSeen    = 200_000 // hashes an hour keeps, per kind
 	siteCacheGainRows    = 50      // sites a reading gives, besides the trials
 	siteCacheGainVersion = 1
-	siteCacheTrialWhy    = "trial" // cfm-edge's word for a page of a trial that could be stored
+	siteCacheTrialWhy    = "trial"   // cfm-edge's word for a page of a trial that could be stored
+	siteCacheSelfWhy     = "self-ip" // the edge's for an address it leaves alone (siteCacheAlone), for which the page cache is never asked
 )
 
 // siteCacheGainHour is one hour of a site's pages.
@@ -229,6 +234,42 @@ func siteCacheFreeable(key string) bool {
 	return strings.EqualFold(name, "PHPSESSID") || name == siteCacheViewedCookie || siteCacheTracks(siteCacheKnownTracking, name)
 }
 
+// siteCacheAlone: is it an address that the edge leaves alone (is_self_origin in cfm.lua): this server's own, or one of
+// IGNORE_IPS / IGNORE_NETS? The edge never gives it a copy, so it is no visitor here either. Most of them are the server
+// itself: a plugin that fills its own cache (WP Rocket's preload) asks for every page of its site, with a browser's
+// user agent. The list is the one the edge has (edgealone); until the daemon has made it, the server's own addresses.
+// (a var for the tests)
+var siteCacheAlone = func(ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	if a = a.Unmap().WithZone(""); a.IsLoopback() || a.IsLinkLocalUnicast() {
+		return true
+	}
+	l := siteCacheAloneNow.Load()
+	if v := edgealone.Version(); l == nil || l.version != v {
+		l = &siteCacheAloneList{version: v}
+		l.nets, l.known = edgealone.Alone()
+		siteCacheAloneNow.Store(l)
+	}
+	if !l.known {
+		return siteCacheOwn.Contains(ip)
+	}
+	return slices.ContainsFunc(l.nets, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+type siteCacheAloneList struct {
+	version uint64
+	nets    []netip.Prefix
+	known   bool
+}
+
+var (
+	siteCacheAloneNow atomic.Pointer[siteCacheAloneList] // of the version it says
+	siteCacheOwn      = selfip.New()
+)
+
 // noteSiteCacheGain books one page of a site that has no page cache.
 func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 	if e.siteCache == nil || rec.UpstreamName != "cfm_apache" || rec.Method != "get" || rec.Status != 200 && rec.Status != 304 {
@@ -252,6 +293,9 @@ func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 		at = tsToTime(rec.TS)
 	}
 	if d := now.Sub(at); d < -time.Minute || d >= siteCacheGainHours*time.Hour {
+		return
+	}
+	if rec.CacheWhy == siteCacheSelfWhy || siteCacheAlone(rec.IP) {
 		return
 	}
 	s := &siteCacheGains
@@ -441,6 +485,17 @@ func (s *siteCacheGainStore) save(path string) error {
 	return writeFileAtomic(path, ".site_cache_gain-*.json.gz", buf.Bytes())
 }
 
+// dropSelf takes out the requests of addresses the edge leaves alone, which a trial counted until 2026-12-31. The file
+// says how many, not under which user agent: taken for people's first, as a preload's are. A site that curl or wget
+// warms had them among the bots, and only a new trial puts that right.
+func (t *siteCacheTrial) dropSelf() {
+	n := t.Seen.Pages.Why[siteCacheSelfWhy]
+	people := min(n, t.Other)
+	t.Other -= people
+	t.Bots -= min(n-people, t.Bots-t.BotsHit)
+	delete(t.Seen.Pages.Why, siteCacheSelfWhy)
+}
+
 // load restores the numbers. A file it cannot read is replaced by the next save.
 func (s *siteCacheGainStore) load(path string, now time.Time) error {
 	removeStaleTemps(path, ".site_cache_gain-*.json.gz")
@@ -475,6 +530,7 @@ func (s *siteCacheGainStore) load(path string, now time.Time) error {
 	}
 	for host, t := range snap.Trials {
 		if t != nil && s.trials[host] == nil && len(s.trials) < maxSiteCacheEntries {
+			t.dropSelf()
 			s.trials[host] = t
 		}
 	}

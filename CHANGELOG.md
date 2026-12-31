@@ -34,6 +34,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **`cfm edge check` said OK over all while cfm-edge had none of its tables (bans, denies) or sent the daemon no line of its requests.** The two checks had their line, but
   with a severity that nothing knew, so neither the summary nor `whats_wrong` showed them.
 - `edge_health` `native-waf-excludes` warned on a node that never had an exclude ("never had the same list").
+- **Site cache: a trial and "Would gain most" no longer count the server's own requests as visitors.** A plugin that preloads its cache, such as WP Rocket, asks for every
+  page of its site from the server itself: one site's trial said 2 % instead of about 23 %, and such sites stood too high on the list. The addresses of
+  `IGNORE_IPS` / `IGNORE_NETS` are left out too, as the edge never gives them a copy. A trial that runs is put right by itself at the upgrade, the list within a day; only a site
+  that `curl` or `wget` warms needs a new trial.
 
 ## 2026.12.30
 
