@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.31
+
 ### Added
 - **Attacks on the checkout module `supercheckout` for PrestaShop up to 8.0.3 are refused** (WAF rule 10050, CVE-2023-44024): a 403, no ban. The checkout's own requests pass. Rule 341
   also logs SQL that puts a statement of its own behind a `;` (`PREPARE`). Both run on the cfm-edge that is on the nodes already (engine 23 and later).
@@ -67,8 +71,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **`ORIGIN_KEEPALIVE`, `ORIGIN_KEEPALIVE_IDLE_SEC` and `ORIGIN_KEEPALIVE_MAX_REQS`** in `detectors.conf`: no connection to a site is kept for the next request any more (`docs/proxy-performance.md`). A file that still has them is fine; they mean nothing. **On
   an older CFM set `ORIGIN_KEEPALIVE = 0`.**
 - `edge_health`: the check `origin-ka-tier` and the fields `origin_keepalive_knob` / `origin_keepalive_source`.
-
-## 2026.12.31
 
 ### Added
 - **Attacks on Advanced Popup Creator for PrestaShop before 1.1.25 are refused** (WAF rule 10049, CVE-2023-27032): a 403, no ban. The module's own requests pass.
