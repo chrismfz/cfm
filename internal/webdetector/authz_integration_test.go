@@ -24,6 +24,9 @@ func TestAuthzHelpers_AppliedAcrossWebdetectorEndpoints(t *testing.T) {
 		{name: "waf summary unauth", path: "/api/v1/waf/engine/summary", ctx: context.Background(), wantStatus: http.StatusForbidden},
 		{name: "waf summary scoped", path: "/api/v1/waf/engine/summary", ctx: scopedCtx("example.com"), wantStatus: http.StatusOK},
 		{name: "waf summary admin", path: "/api/v1/waf/engine/summary", ctx: adminCtx(), wantStatus: http.StatusOK},
+		{name: "waf counts unauth", path: "/api/v1/waf/engine/counts", ctx: context.Background(), wantStatus: http.StatusForbidden},
+		{name: "waf counts scoped", path: "/api/v1/waf/engine/counts", ctx: scopedCtx("example.com"), wantStatus: http.StatusOK},
+		{name: "waf counts admin", path: "/api/v1/waf/engine/counts", ctx: adminCtx(), wantStatus: http.StatusOK},
 
 		// challenge_api_handlers.go
 		{name: "challenge events unauth", path: "/api/v1/challenge/events", ctx: context.Background(), wantStatus: http.StatusForbidden},

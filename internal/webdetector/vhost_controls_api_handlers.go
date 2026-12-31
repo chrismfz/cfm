@@ -331,8 +331,8 @@ func (e *Engine) collectKnownVhosts() map[string]struct{} {
 		hosts[host] = struct{}{}
 	}
 
-	for _, row := range e.TopShort(5000) {
-		h := normalizeControlHost(row.Host)
+	for _, host := range e.shortWindowHosts(5000) {
+		h := normalizeControlHost(host)
 		if h != "" {
 			hosts[h] = struct{}{}
 		}
@@ -347,6 +347,27 @@ func (e *Engine) collectKnownVhosts() map[string]struct{} {
 		}
 	}
 
+	return hosts
+}
+
+// shortWindowHosts names the hosts of the short window, the busiest max of them.
+// Their traffic is summed only where it has to pick.
+func (e *Engine) shortWindowHosts(max int) []string {
+	e.mu.RLock()
+	hosts := make([]string, 0, len(e.hosts))
+	for host, hs := range e.hosts {
+		if hs != nil && len(hs.buckets) > 0 {
+			hosts = append(hosts, host)
+		}
+	}
+	e.mu.RUnlock()
+	if len(hosts) <= max {
+		return hosts
+	}
+	hosts = hosts[:0]
+	for _, row := range e.TopShort(max) {
+		hosts = append(hosts, row.Host)
+	}
 	return hosts
 }
 

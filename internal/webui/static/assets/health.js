@@ -11,6 +11,8 @@
 // axis per chart, a legend whenever a chart carries ≥2 series, axis
 // tooltip, no dual axes — series are grouped by unit (%, load, Mbps, °C).
 
+import { autoRefresh } from "./shared/auto-refresh.js";
+
 (() => {
   const controller = window.CFMControllerBootstrap.initSharedController({});
   const api = controller.createApiClient({
@@ -42,7 +44,6 @@
 
   const st = {
     auto: true,
-    timer: null,
     window: '1h',
     points: [],
     nodeID: '',
@@ -269,16 +270,10 @@
     st.auto = !st.auto;
     if (el.autoState) el.autoState.textContent = st.auto ? 'ON' : 'OFF';
     el.toggleAutoBtn.textContent = st.auto ? 'Stop' : 'Start';
-    if (st.auto) startTimer(); else stopTimer();
+    if (st.auto) auto.start(); else auto.stop();
   });
 
-  function startTimer() {
-    stopTimer();
-    st.timer = window.setInterval(loadAll, 30000);
-  }
-  function stopTimer() {
-    if (st.timer) { window.clearInterval(st.timer); st.timer = null; }
-  }
+  const auto = autoRefresh(loadAll, 30000);
 
   // Registered ECharts themes are fixed at init — rebuild on toggle.
   window.CFMChartTheme?.onThemeChange?.(() => {
@@ -299,6 +294,6 @@
       }
     } catch (_) {}
     await loadAll();
-    if (st.auto) startTimer();
+    if (st.auto) auto.start();
   })();
 })();

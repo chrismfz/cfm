@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cfm/internal/logging"
@@ -82,7 +83,14 @@ type VhostOverview struct {
 }
 
 type HistoryStore struct {
+	// mu serialises the writes (Append, prune, truncate). A read never takes
+	// it: it runs on rdb (see read), so a slow one delays no write.
 	mu sync.Mutex
+	// maint keeps reads and maintenance apart: a read holds it shared, prune
+	// and truncate exclusively, and always BEFORE mu. A checkpoint that meets a
+	// reader waits for it (up to busy_timeout); taken in this order it waits
+	// without mu, and the writes go on.
+	maint sync.RWMutex
 
 	path          string
 	retentionDays int
@@ -90,6 +98,15 @@ type HistoryStore struct {
 	maxRows       int
 	lastPrune     time.Time
 	db            *sql.DB
+	rdb           *sql.DB // read-only connections (WAL: they and the writer do not wait for each other)
+
+	// scans admits the reads that walk every WAF event of a window
+	// (historyMaxScans at a time), so a crowd of callers queues here instead
+	// of taking every core and every read connection.
+	scans chan struct{}
+	// epoch counts the deletions (prune, truncate): an answer kept from before
+	// one is not given after it.
+	epoch atomic.Int64
 
 	// Background pruner. Prune is done on its own ticker goroutine so that
 	// a slow DELETE cannot block Append (and, by extension, the bridge HTTP
@@ -158,12 +175,25 @@ func NewHistoryStore(path string, retentionDays int, pruneEvery time.Duration, m
 		return nil, err
 	}
 
+	// The read side: its own connections on the same file. query_only makes a
+	// write through them an error; idle ones close, and their page cache goes.
+	rdb, err := sql.Open("sqlite", path+"?_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open sqlite history db %s for reading: %w", path, err)
+	}
+	rdb.SetMaxOpenConns(historyMaxReaders)
+	rdb.SetMaxIdleConns(2)
+	rdb.SetConnMaxIdleTime(time.Minute)
+
 	s := &HistoryStore{
 		path:          path,
 		retentionDays: retentionDays,
 		pruneEvery:    pruneEvery,
 		maxRows:       maxRows,
 		db:            db,
+		rdb:           rdb,
+		scans:         make(chan struct{}, historyMaxScans),
 		prunerStop:    make(chan struct{}),
 		prunerDone:    make(chan struct{}),
 	}
@@ -173,6 +203,39 @@ func NewHistoryStore(path string, retentionDays int, pruneEvery time.Duration, m
 	}
 	logging.Logf("[webdetector][history] using sqlite db: %s", path)
 	return s, nil
+}
+
+const (
+	historyMaxReaders = 6 // read connections; more than historyMaxScans, so a short read finds one free
+	historyMaxScans   = 2
+)
+
+// read returns the read-only handle, and what to call when the rows are
+// consumed. Never nest two reads: a prune waiting between them would hold the
+// second, and the first would hold the prune.
+func (s *HistoryStore) read() (*sql.DB, func()) {
+	s.maint.RLock()
+	return s.rdb, s.maint.RUnlock
+}
+
+// scan is read for a walk over a whole window of WAF events: one of
+// historyMaxScans at a time. It queues before it takes maint, so a prune
+// waits for the walks that run and not for those that queue.
+func (s *HistoryStore) scan() (*sql.DB, func()) {
+	s.scans <- struct{}{}
+	db, done := s.read()
+	return db, func() { done(); <-s.scans }
+}
+
+// maintain takes the store for a deletion: no read runs, no write either.
+func (s *HistoryStore) maintain() func() {
+	s.maint.Lock()
+	s.mu.Lock()
+	return func() {
+		s.epoch.Add(1)
+		s.mu.Unlock()
+		s.maint.Unlock()
+	}
 }
 
 // prunerLoop runs retention deletes on its own ticker. Runs under s.mu so
@@ -187,12 +250,12 @@ func (s *HistoryStore) prunerLoop() {
 		case <-s.prunerStop:
 			return
 		case <-t.C:
-			s.mu.Lock()
+			done := s.maintain()
 			if _, err := s.pruneLocked(s.retentionDays); err != nil {
 				logging.Logf("[webdetector][history] sqlite prune failed: %v", err)
 			}
 			s.lastPrune = time.Now()
-			s.mu.Unlock()
+			done()
 		}
 	}
 }
@@ -209,6 +272,8 @@ func (s *HistoryStore) Close() {
 			<-s.prunerDone
 		}
 	})
+	// The writer last: the last connection to close checkpoints the WAL.
+	_ = s.rdb.Close()
 	_ = s.db.Close()
 }
 
@@ -309,40 +374,17 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return true
 }
 
-// readWAFEventsSinceLocked returns waf_observe/waf_trigger events with
-// ts_unix >= fromUnix, newest first (idx_history_events_type_ts).
-// Caller must hold s.mu before calling.
-//
-// This MUST stay windowed and type-filtered in SQL: the WAF engine summary
-// endpoint is polled every 10s by the dashboard's Security overview, and
-// its predecessor (readAllLocked) read the WHOLE table — every event type,
-// unbounded time. On a busy box (millions of rows) that was ~1.4 GB of
-// allocations per call and pinned the daemon near 40% CPU for as long as a
-// dashboard tab stayed open.
-func (s *HistoryStore) readWAFEventsSinceLocked(fromUnix int64) ([]HistoryEvent, error) {
-	rows, err := s.db.Query(`
-SELECT id, ts_unix, event_type, host, ip, mode, reason, score, uniq_ip, rps, status_code, ttl_sec, payload_json
-FROM history_events
-WHERE event_type IN ('waf_observe', 'waf_trigger') AND ts_unix >= ?
-ORDER BY ts_unix DESC, id DESC`, fromUnix)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanHistoryRows(rows)
-}
-
 // CountWAFEventsSince returns the number of waf_observe + waf_trigger events
 // with ts_unix >= fromUnix, node-wide. It is a COUNT(*) over the
-// idx_history_events_type_ts index — far cheaper than readWAFEventsSinceLocked
-// (which scans full rows into memory) — so it is safe to call on the
+// idx_history_events_type_ts index — far cheaper than scanWAFEvents (which
+// reads every row) — so it is safe to call on the
 // health-snapshot collection path. Same event set + window as the WAF engine
 // summary's total, so cfm_metrics.waf_events_1h reconciles with it.
 func (s *HistoryStore) CountWAFEventsSince(fromUnix int64) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.read()
+	defer done()
 	var n int
-	err := s.db.QueryRow(`
+	err := db.QueryRow(`
 SELECT COUNT(*) FROM history_events
 WHERE event_type IN ('waf_observe', 'waf_trigger') AND ts_unix >= ?`, fromUnix).Scan(&n)
 	if err != nil {
@@ -351,10 +393,10 @@ WHERE event_type IN ('waf_observe', 'waf_trigger') AND ts_unix >= ?`, fromUnix).
 	return n, nil
 }
 
-// maxHistoryQueryLimit caps one events query. The query holds s.mu, which
-// every history write also takes, and the limit comes from the request (any
-// caller the endpoint admits, scoped tenants included): unbounded, one call
-// could stall the node's history writes. It applies to every caller, admin
+// maxHistoryQueryLimit caps one events query. The rows are built in memory
+// and the limit comes from the request (any caller the endpoint admits, scoped
+// tenants included): unbounded, one call could take the node's memory, and
+// keep a prune waiting. It applies to every caller, admin
 // included (the UI asks for 500 at most; the CLI's --limit and the MCP tool
 // are cut here too, without a marker in the response).
 const maxHistoryQueryLimit = 5000
@@ -406,8 +448,8 @@ func typePrefixRange(prefix string) (lo, hi string, ok bool) {
 // QueryEventsFiltered is QueryEventsBefore with a HistoryFilter.
 func (s *HistoryStore) QueryEventsFiltered(f HistoryFilter, limit int, beforeTS, beforeID int64) ([]HistoryEvent, error) {
 	host, ip, typ := f.Host, f.IP, f.Type
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.read()
+	defer done()
 	limit = clampHistoryQueryLimit(limit)
 
 	clauses := make([]string, 0, 4)
@@ -446,7 +488,7 @@ func (s *HistoryStore) QueryEventsFiltered(f HistoryFilter, limit int, beforeTS,
 	q += " ORDER BY ts_unix DESC, id DESC LIMIT ?"
 	args = append(args, limit)
 
-	rows, err := s.db.Query(q, args...)
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -466,8 +508,8 @@ func (s *HistoryStore) CountEventsSince(typ, host string, hours int) (int, error
 		hours = 24
 	}
 	from := time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.read()
+	defer done()
 
 	clauses := []string{"ts_unix >= ?"}
 	args := []interface{}{from}
@@ -481,7 +523,7 @@ func (s *HistoryStore) CountEventsSince(typ, host string, hours int) (int, error
 	}
 	q := "SELECT COUNT(*) FROM history_events WHERE " + strings.Join(clauses, " AND ")
 	var n int
-	if err := s.db.QueryRow(q, args...).Scan(&n); err != nil {
+	if err := db.QueryRow(q, args...).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -523,8 +565,8 @@ func (s *HistoryStore) SummarizeRangeTenant(host, ip string, fromUnix, toUnix in
 }
 
 func (s *HistoryStore) summarizeRange(host, ip string, fromUnix, toUnix int64, tenant bool) (HistorySummary, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.read()
+	defer done()
 	r := HistorySummary{FromUnix: fromUnix, ToUnix: toUnix}
 
 	clauses := []string{"ts_unix >= ?", "ts_unix < ?"}
@@ -538,7 +580,7 @@ func (s *HistoryStore) summarizeRange(host, ip string, fromUnix, toUnix int64, t
 		args = append(args, ip)
 	}
 
-	rows, err := s.db.Query(`
+	rows, err := db.Query(`
 SELECT event_type, COUNT(*)
 FROM history_events
 WHERE `+strings.Join(clauses, " AND ")+`
@@ -614,8 +656,8 @@ func (s *HistoryStore) WAFObservedByRuleRange(host string, fromUnix, toUnix int6
 }
 
 func (s *HistoryStore) wafByRuleTypes(host string, fromUnix, toUnix int64, types []string) ([]WAFRuleHit, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.read()
+	defer done()
 
 	quoted := make([]string, 0, len(types))
 	for _, typ := range types {
@@ -634,7 +676,7 @@ func (s *HistoryStore) wafByRuleTypes(host string, fromUnix, toUnix int64, types
 		args = append(args, host)
 	}
 
-	rows, err := s.db.Query(`
+	rows, err := db.Query(`
 SELECT reason, COUNT(*) as cnt
 FROM history_events
 WHERE `+strings.Join(clauses, " AND ")+`
@@ -700,8 +742,8 @@ func (s *HistoryStore) WAFHitsByRuleID(host string, hours int) (map[int]int, err
 	if hours <= 0 {
 		hours = 24
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.scan()
+	defer done()
 	from := time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
 	clauses := []string{
 		"event_type = 'waf_trigger'",
@@ -718,7 +760,7 @@ func (s *HistoryStore) WAFHitsByRuleID(host string, hours int) (map[int]int, err
 FROM history_events
 WHERE ` + strings.Join(clauses, " AND ") + `
 GROUP BY rid`
-	rows, err := s.db.Query(q, args...)
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -749,12 +791,12 @@ func (s *HistoryStore) WAFInspected(host string, hours int) (int, error) {
 	if hours <= 0 {
 		hours = 24
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.read()
+	defer done()
 	from := time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
 	q := `SELECT COALESCE(SUM(count), 0) FROM waf_inspected WHERE hour_unix >= ? AND host = ?`
 	var n int
-	err := s.db.QueryRow(q, from, strings.TrimSpace(host)).Scan(&n)
+	err := db.QueryRow(q, from, strings.TrimSpace(host)).Scan(&n)
 	if err != nil {
 		return 0, err
 	}
@@ -762,7 +804,7 @@ func (s *HistoryStore) WAFInspected(host string, hours int) (int, error) {
 }
 
 // VhostOverviewQuery returns the combined security overview for a single vhost.
-// Combines Summarize + WAFByRule in one DB-locked pass to avoid double locking.
+// Combines Summarize + WAFByRule, one read after the other.
 func (s *HistoryStore) VhostOverviewQuery(host string, hours int) (VhostOverview, error) {
 	if hours <= 0 {
 		hours = 24
@@ -777,7 +819,7 @@ func (s *HistoryStore) VhostOverviewQuery(host string, hours int) (VhostOverview
 		ToUnix:   to,
 	}
 
-	// Summary counts — reuse Summarize (acquires its own lock).
+	// Summary counts — reuse Summarize (its own read).
 	sum, err := s.Summarize(host, "", hours)
 	if err != nil {
 		return ov, err
@@ -788,7 +830,7 @@ func (s *HistoryStore) VhostOverviewQuery(host string, hours int) (VhostOverview
 		ov.SolveRatePct = float64(sum.ChallengeSolved) / float64(sum.ChallengeIssued) * 100
 	}
 
-	// WAF breakdown — reuse WAFByRule (acquires its own lock).
+	// WAF breakdown — reuse WAFByRule (its own read).
 	wafRows, err := s.WAFByRule(host, hours)
 	if err != nil {
 		return ov, err
@@ -850,14 +892,12 @@ DELETE FROM history_events WHERE id < (
 }
 
 func (s *HistoryStore) Prune(days int) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.maintain()()
 	return s.pruneLocked(days)
 }
 
 func (s *HistoryStore) Truncate() (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.maintain()()
 	var n int64
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM history_events`).Scan(&n)
 	if _, err := s.db.Exec(`DELETE FROM history_events`); err != nil {
@@ -870,17 +910,17 @@ func (s *HistoryStore) Truncate() (int64, error) {
 }
 
 func (s *HistoryStore) Stats() (HistoryStats, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.read()
+	defer done()
 
 	var events, uniqueHosts, uniqueIPs int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM history_events`).Scan(&events); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM history_events`).Scan(&events); err != nil {
 		return HistoryStats{}, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT host) FROM history_events WHERE host <> ''`).Scan(&uniqueHosts); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(DISTINCT host) FROM history_events WHERE host <> ''`).Scan(&uniqueHosts); err != nil {
 		return HistoryStats{}, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT ip) FROM history_events WHERE ip <> ''`).Scan(&uniqueIPs); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(DISTINCT ip) FROM history_events WHERE ip <> ''`).Scan(&uniqueIPs); err != nil {
 		return HistoryStats{}, err
 	}
 
@@ -916,10 +956,10 @@ func (s *HistoryStore) OldestEventUnix() int64 {
 	if s == nil || s.db == nil {
 		return 0
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	db, done := s.read()
+	defer done()
 	var min sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MIN(ts_unix) FROM history_events`).Scan(&min); err != nil || !min.Valid {
+	if err := db.QueryRow(`SELECT MIN(ts_unix) FROM history_events`).Scan(&min); err != nil || !min.Valid {
 		return 0
 	}
 	return min.Int64

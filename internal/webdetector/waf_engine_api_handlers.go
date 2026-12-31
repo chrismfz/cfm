@@ -92,292 +92,291 @@ type wafEngineSummary struct {
 	AlsoMatches int `json:"also_matches,omitempty"`
 }
 
-func (e *Engine) handleWAFEngineSummary(w http.ResponseWriter, r *http.Request) {
-	if !RequireScopedOrAdmin(w, r) {
-		return
-	}
-	res := wafEngineSummary{}
-	if e == nil || e.history == nil {
-		writeJSON(w, http.StatusOK, res)
-		return
-	}
+// wafSummaryQuery is one request to the summary, parsed: with the caller's
+// scope it is all that the answer depends on, and so the key it is shared
+// under (answerKey). A new parameter is a new field here.
+type wafSummaryQuery struct {
+	Hours, Limit, TopN int
+	Enrich             bool
+	Countries          []string
+	Rule               string
+	RuleID             int  // of a numeric rule filter, else 0
+	Also               bool // with RuleID: match also_rule_ids too
+	IP, Host, Path, UA string
+}
 
-	q := r.URL.Query()
+// wafHours is the hours= parameter: 24 by default, 30 days at most.
+func wafHours(q url.Values) int {
 	hours, _ := strconv.Atoi(q.Get("hours"))
 	if hours <= 0 {
-		hours = 24
+		return 24
 	}
-	if hours > 24*30 {
-		hours = 24 * 30
-	}
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 {
-		limit = 200
-	}
-	if limit > 2000 {
-		limit = 2000
-	}
-	topN, _ := strconv.Atoi(q.Get("top"))
-	if topN <= 0 {
-		topN = 10
-	}
-	if topN > 100 {
-		topN = 100
-	}
-	enrichEnabled := strings.EqualFold(strings.TrimSpace(q.Get("enrich")), "1") || strings.EqualFold(strings.TrimSpace(q.Get("enrich")), "true")
+	return min(hours, 24*30)
+}
 
-	// Optional filters, applied BEFORE aggregation so totals and every top-N
-	// list reflect them — that's what makes them useful for false-positive
-	// hunting ("show me everything rule X did to visitors from country Y").
-	countryFilter := map[string]struct{}{}
+// parseWAFSummaryQuery returns the query, or why it is refused.
+func parseWAFSummaryQuery(q url.Values) (p wafSummaryQuery, refused string) {
+	p.Hours = wafHours(q)
+	p.Limit, _ = strconv.Atoi(q.Get("limit"))
+	if p.Limit <= 0 {
+		p.Limit = 200
+	}
+	p.Limit = min(p.Limit, 2000)
+	p.TopN, _ = strconv.Atoi(q.Get("top"))
+	if p.TopN <= 0 {
+		p.TopN = 10
+	}
+	p.TopN = min(p.TopN, 100)
+	enrich := strings.TrimSpace(q.Get("enrich"))
+	p.Enrich = enrich == "1" || strings.EqualFold(enrich, "true")
 	for _, c := range strings.Split(q.Get("country"), ",") {
-		c = strings.ToUpper(strings.TrimSpace(c))
-		if c != "" {
-			countryFilter[c] = struct{}{}
-			res.CountryFilter = append(res.CountryFilter, c)
+		if c = strings.ToUpper(strings.TrimSpace(c)); c != "" {
+			p.Countries = append(p.Countries, c)
 		}
 	}
-	ruleFilter := strings.ToLower(strings.TrimSpace(q.Get("rule")))
-	res.RuleFilter = ruleFilter
-	ruleIDFilter, numericRuleFilter := 0, false
-	if ruleFilter != "" {
-		if n, err := strconv.Atoi(ruleFilter); err == nil {
-			if n <= 0 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "numeric rule ID must be positive"})
-				return
-			}
-			ruleIDFilter, numericRuleFilter = n, true
+	p.Rule = strings.ToLower(strings.TrimSpace(q.Get("rule")))
+	if n, err := strconv.Atoi(p.Rule); err == nil {
+		if n <= 0 {
+			return p, "numeric rule ID must be positive"
 		}
+		p.RuleID = n
 	}
 	// also=1 widens a NUMERIC rule filter to the events where the rule matched
 	// behind the headline (also_rule_ids). Opt-in so the WAF page and
 	// waf_activity keep their headline-only meaning; waf_rule_detail asks for it.
-	includeAlso := numericRuleFilter && q.Get("also") == "1"
-	ipFilter := strings.TrimSpace(q.Get("ip"))
-	hostFilter := strings.ToLower(cleanHost(q.Get("host")))
-	pathFilter := strings.ToLower(strings.TrimSpace(q.Get("path")))
-	uaFilter := strings.ToLower(strings.TrimSpace(q.Get("ua")))
-	res.IPFilter = ipFilter
-	res.HostFilter = hostFilter
-	res.PathFilter = pathFilter
-	res.UAFilter = uaFilter
-	// Country filtering needs the country even when the caller didn't ask
-	// for enriched rows.
-	needCountry := enrichEnabled || len(countryFilter) > 0
+	p.Also = p.RuleID > 0 && q.Get("also") == "1"
+	p.IP = strings.TrimSpace(q.Get("ip"))
+	p.Host = strings.ToLower(cleanHost(q.Get("host")))
+	p.Path = strings.ToLower(strings.TrimSpace(q.Get("path")))
+	p.UA = strings.ToLower(strings.TrimSpace(q.Get("ua")))
+	return p, ""
+}
 
-	to := time.Now()
-	from := to.Add(-time.Duration(hours) * time.Hour)
-	res.FromUnix = from.Unix()
-	res.ToUnix = to.Unix()
-	res.Hours = hours
+// wafSummaryTTL is how old a summary may be: long enough that pages opened
+// together share one read of the window, short enough to go unnoticed.
+const wafSummaryTTL = 5 * time.Second
 
-	// Windowed + type-filtered in SQL (already ordered ts DESC) — see
-	// readWAFEventsSinceLocked for why this must never become a full-table
-	// read again.
-	e.history.mu.Lock()
-	all, err := e.history.readWAFEventsSinceLocked(res.FromUnix)
-	e.history.mu.Unlock()
+// handleWAFEngineSummary: GET /api/v1/waf/engine/summary. Admin: the node's WAF
+// events; scoped: those of its own vhosts (vhostAllowed), and without
+// site_modes. Identical requests of the same scope within wafSummaryTTL share
+// one answer (sharedAnswers).
+func (e *Engine) handleWAFEngineSummary(w http.ResponseWriter, r *http.Request) {
+	if !RequireScopedOrAdmin(w, r) {
+		return
+	}
+	if e == nil || e.history == nil {
+		writeJSON(w, http.StatusOK, wafEngineSummary{})
+		return
+	}
+	p, refused := parseWAFSummaryQuery(r.URL.Query())
+	if refused != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": refused})
+		return
+	}
+	scope := vhostScopeFromContext(r.Context())
+	key, err := answerKey("waf-summary", e.history.epoch.Load(), scope, p)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	scope := vhostScopeFromContext(r.Context())
+	e.wafAnswers.writeSharedJSON(w, key, wafSummaryTTL, func() (any, error) {
+		return e.wafSummary(p, scope, time.Now())
+	})
+}
 
-	hosts := map[string]struct{}{}
-	ips := map[string]struct{}{}
+// wafEventCounts is the answer of /api/v1/waf/engine/counts: the fields of the
+// summary's answer that need no row, under the same names.
+type wafEventCounts struct {
+	FromUnix      int64 `json:"from_unix"`
+	ToUnix        int64 `json:"to_unix"`
+	Hours         int   `json:"hours"`
+	TotalEvents   int   `json:"total_events"`
+	BlockedEvents int   `json:"blocked_events"`
+}
+
+// wafCountsTTL: a count over hours, on a page that asks every 30 s.
+const wafCountsTTL = 10 * time.Second
+
+// handleWAFEngineCounts: GET /api/v1/waf/engine/counts?hours= (default 24, max
+// 720): the summary's total_events and blocked_events alone, counted in SQL,
+// for a page that shows no more than that (the Dashboard). Scope as the
+// summary: a scoped caller's own vhosts only.
+func (e *Engine) handleWAFEngineCounts(w http.ResponseWriter, r *http.Request) {
+	if !RequireScopedOrAdmin(w, r) {
+		return
+	}
+	if e == nil || e.history == nil {
+		writeJSON(w, http.StatusOK, wafEventCounts{})
+		return
+	}
+	hours := wafHours(r.URL.Query())
+	scope := vhostScopeFromContext(r.Context())
+	key, err := answerKey("waf-counts", e.history.epoch.Load(), scope, hours)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	e.wafAnswers.writeSharedJSON(w, key, wafCountsTTL, func() (any, error) {
+		to := time.Now()
+		c := wafEventCounts{FromUnix: to.Add(-time.Duration(hours) * time.Hour).Unix(), ToUnix: to.Unix(), Hours: hours}
+		var err error
+		c.TotalEvents, c.BlockedEvents, err = e.history.WAFEventCounts(c.FromUnix, c.ToUnix, scope)
+		return c, err
+	})
+}
+
+// wafSummary reads the window that ends at `to` and aggregates it.
+func (e *Engine) wafSummary(p wafSummaryQuery, scope map[string]struct{}, to time.Time) (wafEngineSummary, error) {
+	res := wafEngineSummary{
+		FromUnix: to.Add(-time.Duration(p.Hours) * time.Hour).Unix(), ToUnix: to.Unix(), Hours: p.Hours,
+		CountryFilter: p.Countries, RuleFilter: p.Rule, IPFilter: p.IP, HostFilter: p.Host, PathFilter: p.Path, UAFilter: p.UA,
+	}
 	ruleCount := map[string]int{}
 	ruleBaseCount := map[string]int{}
 	hostCount := map[string]int{}
 	ipCount := map[string]int{}
 	countryCount := map[string]int{}
 	// One bucket per hour across the window (hours is clamped to <=720).
-	hist := make([]wafHistBucket, hours)
-	for i := range hist {
-		hist[i].TsUnix = res.FromUnix + int64(i)*3600
+	res.Histogram = make([]wafHistBucket, p.Hours)
+	for i := range res.Histogram {
+		res.Histogram[i].TsUnix = res.FromUnix + int64(i)*3600
 	}
-	rows := make([]wafEngineEvent, 0, limit) // limit is clamped to a maximum of 2000 above before this allocation.
-	enrichCache := map[string]wafEngineEvent{}
+	res.Rows = make([]wafEngineEvent, 0, p.Limit) // clamped to 2000 by parseWAFSummaryQuery
 
-	for _, ev := range all {
-		if ev.TsUnix < res.FromUnix || ev.TsUnix > res.ToUnix {
-			continue
+	// Country filtering needs the country even when the caller didn't ask
+	// for enriched rows.
+	needCountry := p.Enrich || len(p.Countries) > 0
+	enrichCache := map[string]wafEngineEvent{}
+	enrich := func(row *wafEngineEvent) {
+		if !needCountry || row.IP == "" || e.enr == nil {
+			return
 		}
-		if ev.Type != "waf_observe" && ev.Type != "waf_trigger" {
-			continue
+		info, ok := enrichCache[row.IP]
+		if !ok {
+			// LookupGeoFast, NOT Lookup: only Country/ASN/ASNName are read here
+			// (mmdb, microseconds), while Lookup() does a blocking reverse-DNS
+			// (up to dnsTimeout=1s) per distinct IP: enrich=1 once timed out on
+			// it (>60s). top_ips still uses Lookup in toSortedTopIPs, where PTR
+			// IS shown and is bounded to N.
+			g := e.enr.LookupGeoFast(row.IP)
+			info = wafEngineEvent{Country: g.Country, CountryISO: g.CountryISO, ASN: g.ASN, ASNName: g.ASNName}
+			enrichCache[row.IP] = info
 		}
-		if !vhostAllowed(ev.Host, scope) {
-			continue
-		}
+		mergeWAFEnrichment(row, info)
+	}
+	// The few distinct hosts and addresses of a window, each cleaned / compared
+	// once.
+	cleaned := map[string]string{}
+	ipMatches := map[string]bool{}
+	filtersPayload := p.RuleID > 0 || p.Path != "" || p.UA != ""
+
+	err := e.history.scanWAFEvents(res.FromUnix, res.ToUnix, scope, func(ev *wafRow) {
+		// All filters apply BEFORE the aggregation, so totals and every top-N
+		// list reflect them: that is what makes them useful for false-positive
+		// hunting ("everything rule X did to visitors from country Y"). The
+		// ones on columns come first: a row they drop costs no parsing.
 		rule := strings.TrimSpace(ev.Reason)
-		ruleBase := rule
-		if i := strings.IndexByte(ruleBase, ':'); i >= 0 {
-			ruleBase = ruleBase[:i]
-		}
 		if rule == "" {
 			rule = "WAF_UNKNOWN"
-			ruleBase = "WAF_UNKNOWN"
 		}
-		var method, uri, ua, referer, contentType, action string
-		var wafRuleID int
-		var alsoIDs []int
+		ruleBase, _, _ := strings.Cut(rule, ":")
+		if p.Rule != "" && p.RuleID == 0 &&
+			!strings.Contains(strings.ToLower(rule), p.Rule) &&
+			!strings.Contains(strings.ToLower(ruleBase), p.Rule) {
+			return
+		}
+		host, ok := cleaned[ev.Host]
+		if !ok {
+			host = cleanHost(ev.Host)
+			cleaned[ev.Host] = host
+		}
+		if p.Host != "" && !strings.EqualFold(host, p.Host) {
+			return
+		}
+		if p.IP != "" {
+			match, ok := ipMatches[ev.IP]
+			if !ok {
+				match = sameIP(ev.IP, p.IP)
+				ipMatches[ev.IP] = match
+			}
+			if !match {
+				return
+			}
+		}
+
+		// The whole payload only for a row that is returned or a filter that
+		// looks into it; the country, which every event is counted under, is
+		// read without parsing (payloadCountry).
+		var pl wafPayload
+		full := filtersPayload || len(res.Rows) < p.Limit
+		row := wafEngineEvent{IP: ev.IP}
+		if full {
+			pl = parseWAFPayload(ev.Payload)
+			row.Country, row.CountryISO = pl.country()
+		} else {
+			row.Country, row.CountryISO = payloadCountry(ev.Payload)
+		}
+		uri, _ := pl.URI.(string)
+		ua, _ := pl.UA.(string)
+		wafRuleID := 0
+		if v, ok := pl.WAFRuleID.(float64); ok {
+			wafRuleID = int(v)
+		}
+		alsoIDs := payloadIntSlice(pl.AlsoRuleIDs)
 		alsoMatch := false
-		if ev.Payload != nil {
-			method, _ = ev.Payload["method"].(string)
-			uri, _ = ev.Payload["uri"].(string)
-			ua, _ = ev.Payload["ua"].(string)
-			referer, _ = ev.Payload["referer"].(string)
-			contentType, _ = ev.Payload["ct"].(string)
-			action, _ = ev.Payload["action"].(string)
-			if id, ok := ev.Payload["waf_rule_id"]; ok {
-				switch v := id.(type) {
-				case float64:
-					wafRuleID = int(v)
-				case int:
-					wafRuleID = v
-				}
+		if p.RuleID > 0 && wafRuleID != p.RuleID {
+			if !p.Also || !slices.Contains(alsoIDs, p.RuleID) {
+				return
 			}
-			alsoIDs = payloadIntSlice(ev.Payload["also_rule_ids"])
+			alsoMatch = true
 		}
-		if action = strings.TrimSpace(action); action == "" {
-			action = strings.TrimSpace(ev.Mode)
+		if p.Path != "" && !strings.Contains(strings.ToLower(uri), p.Path) {
+			return
 		}
-		if action == "" && ev.Type == "waf_observe" && ev.Status == http.StatusForbidden {
-			action = "block"
-		}
-		row := wafEngineEvent{
-			TsUnix:    ev.TsUnix,
-			EventType: ev.Type,
-			Host:      ev.Host,
-			IP:        ev.IP,
-			URI:       uri,
-			Method:    method,
-			Status:    ev.Status,
-			Reason:    rule,
-			Rule:      rule,
-			RuleBase:  ruleBase,
-			WAFRuleID: wafRuleID,
-			Action:    action,
-			Result:    "observed",
-		}
-		row.AlsoRuleIDs = alsoIDs
-		if scope == nil { // the operator's policy is not the site owner's to see
-			row.SiteModes = payloadSiteModes(ev.Payload["site_modes"])
-		}
-		if ev.Type == "waf_trigger" {
-			if mode := strings.TrimSpace(ev.Mode); mode != "" {
-				row.Result = mode + "_triggered"
-			} else {
-				row.Result = "triggered"
-			}
-		} else if ev.Status == http.StatusForbidden {
-			row.Result = "blocked"
-		}
-		if ev.Payload != nil {
-			if c, ok := ev.Payload["country"].(string); ok && strings.TrimSpace(c) != "" {
-				row.Country = c
-			}
-			if c, ok := ev.Payload["country_iso"].(string); ok && strings.TrimSpace(c) != "" {
-				row.CountryISO = strings.ToUpper(strings.TrimSpace(c))
-			}
-			if n, ok := ev.Payload["asn_name"].(string); ok && strings.TrimSpace(n) != "" {
-				row.ASNName = n
-			}
-			if av, ok := ev.Payload["asn"]; ok {
-				switch v := av.(type) {
-				case float64:
-					row.ASN = uint(v)
-				case int:
-					row.ASN = uint(v)
-				case uint:
-					row.ASN = v
-				}
-			}
-		}
-		if needCountry && (row.Country == "" || row.CountryISO == "" || row.ASN == 0 || row.ASNName == "") {
-			if info, ok := enrichCache[row.IP]; ok {
-				mergeWAFEnrichment(&row, info)
-			} else if row.IP != "" && e.enr != nil {
-				// LookupGeoFast, NOT Lookup: this per-row branch reads only
-				// Country/ASN/ASNName (mmdb, microseconds) and discards PTR, but
-				// Lookup() does a blocking reverse-DNS (up to dnsTimeout=1s) per
-				// distinct IP. Over a busy window that is hundreds of 1s rDNS
-				// calls — the reason /api/v1/waf/engine/summary?enrich=1 timed out
-				// (>60s) while the PTR-free CLI overview returned in ~1.5s. The
-				// country filter and enriched rows come purely from the mmdb, so
-				// the fast path is behaviour-identical here. (top_ips still uses
-				// Lookup in toSortedTopIPs, where PTR IS shown and is bounded to N.)
-				r := e.enr.LookupGeoFast(row.IP)
-				info := wafEngineEvent{Country: r.Country, CountryISO: r.CountryISO, ASN: r.ASN, ASNName: r.ASNName}
-				enrichCache[row.IP] = info
-				mergeWAFEnrichment(&row, info)
-			}
-		}
-		if len(countryFilter) > 0 {
-			_, nameMatch := countryFilter[strings.ToUpper(strings.TrimSpace(row.Country))]
-			_, isoMatch := countryFilter[strings.ToUpper(strings.TrimSpace(row.CountryISO))]
-			if !nameMatch && !isoMatch {
-				continue
-			}
-		}
-		if ruleFilter != "" {
-			if numericRuleFilter && wafRuleID != ruleIDFilter {
-				if !includeAlso || !slices.Contains(alsoIDs, ruleIDFilter) {
-					continue
-				}
-				alsoMatch = true
-			}
-			if !numericRuleFilter &&
-				!strings.Contains(strings.ToLower(rule), ruleFilter) &&
-				!strings.Contains(strings.ToLower(ruleBase), ruleFilter) {
-				continue
-			}
-		}
-		if ipFilter != "" && !sameIP(row.IP, ipFilter) {
-			continue
-		}
-		if hostFilter != "" && !strings.EqualFold(cleanHost(row.Host), hostFilter) {
-			continue
-		}
-		if pathFilter != "" && !strings.Contains(strings.ToLower(row.URI), pathFilter) {
-			continue
-		}
-		if uaFilter != "" {
+		if p.UA != "" {
 			filterUA := ua
 			if len(filterUA) > accessMaxUA {
 				filterUA = filterUA[:accessMaxUA]
 			}
-			if !strings.Contains(strings.ToLower(filterUA), uaFilter) {
-				continue
+			if !strings.Contains(strings.ToLower(filterUA), p.UA) {
+				return
 			}
+		}
+		if full {
+			if v, ok := pl.ASN.(float64); ok {
+				row.ASN = uint(v)
+			}
+			row.ASNName, _ = pl.ASNName.(string)
+			row.ASNName = nonBlank(row.ASNName)
+		}
+		if row.Country == "" || row.CountryISO == "" || full && (row.ASN == 0 || row.ASNName == "") {
+			enrich(&row)
+		}
+		if len(p.Countries) > 0 &&
+			!slices.Contains(p.Countries, strings.ToUpper(strings.TrimSpace(row.Country))) &&
+			!slices.Contains(p.Countries, strings.ToUpper(strings.TrimSpace(row.CountryISO))) {
+			return
 		}
 
 		res.TotalEvents++
 		if alsoMatch {
 			res.AlsoMatches++
 		}
-		// Counted after the filters so a filtered summary's blocked count
-		// matches the events it actually covers.
-		blocked := ev.Status == http.StatusForbidden || strings.EqualFold(ev.Mode, "block")
+		blocked := wafRowBlocked(ev.Mode, ev.Status)
 		if blocked {
 			res.BlockedEvents++
 		}
-		if bi := int((ev.TsUnix - res.FromUnix) / 3600); bi >= 0 && len(hist) > 0 {
-			// An event at exactly ToUnix computes to index==len; it belongs
-			// to the last bucket.
-			if bi >= len(hist) {
-				bi = len(hist) - 1
-			}
-			hist[bi].Count++
-			if blocked {
-				hist[bi].Blocked++
-			}
+		// An event at exactly ToUnix computes to index==len; it belongs to the
+		// last bucket.
+		bucket := &res.Histogram[min(int((ev.TsUnix-res.FromUnix)/3600), len(res.Histogram)-1)]
+		bucket.Count++
+		if blocked {
+			bucket.Blocked++
 		}
-		if h := cleanHost(row.Host); h != "" {
-			hosts[h] = struct{}{}
-			hostCount[h]++
+		if host != "" {
+			hostCount[host]++
 		}
-		if ip := strings.TrimSpace(row.IP); ip != "" {
-			ips[ip] = struct{}{}
+		if ip := strings.TrimSpace(ev.IP); ip != "" {
 			ipCount[ip]++
 		}
 		ruleCount[rule]++
@@ -388,25 +387,51 @@ func (e *Engine) handleWAFEngineSummary(w http.ResponseWriter, r *http.Request) 
 			countryCount[c]++
 		}
 
-		if len(rows) < limit {
-			row.UA = boundStr(ua, accessMaxUA)
-			row.Referer = boundStr(redactForensicQuery(referer), accessMaxRef)
-			row.ContentType = boundStr(contentType, accessMaxUA)
-			rows = append(rows, row)
+		if len(res.Rows) >= p.Limit {
+			return
 		}
+		row.TsUnix, row.EventType, row.Host, row.Status = ev.TsUnix, ev.Type, ev.Host, ev.Status
+		row.Reason, row.Rule, row.RuleBase = rule, rule, ruleBase
+		row.URI, row.WAFRuleID, row.AlsoRuleIDs = uri, wafRuleID, alsoIDs
+		row.Method, _ = pl.Method.(string)
+		action, _ := pl.Action.(string)
+		if row.Action = strings.TrimSpace(action); row.Action == "" {
+			row.Action = strings.TrimSpace(ev.Mode)
+		}
+		if row.Action == "" && ev.Type == "waf_observe" && ev.Status == http.StatusForbidden {
+			row.Action = "block"
+		}
+		if scope == nil { // the operator's policy is not the site owner's to see
+			row.SiteModes = payloadSiteModes(pl.SiteModes)
+		}
+		row.Result = "observed"
+		if ev.Type == "waf_trigger" {
+			row.Result = "triggered"
+			if mode := strings.TrimSpace(ev.Mode); mode != "" {
+				row.Result = mode + "_triggered"
+			}
+		} else if ev.Status == http.StatusForbidden {
+			row.Result = "blocked"
+		}
+		referer, _ := pl.Referer.(string)
+		contentType, _ := pl.ContentType.(string)
+		row.UA = boundStr(ua, accessMaxUA)
+		row.Referer = boundStr(redactForensicQuery(referer), accessMaxRef)
+		row.ContentType = boundStr(contentType, accessMaxUA)
+		res.Rows = append(res.Rows, row)
+	})
+	if err != nil {
+		return res, err
 	}
 
-	res.UniqueHosts = len(hosts)
-	res.UniqueIPs = len(ips)
-	res.TopRules = toSortedTop(ruleCount, topN)
-	res.TopRuleBases = toSortedTop(ruleBaseCount, topN)
-	res.TopHosts = toSortedTop(hostCount, topN)
-	res.TopIPs = toSortedTopIPs(ipCount, topN, enrichEnabled, e)
-	res.TopCountries = toSortedTop(countryCount, topN)
-	res.Histogram = hist
-	res.Rows = rows
-
-	writeJSON(w, http.StatusOK, res)
+	res.UniqueHosts = len(hostCount)
+	res.UniqueIPs = len(ipCount)
+	res.TopRules = toSortedTop(ruleCount, p.TopN)
+	res.TopRuleBases = toSortedTop(ruleBaseCount, p.TopN)
+	res.TopHosts = toSortedTop(hostCount, p.TopN)
+	res.TopIPs = toSortedTopIPs(ipCount, p.TopN, p.Enrich, e)
+	res.TopCountries = toSortedTop(countryCount, p.TopN)
+	return res, nil
 }
 
 // payloadIntSlice reads an int list from a history payload: []int in memory,

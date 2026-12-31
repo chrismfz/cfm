@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **An open cfm-admin page costs the daemon far less.** One Dashboard tab kept `cfm` at 26-32 % of a core on a busy node, because its "WAF hits (24h)" card had every WAF event of the
+  day read and parsed every 10 seconds. The card's two numbers are now counted by a request of their own (`/api/v1/waf/engine/counts`), every 30 seconds. Over 120,000 WAF events a day
+  one such request took 2.1 s of CPU and 480 MB of memory traffic; it takes 0.22 s and next to none.
+- **A page in a background tab asks for nothing.** Auto-refresh pauses while the tab is hidden and refreshes at once when it is shown again, on every page that refreshes by itself.
+- **The WAF log and `cfm webtop waf` answer about four times faster, and pages opened together share one answer.** Identical requests within 5 seconds (10 for the Dashboard's counts) get the
+  same one, so the newest hit can be that old. An answer is shared only between users who see the same vhosts. A site owner's request reads only their own vhosts' events: 5 ms where it took
+  1.5 s. Fifteen site owners at once: 0.13 s of CPU, was 32 s.
+- **The WebDetector page of a site owner costs its own vhosts, not the node's** (`webdet/top-short`, `webdet/vhosts`), and the operator's walks the addresses of the window once
+  for its two lists, not twice.
+
+### Fixed
+- **Reading the history no longer holds up its writes.** While a long read ran (the WAF log, the event history, the hit rates), each new event waited for it, and so did what had
+  reported it. Reads now have connections of their own; the hourly cleanup waits for them without stopping the writes.
 
 ## 2026.12.31
 
