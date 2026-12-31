@@ -78,7 +78,7 @@ check(n <= 17, "bounded: the headline and at most 16 others (got " .. n .. ")")
 do
   local f = assert(io.open("configs/lua/cfm.lua", "r"))
   local src = f:read("*a"); f:close()
-  check(src:find("((_bridge_cfg.waf_test_ips or {})[ip]\n                                or waf.should_push(SH, ip, reason, waf_action, waf_rule_id))", 1, true) ~= nil,
+  check(src:find("((_bridge_cfg.waf_test_ips or {})[ip]\n                                or waf.should_push(SH, ip, reason, waf_action, waf_rule_id,\n                                                       waf.site_own and waf.site_own(waf_action, waf_rule_id, waf_hits)))", 1, true) ~= nil,
         "cfm.lua: a test address skips the push cooldown, nobody else does")
   check(src:find('if waf_ran and waf.test_verdict and (_bridge_cfg.waf_test_ips or {})[ip] then\n      ngx.header["X-CFM-WAF"] = waf.test_verdict(hit, waf_rule_id, waf_action, waf_hits)', 1, true) ~= nil,
         "cfm.lua: X-CFM-WAF only for a test address, after the WAF ran")

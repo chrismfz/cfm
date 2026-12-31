@@ -46,6 +46,7 @@ export function chips(row, ctx = {}) {
   }
   if (ctx.suspicious && ctx.suspicious.has(host)) add("suspicious", "suspicious", "warn", 40);
   if (row.waf_enabled === false) add("waf-off", "WAF off", "danger", 30);
+  if (row.waf_only_logs) add("waf-logs", "WAF only logs", "warn", 20);
   if (row.challenge_enabled === false) add("challenge-excluded", "challenge excluded", "", 10);
   if (row.site_cache_micro) add("cache", "micro cache", "info");
   else if (row.site_cache_static) add("cache", "cache", "ok");

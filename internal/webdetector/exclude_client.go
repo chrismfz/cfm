@@ -123,6 +123,9 @@ func (e excludeEntry) stored() excludeEntry {
 	if e.forSomeClients() {
 		e.Type = clientExcludePrefix + e.Type
 	}
+	if e.Mode != "" {
+		e.Type = modeExcludePrefix + e.Type
+	}
 	return e
 }
 
@@ -131,7 +134,16 @@ func (e excludeEntry) stored() excludeEntry {
 // wrote (never by the API), or one that clientExcludeProblem refuses. An id
 // this build has no rule for (a removed one) is taken out first, so the entry
 // keeps its other rules; with none left it is refused, never the whole WAF off.
+// An entry with a mode likewise: its type says so, or it is no entry.
 func (e excludeEntry) loaded() (excludeEntry, bool) {
+	typ, moded := strings.CutPrefix(e.Type, modeExcludePrefix)
+	if moded != (e.Mode != "") {
+		return e, false
+	}
+	e.Type = typ
+	if err := siteModeProblem(e); err != nil {
+		return e, false
+	}
 	typ, marked := strings.CutPrefix(e.Type, clientExcludePrefix)
 	if !marked && !e.forSomeClients() {
 		return e, true

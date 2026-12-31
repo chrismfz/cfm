@@ -52,3 +52,9 @@ test("the switch position is the row's enabled flag for every kind", () => {
     assert.equal(state(row, k).on, enabled(row, k), k);
   }
 });
+
+test("a WAF that only logs is neither off nor for this switch to change", () => {
+  const s = state({ ...PLAIN, waf_only_logs: true }, "waf");
+  assert.deepEqual([s.word, s.tone, s.locked, s.on], ["Only logs", "warn", true, true]);
+  assert.equal(state({ ...PLAIN, waf_only_logs: true }, "challenge").word, "On");
+});

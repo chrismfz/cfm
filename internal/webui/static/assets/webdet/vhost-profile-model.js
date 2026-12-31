@@ -15,7 +15,7 @@
 import { CLASS_ORDER, BOT_CLASSES, OTHER_KEY, classMap, share } from "./traffic-model.js";
 import { describeMatch, describeAction } from "./rules-model.js";
 import { TELLS } from "./anomaly-model.js";
-import { excludeClients } from "./excludes-model.js";
+import { excludeClients, siteModeDoes } from "./excludes-model.js";
 
 export const PROFILE_SCHEMA = "webdet.vhost_profile.v1";
 
@@ -136,12 +136,17 @@ export function wafTile(p) {
     return out;
   }
   out.pills.push(pill("On", "ok"));
-  const ruleScoped = ex.filter((e) => arr(e.rule_ids).length > 0);
-  const whole = ex.filter((e) => arr(e.rule_ids).length === 0);
-  if (ex.length) out.pills.push(pill(`${ex.length} exclude${ex.length === 1 ? "" : "s"}`, "warn"));
+  // An entry with a mode switches nothing off: its rules do another thing there.
+  const moded = ex.filter((e) => str(e.mode));
+  const off = ex.filter((e) => !str(e.mode));
+  const ruleScoped = off.filter((e) => arr(e.rule_ids).length > 0);
+  const whole = off.filter((e) => arr(e.rule_ids).length === 0);
+  if (moded.some((e) => e.type === "host" && arr(e.rule_ids).length === 0)) out.pills.push(pill("Only logs", "warn"));
+  if (off.length) out.pills.push(pill(`${off.length} exclude${off.length === 1 ? "" : "s"}`, "warn"));
   const parts = [];
   if (ruleScoped.length) parts.push(`${ruleScoped.length} rule-scoped`);
   if (whole.length) parts.push(`${whole.length} whole-WAF on a path`);
+  if (moded.length) parts.push(`${moded.length} with another mode`);
   out.why = parts.length ? `${parts.join(", ")}. See What applies.` : "No exclude applies to this host.";
   out.inherited = ex.some((e) => e.type === "host" && str(e.value) !== host);
   return out;
@@ -306,7 +311,8 @@ export function excludeRows(p) {
     kind,
     type: str(e.type),
     value: str(e.value),
-    rules: arr(e.rule_ids).length ? `rules ${arr(e.rule_ids).join(", ")}` : (kind === "WAF" ? "whole WAF" : "challenge"),
+    rules: (arr(e.rule_ids).length ? `rules ${arr(e.rule_ids).join(", ")}` : (kind === "WAF" ? "whole WAF" : "challenge"))
+      + (kind === "WAF" && e.mode ? `: ${siteModeDoes(e)}` : ""),
     scope: (arr(e.scope_hosts).length ? arr(e.scope_hosts).join(", ") : "every vhost")
       + (excludeClients(e) ? `, only ${excludeClients(e)}` : ""),
     exact: e.type === "host" && str(e.value) === host,

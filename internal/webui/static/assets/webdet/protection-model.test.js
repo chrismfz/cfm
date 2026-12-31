@@ -82,6 +82,16 @@ test("tier and its tone", () => {
   assert.equal(M.tierTone("logonly"), "");
 });
 
+test("the operator can have the rule only log there instead", () => {
+  const o = M.excludeOffer(row({ host: "Shop.Example.gr" }), { watch: true });
+  const q = new URLSearchParams(o.url.split("?")[1]);
+  assert.deepEqual([q.get("type"), q.get("mode"), q.get("scope_hosts"), q.get("value"), q.get("rule_ids")],
+    ["mode-path", "logonly", "shop.example.gr", o.path, String(o.ruleID)]);
+  assert.match(o.confirm, /only logs/);
+  assert.equal(M.excludeOffer(row({}), { watch: true, scoped: true }), null);
+  assert.equal(M.excludeOffer(row({ action: "logonly" }), { watch: true }), null);
+});
+
 test("excludeOffer is the narrowest exclude: this path, this rule, this vhost", () => {
   const o = M.excludeOffer(row({ host: "Shop.Example.gr" }));
   assert.equal(o.url, "v1/waf/exclude/add?type=path&value=%2Fwp-admin%2Fadmin-ajax.php&rule_ids=402&scope_hosts=shop.example.gr");

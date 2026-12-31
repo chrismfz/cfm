@@ -319,7 +319,7 @@ end
 -- ─────────────────────────────────────────────────────────────────────────────
 
 -- ctx: uri, args, method, raw_uri, host, ip, peer, cookie, headers, body (as much as cfm.lua holds),
--- body_unread, no_body_length, body_facts_line; skip_rule_ids: { [<id>] = true }, the vhost's excludes;
+-- body_unread, no_body_length, body_facts_line; skip_rule_ids: the vhost's excludes and modes, as cfm_waf_excluded.lua has them;
 -- critical_only: the site's owner switched its WAF off, and only the kept families count (cfm_waf_excluded.lua);
 -- after_challenge, after_high_risk: what becomes of a challenge of a client who has solved one.
 --
@@ -409,6 +409,35 @@ function _M.also_rule_ids(hits, headline_id)
   return out
 end
 
+-- The hits whose rule does another thing on this site than elsewhere, "<rule>:<what it would have done>" ("none": nothing,
+-- or it does not say); nil: there is none. The headline's stands first: the daemon goes by it, and keeps what is only the
+-- site's from the address and from its firewall (waf_site_mode.go).
+function _M.site_modes(hits, headline_id)
+  local out
+  for _, h in ipairs(type(hits) == "table" and hits or {}) do
+    if h.was then
+      out = out or {}
+      local s = tostring(h.waf_rule_id) .. ":" .. h.was
+      if h.waf_rule_id == headline_id then
+        table.insert(out, 1, s)
+        out[ALSO_RULE_IDS_MAX + 1] = nil
+      elseif #out < ALSO_RULE_IDS_MAX then
+        out[#out + 1] = s
+      end
+    end
+  end
+  return out
+end
+
+-- The headline does what it does only because the site says so (waf_site_mode.go siteModeOwn): cfm.lua answers this
+-- request, nothing that counts refusals hears of it, and no push of another site's waits for it.
+function _M.site_own(action, id, hits)
+  for _, h in ipairs(type(hits) == "table" and hits or {}) do
+    if h.waf_rule_id == id then return h.was ~= nil and h.was ~= action end
+  end
+  return false
+end
+
 -- The verdict a WAF test address ([webdetector] WAF_TEST_IPS) is told in its
 -- X-CFM-WAF response header: "none" when nothing matched, else the headline
 -- "<rule id>:<action>" first, then every other matched rule's, at most
@@ -433,7 +462,7 @@ function _M.test_verdict(hit, headline_id, action, hits)
   return table.concat(out, ",")
 end
 
-function _M.should_push(shdict, ip, reason, action, rule_id)
+function _M.should_push(shdict, ip, reason, action, rule_id, site_own)
   if not shdict or not ip or ip == "" then return true end
   -- Dedup on (ip, reason FAMILY, action tier).
   --   * FAMILY (the part before the first ":", the same identity
@@ -485,6 +514,8 @@ function _M.should_push(shdict, ip, reason, action, rule_id)
   if action == "block" and rid and rid > 0 then
     key_reason = key_reason .. "#" .. rid
   end
+  -- What a rule does for one site only leaves no decision and no ban: its push must not stand for one that does.
+  if site_own then key_reason = key_reason .. "#site" end
   local k  = "wafpush|" .. key_reason .. "|" .. (action or "na") .. "|" .. ip
   local win = (action == "logonly" and PUSH_COOLDOWN_FAMILY[fam]) or CFG.push_cooldown_sec
   local ok = shdict:add(k, 1, win)

@@ -54,6 +54,8 @@ export function state(row, kind) {
   switch (kind) {
     case "challenge":
     case "waf":
+      // All rules only log there (an exception with a mode): the switch would drop that.
+      if (on && kind === "waf" && row.waf_only_logs) return { on, word: "Only logs", caption: "see Exceptions", tone: "warn", locked: true };
       if (on) return { on, word: "On", caption: "", tone: "ok", locked: false };
       return { on, word: "Off", caption: canToggle ? "excluded here" : (by || "excluded by a pattern"), tone: "danger", locked: !canToggle };
     case "http3":

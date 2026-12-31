@@ -131,6 +131,9 @@ do
           "armed 10018 push is not masked by the 10019 window")
     check(waf.should_push(sh, "198.51.100.9", "WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:LOSTPASSWORD", "block", 10018) == false,
           "a second 10018 push in the window is deduped")
+    check(waf.should_push(sh, "198.51.100.10", "WAF_RCE:A", "challenge_v2", 322, true) == true
+          and waf.should_push(sh, "198.51.100.10", "WAF_RCE:A", "challenge_v2", 322, true) == false
+          and waf.should_push(sh, "198.51.100.10", "WAF_RCE:A", "challenge_v2", 322, false) == true, "a site's own push does not stand for another site's")
     check(waf.should_push(sh, "198.51.100.9", "WAF_XSS:A", "challenge", 302) == true, "challenge push")
     check(waf.should_push(sh, "198.51.100.9", "WAF_XSS:B", "challenge", 303) == false,
           "lower tiers stay family-keyed (rule id ignored)")
