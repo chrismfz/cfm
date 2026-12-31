@@ -28,6 +28,7 @@
 --             real_ip       function() -> ip        (rpc error-log ctx fallback)
 --             log_route     function(level, msg)    (rpc error log)
 --             on_token_403  function() -> token|nil (throttled refresh on 401/403)
+--             edge          cfm_ask, or nil: cfm-edge asks instead, or is compared, as the host's $cfm_ask_mode has it
 --             token_path    string   (for the token-missing log line)
 --             token_err     function() -> err|nil   (for the token-missing log line)
 
@@ -241,6 +242,12 @@ function Client:breaker_should_skip(kind)
   -- unskipped: they are best-effort and several run off the request path.
   -- Tripping/clearing remains decision-only — see breaker_note.
   if kind ~= "decision" and kind ~= "fppolicy" then return false end
+  -- NATIVE: where cfm-edge asks (get), the failures are its to count
+  local e = self.h.edge
+  if e and kind == "fppolicy" then
+    local ok, open = pcall(e.open)
+    if ok and open then return true end
+  end
   local SH = self.sh
   if not SH then return false end
   local until_ts = SH:get(BRK_UNTIL)
@@ -458,6 +465,14 @@ end
 
 function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain)
   local cfg = self.cfg
+  -- NATIVE: all of this function moves into cfm-edge (`cfm_ask`, its NATIVE-FLOW.md, step 3; edge-native/README.md "In flight"): the
+  -- question, the copies of its answers, the breaker. Where the host's $cfm_ask_mode is "on" it answers here already.
+  local e = self.h.edge
+  if e then
+    local d, why = e.get()
+    if d then return d end
+    if d == false then return self:fail(why) end
+  end
   local SH = self.sh
   local key = self:cache_key(ip, host, method, scheme, uri, qs, scope, plain)
 
@@ -567,10 +582,11 @@ function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain
   end
 
   -- Only cache clean allows (no rule action = no challenge/block/throttle pending)
-  if SH and obj.ip_action == "allow" and obj.vhost_action == "allow"
-     and not obj.rule_action then
+  local keep = obj.ip_action == "allow" and obj.vhost_action == "allow" and not obj.rule_action
+  if SH and keep then
     SH:set(key, body, cfg.decision_cache_ttl_ms / 1000)
   end
+  if e then pcall(e.compare, path, body, keep) end
   return obj
 end
 
