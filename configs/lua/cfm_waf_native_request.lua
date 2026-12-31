@@ -186,9 +186,8 @@ local function tell(ctx)
   local body, headers = not no_body and ctx.body or "", ctx.headers or {}
   give(inp.body, body)
   -- The engine reads the query by the larger of this and 8 KB. A request with neither a body nor a type of one
-  -- (nearly every GET) keeps to the 8 KB: more of a query was never tried out on visitors, and cfm-edge tells
-  -- itself the same (cfm_waf_told_v1).
-  local bare = body == "" and not headers["content-type"] and not headers["Content-Type"]
+  -- (nearly every GET) keeps to the 8 KB, and cfm-edge tells itself the same (cfm_waf_told_v1); an empty type is none.
+  local bare = body == "" and util.header_string(headers["content-type"] or headers["Content-Type"]) == ""
   inp.body_budget = math.min(bare and util.no_body_budget() or util.body_budget(headers), 1e9)
   -- 2: it was not read; 4: nobody said its length and it was not read
   inp.body_flags = (ctx.body_unread == true and 2 or 0) + (ctx.no_body_length == true and 4 or 0)

@@ -97,6 +97,26 @@ do
     "live CFG still exposes max_scan_len = 2048 fallback")
 end
 
+-- ── Test 5a: each type has its own number (the shipped ones are all the same) ──
+-- And what docs/waf.md says of a node's own table: it replaces the shipped one, and a type that it lacks gets `other`.
+do
+  local fresh = dofile("configs/lua/cfm_waf_util.lua")
+  local function all(table_, want, label)
+    fresh.init({ max_scan_len = 2048, body_scan_budget = table_ })
+    for ct, n in pairs({
+      ["application/x-www-form-urlencoded; charset=utf-8"] = want[1], ["application/json"] = want[2], ["application/vnd.api+json"] = want[2],
+      ["multipart/form-data; boundary=x"] = want[3], ["text/xml"] = want[4], ["application/soap+xml"] = want[4], ["text/plain"] = want[5], [""] = want[5],
+    }) do
+      local got = fresh.body_budget({ ["content-type"] = ct })
+      check(got == n, label .. ": " .. ct .. " gets " .. tostring(got) .. ", want " .. n)
+    end
+    check(fresh.no_body_budget() == 2048, label .. ": a request without a body goes by max_scan_len")
+  end
+  all({ urlencoded = 11, json = 12, multipart = 13, xml = 14, other = 15 }, { 11, 12, 13, 14, 15 }, "five numbers")
+  all({ urlencoded = 8192, json = 32768, multipart = 16384, xml = 16384, other = 2048 }, { 8192, 32768, 16384, 16384, 2048 }, "the old numbers")
+  all({ urlencoded = 8192, other = 32768 }, { 8192, 32768, 32768, 32768, 32768 }, "forms alone")
+end
+
 -- ── Test 5b: defensive config — malformed body_scan_budget must never crash ──
 -- A user override (cfm_waf_config.lua) can replace any CFG entry. body_budget
 -- runs on every body-aware request, so a bad override must fall back rather
@@ -142,7 +162,7 @@ do
   -- a request with neither a body nor a type of one is told of as before; with either it is read to 32 KB
   for _, c in ipairs({
     { 2048, "GET", {}, nil }, { 2048, "GET", {}, "" }, { 2048, "POST", {}, "" }, { 32768, "POST", {}, "a=1" },
-    { 32768, "GET", { ["content-type"] = "application/json" }, nil },
+    { 32768, "GET", { ["content-type"] = "application/json" }, nil }, { 2048, "GET", { ["content-type"] = "" }, nil },
   }) do
     told = nil
     waf.check({ uri = "/", args = string.rep("x=1&", 2500), method = c[2], ip = "1.2.3.4", headers = c[3], body = c[4] })
@@ -155,7 +175,7 @@ end
 -- largest per-Content-Type budget, or that budget is unreachable ──────────────
 -- cfm.lua reads at most `waf_body_max_len` body bytes and hands them to the WAF,
 -- which then applies `body_scan_budget[ct]`. If the reader cap is smaller than
--- the biggest budget (json = 32768), a JSON/multipart/xml payload past the cap
+-- the biggest budget (32768), a payload past the cap
 -- escapes every body-aware rule regardless of the budget. Assert the invariant
 -- against the LIVE budgets (via util.body_budget) and the actual default in
 -- cfm_cfg.lua (which cfm.lua loads and reads as CFG.waf_body_max_len).
@@ -172,7 +192,7 @@ do
     if type(b) == "number" and b > max_budget then max_budget = b end
   end
   check(max_budget == 32768,
-    "max body_scan_budget expected 32768 (json); got " .. tostring(max_budget) ..
+    "max body_scan_budget expected 32768; got " .. tostring(max_budget) ..
     " — if a budget was raised, raise cfm.lua waf_body_max_len to match")
 
   -- The default now lives in cfm_cfg.lua (the request-invariant CFG slice that

@@ -3263,8 +3263,20 @@ The rules on the query together with the body (in cfm-edge's engine) read a norm
 | `other`      | `32768` | Everything else (incl. unset / unknown / `text/plain`) |
 
 **32 KB for every type** since the release after 2026-12-31; before it a form was read to 8 KB, multipart and XML to 16, everything else to 2.
-A request with neither a body nor a `Content-Type` (nearly every GET) is told of with `max_scan_len`, as before, so its query is read to 8 KB. To
-go back on one node, or for one type, set the table with the old numbers in `cfm_waf_config.lua`; what the rules would then find further on is logged again (below).
+A request with neither a body nor a `Content-Type` (nearly every GET) is told of with `max_scan_len`, as before, so its query is read to 8 KB; next to a body, or with a
+type, the query is read to 32 KB too, which was logged before only where the body was a long one.
+
+**Another limit on one node** (`/etc/cfm/cfm_waf_config.lua`; what the rules would find further on is then logged, below). A table there **replaces the whole one above**: a type
+that it leaves out gets its `other`, and without an `other` 2 KB. So name all five, or the one and an `other` of 32768:
+
+```lua
+-- as it was before
+return { body_scan_budget = { urlencoded = 8192, json = 32768, multipart = 16384, xml = 16384, other = 2048 } }
+```
+```lua
+-- forms alone
+return { body_scan_budget = { urlencoded = 8192, other = 32768 } }
+```
 
 Every type the header names counts and the largest budget wins (since 2026-10-09), so a
 parameter naming another type (`application/json; x=multipart/form-data`) never shrinks it.
