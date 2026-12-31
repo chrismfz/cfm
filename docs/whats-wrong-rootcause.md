@@ -216,8 +216,7 @@ surface **only** when it is an operational problem, never routine.
 
 `whats_wrong` now carries an `edge_health` section (`evalEdgeHealth`), so the
 "edge and every daemon are up, but the ORIGIN is dropping requests" class is
-covered: origin premature-closes / gateway 5xx, cross-SNI 421 reuse, and
-origin-keepalive degradation. Since 2026-10-19 it also surfaces a CDN in
+covered: origin premature-closes / gateway 5xx and cross-SNI 421 reuse. Since 2026-10-19 it also surfaces a CDN in
 front of the edge caching CFM's challenge (Check F, `cdn-cached-challenge`). Thresholds stay in the endpoint (it owns the
 logs and the calibration); this layer only ranks an already-classified
 severity, and `ok`/`unknown` emit nothing. Design: `docs/edge-health.md`

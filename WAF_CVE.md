@@ -167,6 +167,7 @@ Every rule below ships at edge default **`block`**, except the tags that 10032 /
 | 10047 | `rule_cve_ppom_file_path` | CVE-2026-104801 | PPOM for WooCommerce < 34.0.11 | `ppom[fields][<field>][<id>][org]`, the name of an uploaded file, with a folder in it: the fix takes a plain file name (`FILE_PATH`) | logonly |
 | 10048 | `rule_cve_wp_batch_guest` | CVE-2026-63030 | WordPress core, as 10011 | A POST to `batch/v1`, by path or by `rest_route`, without a login cookie, a nonce (`X-WP-Nonce`, or `_wpnonce` in the query) or an `Authorization` header (`BATCH_GUEST`). It measures who sends one | logonly |
 | 10049 | `rule_cve_advancedpopupcreator` | CVE-2023-27032 | Advanced Popup Creator (`advancedpopupcreator`) for PrestaShop < 1.1.25 | In a request that names the module or its field `availablePopups`: that field with more than numbers and commas (`POPUPS`), or `referrer` with a double quote (`REFERRER`) | **block**, ban held |
+| 10050 | `rule_cve_supercheckout` | CVE-2023-44024 | One Page Checkout, Social Login & Mailchimp (`supercheckout`, KnowBand) for PrestaShop <= 8.0.3 | In a request for the method `updateCheckoutBehaviour`: `field_name` with a double quote or a backslash (`FIELD_NAME`) | **block**, ban held |
 
 Tests: what each matches in cfm-edge's `modules/cfm_waf/tests` (`requests.rs`, `heads.rs`, `cve_cfm.rs`); what
 becomes of a hit in its `judge.rs`, and how a body reaches the engine in
@@ -734,6 +735,8 @@ becomes of a hit in its `judge.rs`, and how a body reaches the engine in
   user, with a nonce; who else does is what the log is to show. WooCommerce's cart has a batch route of its own, which this is not.
 - **10049** (2026-12-31): from the code of 1.1.21 and what its script sends (`views/js/advancedpopup-front.js`: ids joined by a comma, the
   referrer encoded twice). The version to have is 1.2.7, which also mends CVE-2025-69633.
+- **10050** (2026-12-31): from the code of 6.0.5 and what its script sends (`views/js/front/supercheckout.js`: the `name` of the field the customer left, in brackets or not). The
+  module's other hole, an upload of any file (CVE-2023-45384), needs no rule of its own: 401 and 402 refuse PHP there. The version to have is 8.0.4 or later.
 
 ---
 

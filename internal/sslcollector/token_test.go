@@ -56,12 +56,9 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 	}
 	luaPath := filepath.Join(dir, "cfm_bridge_config.lua")
 
-	// clearance_refresh = true, origin keepalive off (the defaults)
+	// clearance_refresh = true (the default)
 	cfg := WebdetectorBridgeConfig{
 		ClearanceRefresh:     true,
-		OriginKeepalive:      false,
-		OriginKAIdleSec:      3,
-		OriginKAMaxReqs:      1000,
 		CookieLifeSec:        3600,
 		PostClearanceCadence: true,
 		FPPolicy:             true,
@@ -76,15 +73,6 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 	got := string(data)
 	if !strings.Contains(got, "clearance_refresh = true,") {
 		t.Fatalf("expected clearance_refresh = true, got: %q", got)
-	}
-	if !strings.Contains(got, "origin_keepalive = false,") {
-		t.Fatalf("expected origin_keepalive = false, got: %q", got)
-	}
-	if !strings.Contains(got, "origin_ka_idle_sec = 3,") {
-		t.Fatalf("expected origin_ka_idle_sec = 3, got: %q", got)
-	}
-	if !strings.Contains(got, "origin_ka_max_reqs = 1000,") {
-		t.Fatalf("expected origin_ka_max_reqs = 1000, got: %q", got)
 	}
 	if !strings.Contains(got, "cookie_life_sec = 3600,") {
 		t.Fatalf("expected cookie_life_sec = 3600, got: %q", got)
@@ -124,9 +112,6 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 	// flipped values (atomic overwrite)
 	cfg = WebdetectorBridgeConfig{
 		ClearanceRefresh:  false,
-		OriginKeepalive:   true,
-		OriginKAIdleSec:   2,
-		OriginKAMaxReqs:   500,
 		SiteCache:         true,
 		MicroCacheEnforce: true,
 	}
@@ -140,15 +125,6 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 	got = string(data)
 	if !strings.Contains(got, "clearance_refresh = false,") {
 		t.Fatalf("expected clearance_refresh = false, got: %q", got)
-	}
-	if !strings.Contains(got, "origin_keepalive = true,") {
-		t.Fatalf("expected origin_keepalive = true, got: %q", got)
-	}
-	if !strings.Contains(got, "origin_ka_idle_sec = 2,") {
-		t.Fatalf("expected origin_ka_idle_sec = 2, got: %q", got)
-	}
-	if !strings.Contains(got, "origin_ka_max_reqs = 500,") {
-		t.Fatalf("expected origin_ka_max_reqs = 500, got: %q", got)
 	}
 	// PostClearanceCadence left unset on the flipped cfg → renders false.
 	if !strings.Contains(got, "post_clearance_cadence = false,") {

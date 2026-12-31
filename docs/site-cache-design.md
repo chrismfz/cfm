@@ -492,7 +492,7 @@ from the header filter), any from 5 s to 24 h.
    never `headers_out`). A conf without `$cfm_edge_sc` keeps Step 2b out of
    micro (`mwhy=clearance`).
 2. **Origin keepalive — OPEN.** Caching sits in front of the origin whatever
-   the `ORIGIN_KEEPALIVE` pools; 443 `proxy_ssl_session_reuse off` is
+   the origin's kept connections; 443 `proxy_ssl_session_reuse off` is
    unaffected. HIT/MISS accounting with keepalive armed is not yet checked on
    a live edge.
 3. **`Vary: Cookie` — not built.** Only `Vary: *` or a `Vary` over 128 bytes

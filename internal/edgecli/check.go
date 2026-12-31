@@ -91,7 +91,7 @@ func fetchEdgeHealth(window int) ([]byte, error) {
 
 const checkUsage = `Usage: cfm edge check [--json] [--window N]
   The edge's health checks (the MCP edge_health tool, docs/edge-health.md):
-  engine version traps, origin 421 / premature-close storms, origin keepalive,
+  engine version traps, origin 421 / premature-close storms,
   a CDN caching the challenge, origin real IP, web DNAT order, a reload that
   did not take (old Lua, or a unit that cannot reload), whether the edge
   serves the daemon's certificates (TLS handshakes, no request), and whether

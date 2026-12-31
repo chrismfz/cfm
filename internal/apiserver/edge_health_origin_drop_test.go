@@ -7,11 +7,9 @@ package apiserver
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
 
 const dropTestNow int64 = 1789818900
@@ -37,7 +35,7 @@ func okLine(host string) string {
 }
 
 // stubDropScan wires the shared stubs for a Check E test: cfm-edge (no keepalive
-// trap), knob off, quiet error log, and the given access lines + scanned count.
+// trap) and the given access lines + scanned count.
 func stubDropScan(t *testing.T, scanned int, lines []string) {
 	t.Helper()
 	edgeHealthNow = func() int64 { return dropTestNow }
@@ -50,15 +48,6 @@ func stubDropScan(t *testing.T, scanned int, lines []string) {
 		}
 		return "/var/log/cfm-edge/access.log", scanned, nil
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/var/log/cfm-edge/error.log", 0, nil
-	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "cfm_bridge_config.lua")
-	if err := os.WriteFile(bridge, []byte("return {\n  origin_keepalive = false,\n}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	edgeHealthBridgeConfigPaths = []string{bridge}
 }
 
 // TestOriginDrop_IncidentShape reproduces the incident: ~0.07% of requests
@@ -345,154 +334,8 @@ func TestOriginDrop_ConnectFailureStillCounts(t *testing.T) {
 	}
 }
 
-// ── Check C recency ───────────────────────────────────────────────────────────
-// A fatal cfm_origin_ka tier is worker-lifetime, not per-request, so old
-// evidence must NOT be silently cleared — but it must also not sit as a
-// permanent `critical` for as long as it stays in the error-log tail, now that
-// Check C feeds whats_wrong. Fresh ⇒ critical; stale ⇒ warn, with the age and
-// the "still live if not reloaded" caveat spelled out.
-
-// errLineAt renders an edge error-log line stamped `age` before dropTestNow, in
-// the same LOCAL time nginx/cfm-edge write.
-func errLineAt(age int64, body string) string {
-	return time.Unix(dropTestNow-age, 0).Local().Format("2006/01/02 15:04:05") +
-		" [error] 123#123: " + body
-}
-
-func stubKATier(t *testing.T, errLines []string) {
-	t.Helper()
-	edgeHealthNow = func() int64 { return dropTestNow }
-	edgeHealthDetect = func(context.Context) (string, string, bool) {
-		return "cfm-edge", "cfm-edge/1.12.2", true
-	}
-	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/var/log/cfm-edge/access.log", 50_000, nil
-	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, fn func(string)) (string, int, error) {
-		for _, l := range errLines {
-			fn(l)
-		}
-		return "/var/log/cfm-edge/error.log", len(errLines), nil
-	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "cfm_bridge_config.lua")
-	if err := os.WriteFile(bridge, []byte("return {\n  origin_keepalive = true,\n}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	edgeHealthBridgeConfigPaths = []string{bridge}
-}
-
-func TestOriginKATier_FreshFatalIsCritical(t *testing.T) {
-	defer stubEdgeHealth(t)()
-	stubKATier(t, []string{errLineAt(120, "[cfm_origin_ka] ngx.balancer unavailable")})
-
-	rep := buildEdgeHealthReport(context.Background(), 50_000)
-	f := findFinding(t, rep, "origin-ka-tier")
-	if f["severity"] != "critical" {
-		t.Fatalf("severity = %v, want critical (2m old)", f["severity"])
-	}
-}
-
-func TestOriginKATier_StaleFatalDegradesToWarn(t *testing.T) {
-	defer stubEdgeHealth(t)()
-	stale := edgeHealthOriginKAFreshWindowSec + 3600 // 7h ago
-	stubKATier(t, []string{errLineAt(stale, "[cfm_origin_ka] ngx.balancer unavailable")})
-
-	rep := buildEdgeHealthReport(context.Background(), 50_000)
-	f := findFinding(t, rep, "origin-ka-tier")
-	if f["severity"] != "warn" {
-		t.Fatalf("severity = %v, want warn (stale evidence must not be a permanent critical)", f["severity"])
-	}
-	// ...but it must NOT read as resolved: the module loads once per worker.
-	s := f["summary"].(string)
-	if !strings.Contains(s, "still live") {
-		t.Errorf("stale summary must keep the still-live caveat, got %q", s)
-	}
-	ev := f["evidence"].(map[string]any)
-	ages, ok := ev["tier_age_sec"].(map[string]int64)
-	if !ok || ages["balancer_unavailable"] < stale {
-		t.Errorf("evidence should carry this tier's age: %v", ev)
-	}
-}
-
-// Recency is PER TIER: a fresh module_load_failed must not grade an old,
-// already-fixed balancer_unavailable as live — that would report both the wrong
-// severity and the wrong root cause.
-func TestOriginKATier_RecencyIsPerTier(t *testing.T) {
-	defer stubEdgeHealth(t)()
-	stale := edgeHealthOriginKAFreshWindowSec + 3600
-	stubKATier(t, []string{
-		errLineAt(stale, "[cfm_origin_ka] ngx.balancer unavailable"), // old, fixed
-		errLineAt(60, "cfm_origin_ka load failed"),                   // fresh
-	})
-
-	rep := buildEdgeHealthReport(context.Background(), 50_000)
-	f := findFinding(t, rep, "origin-ka-tier")
-	// balancer_unavailable matches first in the switch and is stale ⇒ warn,
-	// graded on ITS own newest line, not the fresh load-failure.
-	if f["severity"] != "warn" {
-		t.Fatalf("severity = %v, want warn (the reported tier is the stale one)", f["severity"])
-	}
-	ages := f["evidence"].(map[string]any)["tier_age_sec"].(map[string]int64)
-	if ages["balancer_unavailable"] < stale {
-		t.Errorf("balancer_unavailable should be aged at ~%ds, got %v", stale, ages)
-	}
-	if ages["module_load_failed"] > 120 {
-		t.Errorf("module_load_failed should be fresh, got %v", ages)
-	}
-}
-
-// Fail-safe: a fatal line without a parseable timestamp counts as fresh, never
-// silently downgraded — the same posture Checks B and E take.
-func TestOriginKATier_UnparseableTimestampFailsSafe(t *testing.T) {
-	defer stubEdgeHealth(t)()
-	stubKATier(t, []string{"no timestamp here [cfm_origin_ka] cfm_origin_ka load failed"})
-
-	rep := buildEdgeHealthReport(context.Background(), 50_000)
-	f := findFinding(t, rep, "origin-ka-tier")
-	if f["severity"] != "critical" {
-		t.Fatalf("severity = %v, want critical (unparseable ⇒ treat as live)", f["severity"])
-	}
-}
-
-// A FRESH degraded (non-fatal) tier is a warning.
-func TestOriginKATier_FreshDegradedIsWarn(t *testing.T) {
-	defer stubEdgeHealth(t)()
-	stubKATier(t, []string{errLineAt(300, "[cfm_origin_ka] keepalive-race retry is unavailable")})
-
-	rep := buildEdgeHealthReport(context.Background(), 50_000)
-	f := findFinding(t, rep, "origin-ka-tier")
-	if f["severity"] != "warn" {
-		t.Fatalf("severity = %v, want warn", f["severity"])
-	}
-}
-
-// ...but a STALE one must not sit in whats_wrong as a permanent warning until it
-// scrolls out of the error-log window (weeks on a quiet node). A degraded tier
-// is a capability gap the edge tolerates, so stale evidence leaves triage while
-// staying fully visible in this tool's summary and tiers map.
-func TestOriginKATier_StaleDegradedLeavesTriage(t *testing.T) {
-	defer stubEdgeHealth(t)()
-	stubKATier(t, []string{errLineAt(edgeHealthOriginKAFreshWindowSec+7200,
-		"[cfm_origin_ka] keepalive-race retry is unavailable")})
-
-	rep := buildEdgeHealthReport(context.Background(), 50_000)
-	f := findFinding(t, rep, "origin-ka-tier")
-	if f["severity"] != "ok" {
-		t.Fatalf("severity = %v, want ok", f["severity"])
-	}
-	s := f["summary"].(string)
-	if !strings.Contains(s, "stale evidence") {
-		t.Errorf("stale degraded summary must still name what it saw, got %q", s)
-	}
-	if tiers := f["evidence"].(map[string]any)["tiers"].(map[string]int); tiers["degraded_no_retry"] != 1 {
-		t.Errorf("tiers must still carry the evidence: %v", tiers)
-	}
-}
-
 // TestOriginDrop_RetriedRequestShapes covers the comma-joined per-attempt uht
-// list. cfm_origin_ka arms set_more_tries(1) on every POOLED port-80 origin
-// request, so `uht="-, -"` is the NORMAL failure shape there — matching only the
+// list: a request that nginx tried more than once — matching only the
 // single-valued `uht="-"` reported `ok` straight through an outage.
 func TestOriginDrop_RetriedRequestShapes(t *testing.T) {
 	// Both attempts failed ⇒ a drop.

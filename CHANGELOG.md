@@ -21,6 +21,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **Attacks on the checkout module `supercheckout` for PrestaShop up to 8.0.3 are refused** (WAF rule 10050, CVE-2023-44024): a 403, no ban. The checkout's own requests pass. Rule 341
+  also logs SQL that puts a statement of its own behind a `;` (`PREPARE`). Both run on the cfm-edge that is on the nodes already (engine 23 and later).
 - **Three new WAF rules that only log** (`docs/waf.md`, "A backdoor's cookie, a program uploaded"). 449: a cookie that carries PHP, a shell's command or
   the name of a PHP function, also in base64 or hex: a hit means that somebody expects a backdoor on that site. 450: a program uploaded that is no PHP (`.py`,
   `.so`, an ELF file under any name, a script by its first line). 451: such a script saved through a form's field, as a file manager does. None refuses
@@ -41,8 +43,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The WAF log and `cfm webtop waf` answer about four times faster, and pages opened together share one answer.** Identical requests within 5 seconds (10 for the Dashboard's counts) get the
   same one, so the newest hit can be that old. An answer is shared only between users who see the same vhosts. A site owner's request reads only their own vhosts' events: 5 ms where it took
   1.5 s. Fifteen site owners at once: 0.13 s of CPU, was 32 s.
+- **A reseller with most of a node's vhosts gets the WAF log and its counts at the cost of the operator's.** Their events were looked up site by site, which for so many costs more than
+  reading them all: with 95 % of the vhosts 0.69 s of CPU, now 0.52 s. A site owner with a few vhosts is served as before.
 - **The WebDetector page of a site owner sums the traffic of its own vhosts, not the node's** (`webdet/top-short`), the list of vhosts (`webdet/vhosts`) sums none, and the operator's page walks the addresses of the window once
   for its two lists, not twice.
+- **The edge's connections to the sites' own web server are cfm-edge's and nginx's, no Lua, and each serves one request**, on port 80 as on 443 before. Needs the cfm-edge released with this version; the packages ask for it.
 - **The web detector takes the node's own addresses from the list the rest of the daemon uses.** A machine of yours that no node should ban or challenge on its
   own belongs in `cfm.ignore` or on the fleet's ignore list (`docs/ignore-list.md`); check that yours are there, with their IPv6 addresses, before you upgrade.
 
@@ -50,6 +55,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A Site Cache preset no longer replaces a stored policy that this version cannot read** (after a downgrade), its cookie lists with it: it is refused, as turning a tier on is.
 - **Reading the history no longer holds up its writes.** While a long read ran (the WAF log, the event history, the hit rates), each new event waited for it, and with it a visitor
   who had just solved a challenge. Reads now have connections of their own; the hourly cleanup waits for them without stopping the writes.
+
+### Removed
+- **`ORIGIN_KEEPALIVE`, `ORIGIN_KEEPALIVE_IDLE_SEC` and `ORIGIN_KEEPALIVE_MAX_REQS`** in `detectors.conf`: no connection to a site is kept for the next request any more (`docs/proxy-performance.md`). A file that still has them is fine; they mean nothing. **On
+  an older CFM set `ORIGIN_KEEPALIVE = 0`.**
+- `edge_health`: the check `origin-ka-tier` and the fields `origin_keepalive_knob` / `origin_keepalive_source`.
 
 ## 2026.12.31
 

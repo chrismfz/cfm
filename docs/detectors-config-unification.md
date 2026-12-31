@@ -145,7 +145,6 @@ line. Per-node values are as audited in 2026-08 and have not been re-read since.
 | `[webdetector] IP40X_COMBO` | 120 (`:1422`) | 160 / 290 / 220 / 300 | **250** |
 | `[webdetector] IP40X_UNIQUE_PATHS` | 20 (`:1423`) | 20 / 35 / 25 / 40 | **30** |
 | `[webdetector] IP403_COUNT` | 150 (`:1395`) | 200 / 250 / 60 / 250 | **200** (orion 60 → overlay) |
-| `[webdetector] ORIGIN_KEEPALIVE` | 0 (`:1566`) | 1 on all 7 holders | **1** (see `docs/proxy-performance.md`) |
 | `[waf_security] BLOCK` | 6h (`:311`) | 7d on all 7 holders | **7d** |
 | `[cpanel] AUTHFAIL_IP` / `_USER` | 5 (`:1001-1002`) | 10 / 10 / 10 / 8 | **10** |
 | `[cpanel] ROOT_IP` | 3 (`:1003`) | 5 ×4 | **5** |
