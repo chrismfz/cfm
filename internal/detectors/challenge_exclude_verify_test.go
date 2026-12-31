@@ -130,6 +130,10 @@ func TestVerify_RealRuleFile(t *testing.T) {
 				if _, rule, ok := ce.Match(c.ip, "ex.com", ua, "as16509", "", rn); ok != c.want {
 					t.Errorf("[%s %s ua=%q] matched=%v rule=%q want match=%v", c.ip, rn, ua, ok, rule, c.want)
 				}
+				// the edge's serve-time matcher
+				if _, rule, ok := ce.MatchNoDNS(c.ip, "ex.com", ua, func() string { return "AS16509" }, nil, rn); ok != c.want {
+					t.Errorf("[%s %s ua=%q] MatchNoDNS matched=%v rule=%q want match=%v", c.ip, rn, ua, ok, rule, c.want)
+				}
 			}
 		}
 	}
