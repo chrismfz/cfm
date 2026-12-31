@@ -20,6 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **ManageWP and the exit1.dev uptime monitor are no longer challenged** (tickets 188782, 794934): their published addresses (90 and 4) are in the shipped
+  `webdetector_challenge_exclude.txt`. ManageWP syncs all the sites of an account from one address, which read as a scan (`CHALLENGE_UNIQHOSTS_IP`), and neither can solve
+  a challenge. The WAF and the bans still apply, and a vhost in lockdown still challenges them. A node whose `/etc/cfm/webdetector_challenge_exclude.txt` was edited
+  keeps its own file: copy sections 5c and 5d.
+
 ### Changed
 - **Asking the daemon for its decision on a request moves into cfm-edge** (its `NATIVE-FLOW.md`, step 3), with the copies of the answers and the breaker.
   Nothing changes yet: the edge's Lua asks, cfm-edge says whether it would have asked the same, and `edge_health` `native-ask` warns of a difference. For
