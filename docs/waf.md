@@ -3623,6 +3623,7 @@ cookie too, 341 each argument of the query. They stand behind most rules that bl
 | `WAF_OBJECT_FIELD:COOKIE_B64` | a cookie that is one in base64 |
 | `WAF_SQLI_SUBQUERY:TABLE` | `(select … from …` a table of users, options, customers or settings, or `information_schema` |
 | `WAF_SQLI_SUBQUERY:EXISTS`, `CASE` | `and exists(select …`; `case when … then … end` behind an operator |
+| `WAF_SQLI_SUBQUERY:PREPARE` | a statement of its own behind a `;`: `;prepare … from …;execute …`, `;execute immediate …` |
 | `WAF_SQLI_SUBQUERY:CHAR` | a string read letter by letter: `ascii(substr(…`, `substr((select …` |
 
 **Will be hits though nobody attacks:** a database plugin or an import that sends SQL or objects of its own; an article about SQL; software that keeps an object in a cookie.
