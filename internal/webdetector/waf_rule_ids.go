@@ -355,6 +355,11 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 450, Name: "rule_upload_program", ReasonFamily: "WAF_UPLOAD_PROGRAM"},
 	// 451: such a script saved through a field, as a file manager's editor does (2026-12-31).
 	{ID: 451, Name: "rule_script_field", ReasonFamily: "WAF_SCRIPT_FIELD"},
+	// 452 and 453: WordPress, without its login cookie: the role of an administrator or
+	// of a shop's manager asked for in a registration, and capabilities, a user's level or the site's
+	// registration options sent. Logonly (2026-12-31).
+	{ID: 452, Name: "rule_guest_role", ReasonFamily: "WAF_GUEST_ROLE"},
+	{ID: 453, Name: "rule_guest_option", ReasonFamily: "WAF_GUEST_OPTION"},
 
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},

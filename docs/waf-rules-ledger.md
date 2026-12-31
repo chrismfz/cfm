@@ -25,7 +25,7 @@ State of 2026-12-31.
 | `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
 | `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (30) | burn-in still running | 105, 330, 338, 339, 340, 341, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 448, 449, 450, 451, 614, 701, 10046, 10047, 10048, 10049, 10050 |
+| `wait` (32) | burn-in still running | 105, 330, 338, 339, 340, 341, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 448, 449, 450, 451, 452, 453, 614, 701, 10046, 10047, 10048, 10049, 10050 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (101) | right where it is | the rest |
 
@@ -94,6 +94,9 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
 - **10050 (block, ban held) and 341's tag `PREPARE` (logonly):** new, a release after 341's. 10050: any hit from a customer in a checkout is a mistake to mend the
   same day. `PREPARE` (a statement stacked behind a `;`, the form public examples against PrestaShop modules use): judge it apart from 341's other tags. An article about
   SQL hits it.
+- **452, 453 (a visitor who asks for a role, or sets options):** new and logonly, a release after 449 to 451. Read them by tag, a week or more. `ADMIN`, `STAFF`, `PACKED` and all of 453: a hit
+  from a real registration page is a form that offers these roles, a hole of the site's own; look at every one, for these are to block first, without a ban. `TITLE` and `PACKED_VALUE`: people write
+  these too, so on their hits only. `SIGNED` and `TOOL` never. Rules that act make 614 speak where they were left unread: look at it on large JSON before the promotion.
 - **449, 450, 451 (a cookie that commands a backdoor, a program uploaded, a script saved through a field):** new and logonly, with the
   first CFM release after 2026-12-31 (the engine is on the nodes). Read them by tag, and
   those behind another rule (`also_rule_ids`, no tag there) by the time and address in `body_facts.log`:
@@ -261,6 +264,8 @@ who met a challenge and left.
 | 449 | `cookie_command` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): what published backdoors take from a cookie (`docs/waf.md`, "A backdoor's cookie, a program uploaded"). Cookies are not logged, so nothing could be measured before it. Before the merge its tests and a second review found false positives, all fixed: a shop's page `/bin/shoes`, `medieval(art)`, an address with `shell_exec` in it. BlazeHTTP: one attack more, no benign request. | wait |
 | 450 | `upload_program` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): 401 does not know `.py` or `.so`, and no rule looked for an ELF file. A week of `body_facts.log` on 8 nodes before it: 24,596 uploaded files, none of these names and no ELF file. | wait |
 | 451 | `script_field` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): 450's script, typed or pasted into a file manager instead of uploaded. Bodies are not logged: its hits are the first to say who sends one. BlazeHTTP: one benign request, a control panel that sends a script to its servers. | wait |
+| 452 | `guest_role` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): the hole of many registration plugins, one rule for all. Narrowed before its first release: a login that leads to the list of administrators, other software's users and the owner's tools hit it. | wait |
+| 453 | `guest_option` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): capabilities, a user's level, `users_can_register` and `default_role`, sent to a WordPress by somebody who is not logged in. | wait |
 | 501 | `auth_burst` | challenge_v2 | 2026-05-05 / 2026-09-23 | 2,371 | 802 | 19 | 19 | 2026-12-27 | Real people logging in meet it by design and solve it. Never block. One site's own mobile login path meets it each time: an exclude of the rule for that path, on its node. | keep |
 | 502 | `auth_wp_checks` | challenge_v2 | 2026-05-05 / 2026-09-23 | 100 | 72 | 1 | 23 | 2026-12-27 | A third of the addresses solve the challenge; most of the rest are hosting networks with a tool User-Agent. The challenge does the job. | keep |
 | 510 | `xmlrpc_multicall` | block | 2026-05-05 / 2026-08-23 | 23,480 | 23,040 | 0 | 0 | 2026-12-27 | No FP known. Jetpack's own networks are exempt. | keep |

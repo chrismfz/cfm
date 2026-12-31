@@ -371,6 +371,9 @@ local PUSH_KEY_KEEPS_TAG = {
   WAF_COOKIE_COMMAND = true,
   WAF_UPLOAD_PROGRAM = true,
   WAF_SCRIPT_FIELD = true,
+  -- Rules 452 and 453, logonly: seven tags (whose role, and how it was sent) and three.
+  WAF_GUEST_ROLE = true,
+  WAF_GUEST_OPTION = true,
 }
 
 -- Families whose push window is longer than push_cooldown_sec. Rule 530's

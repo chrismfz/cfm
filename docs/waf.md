@@ -3671,6 +3671,25 @@ As every rule that only logs, a hit keeps that answer out of the page cache: who
 **451 stands last in `configs/cfm-waf.rules`, on purpose.** The rules on arguments spend one budget, in the file's order. In front of 10049, which blocks, it could leave that one unread on a form of 16,000 empty
 fields, and 614 then challenged a request that nothing had hit. A new rule on arguments that only logs goes behind those that block. Tests: cfm-edge's `modules/cfm_waf/tests/programs.rs`.
 
+### A visitor who makes himself an administrator (452, 453) — `WAF_GUEST_ROLE`, `WAF_GUEST_OPTION`, `logonly`
+
+Since 2026-12-31. Registration and form plugins for WordPress keep having the same hole: the role of the new account is taken from the request (User Registration CVE-2026-1492 and
+CVE-2025-2563, Essential Addons CVE-2026-18039, JetFormBuilder CVE-2026-119481, ACF Extended CVE-2025-14533, Ultimate Member CVE-2023-3460). So these are for what is sent, whatever the plugin.
+
+| Reason | What |
+|---|---|
+| `WAF_GUEST_ROLE:ADMIN`, `STAFF` | a field whose name has `role` in it, or one of ACF's, with the value `administrator`, or `shop_manager`. Not `editor`: job and contact forms have it too |
+| `WAF_GUEST_ROLE:TITLE` | the same with a capital letter: some plugins take it, but it is also what people write as their job |
+| `WAF_GUEST_ROLE:PACKED` | the same inside a value that is JSON or a form of its own |
+| `WAF_GUEST_ROLE:PACKED_VALUE` | the role as the `value` of a packed list of fields, where the field's name stands apart: also a login by the name `administrator` |
+| `WAF_GUEST_ROLE:SIGNED`, `TOOL` | the same with an `Authorization` header or a WooCommerce webhook's signature; from MainWP or with a WooCommerce key. The owner's own tools: never to block |
+| `WAF_GUEST_OPTION:CAPS`, `LEVEL` | `…[administrator]`, `…[manage_options]`, `…_user_level` as the name of a field |
+| `WAF_GUEST_OPTION:OPTION` | `users_can_register` or `default_role` as the name of a field |
+
+**A site's own administrator is not meant**: who adds a user, changes a role or saves the settings in WordPress does not hit, nor who has to log in again on the way to the list of
+administrators. Both want a sign of WordPress in the request (a path, or a field's name), for Drupal, Laravel's panels and others have a role `administrator` too. The rules are a net for
+what is sent to every site, no proof that one is safe: the plugin has to be updated all the same.
+
 ### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
 
 Since 2026-12-29. A backdoor that came in through a plugin's hole is put where a site keeps its files and is run by its address. Its name
