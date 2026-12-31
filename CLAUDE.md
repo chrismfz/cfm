@@ -299,6 +299,7 @@ make test-js                                     # node --test on internal/webui
 ./scripts/tests/check_edge_listen_v6.sh          # edge IPv6 listen: script <-> conf ports/glob includes, default (script = Go) + EDGE_LISTEN_V6, the decision, deploy hook
 ./scripts/tests/check_install_edge.sh            # install-edge.sh prepares only: no systemctl switch / cfm dnat, adoption line = deploy's, -t before install
 ./scripts/tests/check_rpm_spec_macros.sh         # no unescaped %macro in rpm spec comments + build-dated top %changelog entry (see §5)
+./scripts/tests/check_cpanel_reseller_page.sh    # the resellers' page in WHM comes with the plugin, on an upgrade too
 ./scripts/tests/check_deb_config_seed.sh         # the .deb ships no dpkg conffile; postinst seeds /etc/cfm like %config(noreplace) (see §5)
 ./scripts/tests/check_site_cache_config.sh       # Site Cache bypass-by-default: every proxy_cache location gated on $cfm_cache_skip (see §6)
 ./scripts/tests/stamp_changelog_test.sh          # CHANGELOG date-stamper (make release) regression test
@@ -599,7 +600,7 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
 - Avoid assertion **nonce reuse**; watch for `token_replay`.
 - `panelauth` mints scoped viewer tokens; the plugin must not use admin
   tokens.
-- A **reseller's** token (WHM, `reseller.sh on`) covers other people's accounts:
+- A **reseller's** token (WHM > Plugins) covers other people's accounts:
   it takes a WHM session (`app=whostmgrd`), and its accounts come from cPanel's
   files through the signed `scope` claim, never from the request. It is given
   only at the server's own host name: `/cfm-admin/` answers on every host, and

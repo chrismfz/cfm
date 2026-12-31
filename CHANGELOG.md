@@ -20,7 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **CFM in WHM for resellers comes with the cPanel plugin**, as the page in cPanel does: this upgrade adds it where it is missing. There is
+  nothing to turn on or off any more (`reseller.sh` is gone).
+- **On a new cPanel server, close `https://<server>/~account/`** (WHM > Security Center > Apache mod_userdir Tweak, `DefaultHost` not
+  excluded): cPanel leaves it open, and a customer's page there could use the cfm-admin that you, or a reseller, have open. It is closed on
+  every node of the fleet (`docs/node-setup.md`).
 
 ## 2026.12.30
 

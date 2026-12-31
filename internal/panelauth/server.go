@@ -46,10 +46,6 @@ var (
 	defaultSessionDirs     = []string{"/var/cpanel/sessions/cache", "/var/cpanel/sessions/raw"}
 	sessionLookupDirs      = loadSessionLookupDirs()
 
-	// resellerAppConfig is there while the reseller page is on: reseller.sh
-	// writes and removes it, in a directory only root can write.
-	resellerAppConfig = "/var/cpanel/apps/cfm_whm_reseller.conf"
-
 	serverHostname = os.Hostname
 )
 
@@ -461,9 +457,6 @@ func validateCpanelRequest(req issueReq, now time.Time) (string, string, map[str
 		// WHM itself: the same user's cPanel, webmail or webdav session does not
 		// open it.
 		requireApp = whmApp
-		if _, err := os.Stat(resellerAppConfig); err != nil {
-			return "", "reseller_off", nil
-		}
 		// The page and its cookie live on the host WHM was opened at. On a
 		// customer's domain that is the customer's own site, whose scripts
 		// could then use a token over every account of the reseller.
