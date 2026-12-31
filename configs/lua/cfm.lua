@@ -1936,7 +1936,13 @@ if waf_runs then
       elseif waf_action == "block" then
         ngx.header["X-CFM-Action"] = converted_from_challenge and "block_pc" or "block"
         ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
-        observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
+        if waf.site_only and waf.site_only(waf_action, waf_rule_id, waf_hits) then
+          -- The operator set this rule to refuse on this site: like a traffic
+          -- rule's block, its 403s count for no ban (rule_block_403.go).
+          ngx.var.cfm_upstream = "cfm_block_rule"
+        else
+          observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
+        end
       else -- challenge tier: "challenge", "challenge_v2" or "challenge_click" (only reachable
            -- when clearance_allow == false). They all serve the SAME challenge
            -- page here — the v2 rung difference bites at verify, keyed on the

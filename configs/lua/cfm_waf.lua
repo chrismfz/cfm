@@ -423,6 +423,15 @@ function _M.site_modes(hits)
   return out
 end
 
+-- A block by rule id only because the site says so: cfm.lua refuses, and nothing that counts refusals hears of it.
+function _M.site_only(action, id, hits)
+  if action ~= "block" or type(hits) ~= "table" then return false end
+  for _, h in ipairs(hits) do
+    if h.waf_rule_id == id then return h.was ~= nil and h.was ~= "block" end
+  end
+  return false
+end
+
 -- The verdict a WAF test address ([webdetector] WAF_TEST_IPS) is told in its
 -- X-CFM-WAF response header: "none" when nothing matched, else the headline
 -- "<rule id>:<action>" first, then every other matched rule's, at most

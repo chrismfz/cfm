@@ -2763,8 +2763,8 @@ An add on an entry that is there changes its mode; `remove` needs no mode, and t
 |---|---|
 | `off` (or none) | the rules are not counted: an exclude |
 | `logonly` | nobody is stopped; `cfm.waf.log` has the hit. The only one that all rules can have at once (without `--rule`) |
-| `challenge`, `challenge_click` | a ChallengeV2 page, or with the click. **Who solved it is through**, for a high-risk family too, where a challenge turns into a block elsewhere |
-| `block` | 403. **It bans nobody by itself** where the rule does not block elsewhere: no `waf_security` ban and no decision on the address, or a mistake on one site would cost a visitor the whole server. The 403s count as any others do for the 403 detectors |
+| `challenge`, `challenge_click` | a ChallengeV2 page, or with the click. **Who solved it is through**, for a high-risk family too, where a challenge turns into a block elsewhere. Until it is solved it is the address's, as any WAF challenge is: another site of the server shows it too |
+| `block` | 403. **It bans nobody** where the rule does not block elsewhere, or a mistake on one site would cost a visitor the whole server: no `waf_security` ban, no decision on the address, and the 403s, logged `up=cfm_block_rule`, count for no 403 detector, as a traffic rule's |
 
 **What would it have done?** Each hit of such a rule carries it: `"site_modes": ["701:challenge_v2"]` in `cfm.waf.log`, the history and the WAF
 log page. `none`: nothing, or another rule's block stood before it. It is no guess: the engine decides the request twice, first as if the site had
@@ -2774,6 +2774,9 @@ set nothing. So **to find out whether an exclude is still needed**: set it to `l
 **What counts where two entries say another thing of a rule:** one on a path before one on a host; of two alike, the one that does less. One for
 all rules says nothing of a rule that is named, unless it alone is on the path. The whole WAF off is before everything. A site owner's exclude
 of a rule on their site therefore wins over an operator's `block` there.
+
+**To make a rule do more, set it on the host.** One on a path counts only where the path is as the client sent it (as an exclude does): fine for letting go, but
+whoever writes the address another way meets the rule as it is everywhere.
 
 **What it does not do:** switch on a rule that the rules file (or this node's `cfm_waf_config.lua`) has `disabled`; make a tag that a rule only
 ever logs do more. The panel ports read no excludes and no modes.
