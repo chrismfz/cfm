@@ -5,8 +5,7 @@
 -- sslcollector.WriteWebdetectorBridgeConfig on daemon start / config reload,
 -- sourced from detectors.conf [webdetector]).
 --
--- WHY A MODULE: both cfm.lua (origin_keepalive on/off, clearance_refresh)
--- and cfm_origin_ka.lua (pool idle/max-requests tuning) need this file, and
+-- WHY A MODULE: cfm.lua, cfm_panel.lua and cfm_cache.lua all need this file, and
 -- cfm_filecache keys its cache by path — two call sites with different
 -- transforms on the same path would fight over the cached shape. This module
 -- owns the one canonical transform; everyone else calls get().
@@ -18,9 +17,6 @@
 -- Returned table (fields absent when the daemon predates them — callers
 -- must keep their own defaults/env fallbacks):
 --   clearance_refresh   boolean (default true when file missing/invalid)
---   origin_keepalive    boolean or nil
---   origin_ka_idle_sec  number  or nil
---   origin_ka_max_reqs  number  or nil
 --   cookie_life_sec     number  or nil (authoritative clearance-cookie TTL;
 --                       consumers honor it only when > 0)
 --   panel_waf_mode      string  or nil ("off"|"logonly"|"enforce"; nil when the
@@ -70,11 +66,6 @@ local OPTS = {
   transform = function(val)
     if type(val) ~= "table" then error("did not return a table") end
     local out = { clearance_refresh = (val.clearance_refresh ~= false) }
-    if val.origin_keepalive ~= nil then
-      out.origin_keepalive = (val.origin_keepalive == true)
-    end
-    out.origin_ka_idle_sec = tonumber(val.origin_ka_idle_sec)
-    out.origin_ka_max_reqs = tonumber(val.origin_ka_max_reqs)
     -- Authoritative clearance-cookie lifetime (seconds) — the daemon's
     -- CHALLENGE_COOKIE_LIFE chain. nil on an older daemon's file; consumers
     -- (cfm.lua ok_ttl_sec, cfm_panel.lua clearance_cookie_ttl) fall back.

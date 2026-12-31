@@ -253,3 +253,50 @@ SELECT ?, 'waf_trigger', 'r' || i || '.example', '', 'block', 'WAF_X', 0, 0, 0, 
 		t.Fatalf("%d rows %v, want 2", n, err)
 	}
 }
+
+// A scope that has most of the window is read through the type index, a small
+// one by host, and both answer what the whole window says of their hosts.
+func TestWAFScopeOfMostOfTheNode(t *testing.T) {
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.db"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hs.Close()
+	fillWAFHistory(t, hs, 24_000) // as many rows of another type, over benchHosts vhosts
+	now := time.Now().Unix()
+	from := now - 24*3600
+	var all []wafRow
+	if err := hs.scanWAFEvents(from, now, nil, func(r *wafRow) { all = append(all, *r) }); err != nil || len(all) != 24_000 {
+		t.Fatalf("%d rows, %v", len(all), err)
+	}
+	for _, c := range []struct {
+		vhosts int
+		byHost bool
+	}{{2, true}, {benchHosts / 5, true}, {benchHosts * 9 / 10, false}, {benchHosts, false}} {
+		scope := map[string]struct{}{}
+		var hosts []string
+		for i := range c.vhosts {
+			scope[benchHost(i)] = struct{}{}
+			hosts = append(hosts, benchHost(i))
+		}
+		if by, err := readByHost(hs.rdb, from, now, hosts); err != nil || by != c.byHost {
+			t.Errorf("%d vhosts: by host %v (%v), want %v", c.vhosts, by, err, c.byHost)
+		}
+		var want, got []wafRow
+		blocked := 0
+		for _, r := range all {
+			if vhostAllowed(r.Host, scope) {
+				want = append(want, r)
+				if wafRowBlocked(r.Mode, r.Status) {
+					blocked++
+				}
+			}
+		}
+		if err := hs.scanWAFEvents(from, now, scope, func(r *wafRow) { got = append(got, *r) }); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%d vhosts: %d rows (%v), want %d, in the same order", c.vhosts, len(got), err, len(want))
+		}
+		if n, b, err := hs.WAFEventCounts(from, now, scope); err != nil || n != len(want) || b != blocked {
+			t.Errorf("%d vhosts: counts %d/%d (%v), want %d/%d", c.vhosts, n, b, err, len(want), blocked)
+		}
+	}
+}

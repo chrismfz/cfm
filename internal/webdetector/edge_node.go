@@ -29,14 +29,13 @@ var edgeNode edgePolicyState
 
 // EdgeNodeSwitches is what cfm-edge has to know of this node.
 type EdgeNodeSwitches struct {
-	CookieRefresh   bool
-	CookieLifeSec   int
-	OriginKeepalive bool
-	Cadence         bool // POST_CLEARANCE_CADENCE
-	Policies        bool // FP_POLICY
-	SiteCache       bool
-	MicroCache      bool
-	WAFTestIPs      []string
+	CookieRefresh bool
+	CookieLifeSec int
+	Cadence       bool // POST_CLEARANCE_CADENCE
+	Policies      bool // FP_POLICY
+	SiteCache     bool
+	MicroCache    bool
+	WAFTestIPs    []string
 }
 
 var publishedEdgeNode atomic.Pointer[EdgeNodeSwitches]
@@ -73,7 +72,6 @@ func edgeNodeRows(s EdgeNodeSwitches) []byte {
 	}
 	yes("cookie_refresh", s.CookieRefresh)
 	put("cookie_life", min(max(s.CookieLifeSec, 1), edgeNodeLifeMax))
-	yes("origin_keepalive", s.OriginKeepalive)
 	yes("cadence", s.Cadence)
 	yes("policies", s.Policies)
 	yes("site_cache", s.SiteCache)

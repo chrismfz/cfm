@@ -16,6 +16,9 @@ var (
 
 const selfIPRefreshInterval = 30 * time.Second
 
+// SelfIPSet returns this node's own addresses, those of every interface, as
+// canonical text. Read again after selfIPRefreshInterval; a failed read keeps
+// the last list.
 func SelfIPSet() map[string]struct{} {
 	now := time.Now()
 	selfMu.RLock()
@@ -71,6 +74,8 @@ func SelfIPSet() map[string]struct{} {
 	return selfSet
 }
 
+// IsSelfIP reports whether ipStr is one of this node's own addresses. The
+// match is exact: a neighbour in an interface's subnet is not this node.
 func IsSelfIP(ipStr string) bool {
 	ip := net.ParseIP(ipStr)
 	if ip == nil {
@@ -83,4 +88,30 @@ func IsSelfIP(ipStr string) bool {
 	}
 	_, ok := SelfIPSet()[ipStr]
 	return ok
+}
+
+// SetSelfAddrsForTest makes the given interface addresses (CIDR, as the kernel
+// lists them) this node's only ones, for tests, and returns the undo. They go
+// through SelfIPSet's own reading.
+func SetSelfAddrsForTest(cidrs ...string) (restore func()) {
+	addrs := make([]net.Addr, 0, len(cidrs))
+	for _, c := range cidrs {
+		ip, n, err := net.ParseCIDR(c)
+		if err != nil {
+			panic(err)
+		}
+		addrs = append(addrs, &net.IPNet{IP: ip, Mask: n.Mask})
+	}
+	selfMu.Lock()
+	defer selfMu.Unlock()
+	prevIfaces, prevAddrs := interfaces, addresses
+	interfaces = func() ([]net.Interface, error) { return []net.Interface{{Index: 1}}, nil }
+	addresses = func(net.Interface) ([]net.Addr, error) { return addrs, nil }
+	selfSet, selfRefresh = nil, time.Time{}
+	return func() {
+		selfMu.Lock()
+		defer selfMu.Unlock()
+		interfaces, addresses = prevIfaces, prevAddrs
+		selfSet, selfRefresh = nil, time.Time{}
+	}
 }

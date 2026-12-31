@@ -167,7 +167,7 @@ local _bridge_cfg = _bridge.get()
 --
 -- Only the bridge-derived fields stay per-request: they refresh on the
 -- bridge file's 10s TTL (_bridge_token / _bridge_cfg via cfm_bridge_cfg), so an
--- operator toggle (ORIGIN_KEEPALIVE, clearance refresh, cookie life) still takes
+-- operator toggle (clearance refresh, cookie life) still takes
 -- effect within 10s instead of freezing at worker start. They ride a small
 -- per-request table whose metatable __index falls through to the static module,
 -- so every existing `CFG.<field>` read is unchanged. CFG is only ever
@@ -183,15 +183,6 @@ local CFG = setmetatable({
   -- mid-session. Sourced from [webdetector] CHALLENGE_COOKIE_REFRESH via
   -- /var/lib/cfm/lua/cfm_bridge_config.lua. Defaults to true.
   clearance_refresh = _bridge_cfg.clearance_refresh,
-  -- Opt-in origin keepalive: route allow-traffic through the
-  -- cfm_origin_http/cfm_origin_https upstream blocks (pooled backend
-  -- connections) instead of a fresh proxy_pass connection per request. Single
-  -- knob: detectors.conf [webdetector] ORIGIN_KEEPALIVE, published via
-  -- cfm_bridge_config.lua (field absent on older daemons = off). Routing also
-  -- requires the live proxy conf to declare the cfm_origin_* upstreams — see the
-  -- $cfm_origin_ka_conf sentinel in origin_pass_for(). Default OFF. See
-  -- cfm_origin_ka.lua and docs/proxy-performance.md.
-  origin_keepalive  = (_bridge_cfg.origin_keepalive == true),
   -- Post-clearance nav-cadence shadow (cfm_pcw, B2). Bridge-derived so it
   -- refreshes on the 10s TTL — flip [webdetector] POST_CLEARANCE_CADENCE with no
   -- proxy reload. Default on (nil/absent → true), matching the fail-safe idiom.
@@ -1171,28 +1162,14 @@ local function origin_pass_for(s_in)
   if ngx.var.cfm_lua_ms ~= nil then
     ngx.var.cfm_lua_ms = string.format("%.1f", (ngx.now() - ngx.req.start_time()) * 1000)
   end
-  -- Opt-in origin keepalive (detectors.conf [webdetector] ORIGIN_KEEPALIVE):
-  -- route through the cfm_origin_* upstream blocks. This routes by CLIENT
-  -- scheme (below): HTTP goes to cfm_origin_http:80, which cfm_origin_ka.lua
-  -- POOLS (reused TCP to Apache). HTTPS goes to cfm_origin_https:443, which is
-  -- deliberately NOT pooled — a fresh TCP + TLS/SNI connection per request, to
-  -- avoid cross-vhost 443 reuse (Apache 421). So only the HTTP origin hop saves
-  -- a connection here; 443 keeps its per-request handshake by design. See
-  -- cfm_origin_ka.lua for the full SNI-safety rules (native keepalive off,
-  -- Lua pool off on 443, TLS session reuse off).
+  -- The configuration's upstreams, by the CLIENT's scheme: cfm-edge (cfm_origin) sends to the address the visitor
+  -- came to, as the URL below would, with a connection for each request (docs/proxy-performance.md).
   --
-  -- $cfm_origin_ka_conf is a sentinel set ONLY by proxy confs that declare
-  -- the cfm_origin_* upstream blocks. The knob travels the fast channel
-  -- (bridge-config file, ~10s) but the upstreams travel the slow one (live
-  -- proxy conf + reload); without this guard, arming the knob against an
-  -- older live conf would proxy_pass to a nonexistent upstream and 502
-  -- every allowed request. With the guard it degrades to direct proxying.
+  -- $cfm_origin_conf is set ONLY by a conf with those upstreams. With an older live one (its successor was refused) the
+  -- request goes to the address directly: that one's upstreams want a Lua module that is gone (edge-native/0025).
   --
-  -- Never a WebSocket: a pooled connection that turned out closed is tried
-  -- again, and $cfm_ws_accepted knows a single 101, not "502, 101"; and a
-  -- connection that may have become a tunnel must not go back to a pool the
-  -- vhosts share.
-  if CFG.origin_keepalive and ngx.var.cfm_origin_ka_conf == "1"
+  -- Never a WebSocket: $cfm_ws_accepted knows a single 101, not "502, 101", and a tunnel is nobody else's connection.
+  if ngx.var.cfm_origin_conf == "1"
      and ngx.var.cfm_ws_upgrade ~= "websocket" then
     return (s_in == "https") and "https://cfm_origin_https" or "http://cfm_origin_http"
   end

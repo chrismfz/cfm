@@ -12,7 +12,7 @@ import (
 // The file is cfm-edge's modules/cfm_cache/tests/node.policy too. -update-edge-node writes it anew.
 func TestEdgeNodeFixture(t *testing.T) {
 	const path = "../../scripts/tests/fixtures/edge_node.policy"
-	rows := edgeNodeRows(EdgeNodeSwitches{CookieRefresh: true, CookieLifeSec: 3600, OriginKeepalive: true, Policies: true, SiteCache: true,
+	rows := edgeNodeRows(EdgeNodeSwitches{CookieRefresh: true, CookieLifeSec: 3600, Policies: true, SiteCache: true,
 		WAFTestIPs: []string{"203.0.113.7", " ::ffff:203.0.113.7", "2001:DB8::7", "nobody", "fe80::1%eth0"}})
 	got := edgePolicyEncode(edgeNodeMagic, 7, 1700000000, rows)
 	if os.Getenv("UPDATE_EDGE_NODE") == "1" {

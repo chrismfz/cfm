@@ -112,6 +112,15 @@ func scopedCallers(n int) (out []context.Context) {
 	return out
 }
 
+// resellerCaller is one scoped caller that holds pct percent of the vhosts.
+func resellerCaller(pct int) []context.Context {
+	var hosts []string
+	for i := range benchHosts * pct / 100 {
+		hosts = append(hosts, benchHost(i))
+	}
+	return []context.Context{scopedCtx(hosts...)}
+}
+
 // go test ./internal/webdetector -run '^$' -bench WAFEngineSummary -benchtime 3x
 func BenchmarkWAFEngineSummary(b *testing.B) {
 	hs, err := NewHistoryStore(filepath.Join(b.TempDir(), "history.db"), 30, time.Hour, 0)
@@ -131,6 +140,12 @@ func BenchmarkWAFEngineSummary(b *testing.B) {
 		{"summary/scoped-15", summary, scopedCallers(15)},
 		{"counts/admin-1", "/api/v1/waf/engine/counts?hours=24", adminCallers(1)},
 		{"counts/admin-15", "/api/v1/waf/engine/counts?hours=24", adminCallers(15)},
+		{"summary/reseller-95%", summary, resellerCaller(95)},
+		{"counts/reseller-95%", "/api/v1/waf/engine/counts?hours=24", resellerCaller(95)},
+		{"summary/reseller-60%", summary, resellerCaller(60)},
+		{"counts/reseller-60%", "/api/v1/waf/engine/counts?hours=24", resellerCaller(60)},
+		{"summary/reseller-20%", summary, resellerCaller(20)},
+		{"counts/reseller-20%", "/api/v1/waf/engine/counts?hours=24", resellerCaller(20)},
 		{"log-page/admin-1", "/api/v1/waf/engine/summary?hours=24&limit=500&top=50", adminCallers(1)},
 	} {
 		b.Run(bc.name, func(b *testing.B) { benchmarkCallers(b, hs, bc.path, bc.ctxs) })

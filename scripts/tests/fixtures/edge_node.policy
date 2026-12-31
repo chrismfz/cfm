@@ -1,11 +1,10 @@
-CFMNODE1 7 1700000000 1ced904fe782c572295678aabeac36e2fe31f089d2b0616420dca8ab77be0a3a
+CFMNODE1 7 1700000000 12df07cdaa66314c7b072259d8048a15b4ab41b42dfeabbc5376deccb0e6ba87
 s cookie_refresh 1
 s cookie_life 3600
-s origin_keepalive 1
 s cadence 0
 s policies 1
 s site_cache 1
 s micro_cache 0
 t 2001:db8::7
 t 203.0.113.7
-end 9
+end 8

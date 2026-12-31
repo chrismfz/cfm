@@ -19,13 +19,8 @@ import (
 // when there is no readable file (never written: the base detectors.conf has
 // no [webdetector]); then the edge stays in dry run.
 func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.WebdetectorBridgeConfig {
-	cfg := sslcollector.WebdetectorBridgeConfig{
+	return sslcollector.WebdetectorBridgeConfig{
 		ClearanceRefresh: kvBool(wdKV, "CHALLENGE_COOKIE_REFRESH", true),
-		// Origin keepalive (edge → Apache backend connection pooling).
-		// Default off; see docs/proxy-performance.md before arming.
-		OriginKeepalive: kvBool(wdKV, "ORIGIN_KEEPALIVE", false),
-		OriginKAIdleSec: kvInt(wdKV, "ORIGIN_KEEPALIVE_IDLE_SEC", 3),
-		OriginKAMaxReqs: kvInt(wdKV, "ORIGIN_KEEPALIVE_MAX_REQS", 1000),
 		// Authoritative clearance-cookie lifetime — SAME resolver the
 		// webdetector register uses for SetCookieLife, so the edge Lua
 		// re-mint TTL can never drift from what the daemon mints.
@@ -75,31 +70,17 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// WAF from your own address"); empty by default.
 		WAFTestIPs: wafTestIPs(wdKV),
 	}
-	// Guard nonsense values; the Lua side re-guards but keep the
-	// published file sane. Idle must stay below Apache's
-	// KeepAliveTimeout (EA4 default 5s) — capped at 60s for
-	// operators who raised Apache's too.
-	if cfg.OriginKAIdleSec < 1 {
-		cfg.OriginKAIdleSec = 1
-	} else if cfg.OriginKAIdleSec > 60 {
-		cfg.OriginKAIdleSec = 60
-	}
-	if cfg.OriginKAMaxReqs < 1 {
-		cfg.OriginKAMaxReqs = 1000
-	}
-	return cfg
 }
 
 // edgeNodeSwitches is what cfm-edge itself has to know of them (internal/webdetector/edge_node.go).
 func edgeNodeSwitches(c sslcollector.WebdetectorBridgeConfig) webdet.EdgeNodeSwitches {
 	return webdet.EdgeNodeSwitches{
-		CookieRefresh:   c.ClearanceRefresh,
-		CookieLifeSec:   c.CookieLifeSec,
-		OriginKeepalive: c.OriginKeepalive,
-		Cadence:         c.PostClearanceCadence,
-		Policies:        c.FPPolicy,
-		SiteCache:       c.SiteCache,
-		MicroCache:      c.MicroCacheEnforce,
-		WAFTestIPs:      c.WAFTestIPs,
+		CookieRefresh: c.ClearanceRefresh,
+		CookieLifeSec: c.CookieLifeSec,
+		Cadence:       c.PostClearanceCadence,
+		Policies:      c.FPPolicy,
+		SiteCache:     c.SiteCache,
+		MicroCache:    c.MicroCacheEnforce,
+		WAFTestIPs:    c.WAFTestIPs,
 	}
 }

@@ -36,17 +36,20 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 		line += fmt.Sprintf("; of the rest of the way, compared, %d had the same end and %d not", f.MiddleSame, other)
 	}
 	whole := f.GetSite + f.GetChallenge + f.GetRefused
-	missing := f.LeftSwitches + f.LeftLists + f.LeftToken + f.LeftSettings + f.LeftExcludes + f.LeftVerdict + f.LeftMemory
-	if whole+f.GetFailed+missing > 0 {
+	missing := f.LeftSwitches + f.LeftLists + f.LeftToken + f.LeftSettings + f.LeftExcludes + f.LeftVerdict + f.LeftMemory + f.LeftBusy
+	if whole+f.GetFailed+missing+f.LeftPolicies > 0 {
 		line += fmt.Sprintf("; from the first step to the last it had %d itself (to the site %d, to the challenge %d, refused %d), and left cfm.lua those with a body (%d), a hit of the WAF (%d) or a site with kept pages (%d)",
 			whole, f.GetSite, f.GetChallenge, f.GetRefused, f.LeftBody, f.LeftHit, f.LeftPages)
+		if f.LeftPolicies > 0 {
+			line += fmt.Sprintf("; and %d while FP_POLICY is 0", f.LeftPolicies)
+		}
 	}
 	switch {
 	case f.GetFailed > 0:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests of its own, which passed; ", f.GetFailed)+line, ev, "\"a request's way failed\" in the edge's error log")
 	case missing > 100 && missing*20 > whole:
-		return sev.add(check, "warn", fmt.Sprintf("cfm-edge left %d requests to cfm.lua because it does not have what it needs (switches %d, lists %d, token %d, the WAF's settings %d, its excludes %d, its verdict %d); ",
-			missing, f.LeftSwitches, f.LeftLists, f.LeftToken, f.LeftSettings, f.LeftExcludes, f.LeftVerdict)+line, ev, "cfm edge tables; the files that cfm_node and cfm_waf_excludes name in cfm-edge.conf")
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge left %d requests to cfm.lua because it does not have what it needs (switches %d, lists %d, token %d, the WAF's settings %d, its excludes %d, its verdict %d), or had too many questions at once (%d); ",
+			missing, f.LeftSwitches, f.LeftLists, f.LeftToken, f.LeftSettings, f.LeftExcludes, f.LeftVerdict, f.LeftBusy)+line, ev, "cfm edge tables; the files that cfm_node and cfm_waf_excludes name in cfm-edge.conf")
 	case f.Differ > 0:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm.lua with %d requests; ", f.Differ)+line, ev, "\"flow_differ\" in the edge's error log; turn no host on in /etc/cfm-edge/cfm-flow.conf")
 	case f.FrontFailed > 0:
