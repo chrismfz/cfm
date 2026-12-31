@@ -68,7 +68,12 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
         <tr v-for="row in exWAFRows" :key="'w-' + row.type + '-' + row.value + '-' + (row.rule_ids || []).join('.') + '-' + (row.scope_hosts || []).join('.') + '-' + exClients(row)">
           <td><span class="muted">{{ row.type }}</span> <code>{{ row.value }}</code></td>
           <td><span class="pill" :class="exSkips(row).whole && !row.mode ? 'warn' : ''">{{ exSkips(row).text }}</span></td>
-          <td class="pt-nowrap">{{ exDoes(row) }}</td>
+          <td class="pt-nowrap">
+            <select v-if="exModes(row).length" class="input" :value="row.mode || ''" @change="setExcludeMode(row, $event.target.value, $event)" :aria-label="'What the rules do for ' + row.value" title="Changes this entry in place; its expiry stays.">
+              <option v-for="m in exModes(row)" :key="m.key" :value="m.key">{{ m.label }}</option>
+            </select>
+            <template v-else>{{ exDoes(row) }}</template>
+          </td>
           <td>{{ exWhere(row) }} <span v-if="exClients(row)" class="pill info">only {{ exClients(row) }}</span></td>
           <td class="muted pt-nowrap" :title="row.created_at || ''">{{ exWhen(row) || '–' }} <span v-if="exBy(row)" class="pill info">{{ exBy(row) }}</span></td>
           <td class="pt-nowrap"><span v-if="exExpires(row).text" class="pill" :class="exExpires(row).soon ? 'warn' : ''">{{ exExpires(row).text }}</span><span v-else class="muted">never</span></td>

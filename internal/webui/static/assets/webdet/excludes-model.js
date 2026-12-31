@@ -141,6 +141,25 @@ export function siteModeError({ mode, rules }) {
   return "name the rules: the whole WAF at once can only be set to only log";
 }
 
+// siteModeChoices: what a listed entry can be changed to in place. [] = not here: a
+// site owner's entry is theirs. All rules at once are off or only log.
+export function siteModeChoices(row) {
+  if (!row || row.by || row.keep_critical) return [];
+  const whole = !(Array.isArray(row.rule_ids) && row.rule_ids.length);
+  return SITE_MODES.filter((m) => !whole || m.key === "" || m.key === "logonly");
+}
+
+// excludeEntryURL is the add request that gives a listed entry this mode: the same
+// entry, by everything it is known by, so the daemon changes it in place.
+export function excludeEntryURL(row, mode) {
+  const list = (v) => (Array.isArray(v) ? v : []).join(",");
+  let q = `v1/waf/exclude/add?type=${encodeURIComponent(excludeRequestType(row.type, row.country_in, row.asn_in, mode))}&value=${encodeURIComponent(row.value)}`;
+  if (list(row.rule_ids)) q += `&rule_ids=${encodeURIComponent(list(row.rule_ids))}`;
+  if (list(row.scope_hosts)) q += `&scope_hosts=${encodeURIComponent(list(row.scope_hosts))}`;
+  q += excludeClientQuery(row.country_in, row.asn_in);
+  return q + (mode ? `&mode=${encodeURIComponent(mode)}` : "");
+}
+
 // siteModeWould says of a logged hit what its rule would have done if the site had not
 // set it: "" = nothing was set. row.site_modes: ["701:challenge_v2"].
 export function siteModeWould(row) {

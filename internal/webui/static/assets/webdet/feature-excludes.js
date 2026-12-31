@@ -16,6 +16,8 @@ import {
   TENANT_KEPT_NOTE,
   SITE_MODES,
   siteModeError,
+  siteModeDoes,
+  excludeEntryURL,
 } from "./excludes-model.js";
 
 export const excludesMixin = {
@@ -216,6 +218,25 @@ export const excludesMixin = {
         this.actionMsg = `${scope.toUpperCase()} exclude add failed: ${this.formatApiError(err)}`;
         console.error("[cfm-admin] exclude add failed", scope, err);
       }
+    },
+    // Gives a listed WAF entry another mode, in place (the operator's only).
+    async setExcludeMode(row, mode, ev) {
+      if (this.isScoped || String(row.mode || "") === mode) return;
+      const what = `${row.type}=${row.value}${(row.rule_ids || []).length ? ` rules=${row.rule_ids.join(",")}` : " (the whole WAF)"}`;
+      const more = mode === "" ? "\n\nThe rules are then not checked there at all." : mode === "block" ? "\n\nThe rules then refuse there (403)." : "";
+      if ((mode === "" || mode === "block") && !window.confirm(`${what}: ${siteModeDoes({ mode })}?${more}`)) {
+        if (ev && ev.target) ev.target.value = String(row.mode || "");
+        return;
+      }
+      try {
+        const res = await this.postJSON(excludeEntryURL(row, mode), {});
+        this.actionMsg = `WAF exception ${what} now: ${siteModeDoes({ mode })}` + (res && res.note ? `. Note: ${res.note}` : "");
+      } catch (err) {
+        if (ev && ev.target) ev.target.value = String(row.mode || "");
+        this.actionMsg = `WAF exception change failed: ${this.formatApiError(err)}`;
+        console.error("[cfm-admin] exclude mode change failed", err);
+      }
+      await this.refreshExcludeLists();
     },
     async removeExclude(scope, entry) {
       if (!entry?.value || !entry?.type) return;

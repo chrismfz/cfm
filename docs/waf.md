@@ -2757,7 +2757,8 @@ cfm webtop waf exclude add shop.gr --rule 612 --mode challenge           # or ch
 cfm webtop waf exclude add shop.gr --rule 701 --mode off                 # an exclude again
 ```
 
-An add on an entry that is there changes its mode; `remove` needs no mode, and the rule does again what it does everywhere.
+An add on an entry that is there changes its mode and nothing else (its expiry stays, unless the add has one); on the page (Exceptions) the
+same is a choice in the entry's own row. `remove` needs no mode, and the rule does again what it does everywhere.
 
 | Mode | On that site |
 |---|---|

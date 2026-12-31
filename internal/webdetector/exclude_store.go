@@ -315,7 +315,8 @@ func (s *excludeStore) AddWithRuleIDs(t, v string, scope map[string]struct{}, ru
 // RENEWED by an add that expires too (same writer kind), so "let it through
 // for another 24 h" works without a remove. A permanent entry is never turned
 // into an expiring one, nor the reverse, by an add. The operator's add with
-// another mode changes the mode of the operator's entry that is there.
+// another mode changes the mode of the operator's entry that is there, and only
+// that: it keeps its age, and its expiry unless the add brings one.
 func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs []int, opt excludeOpts) bool {
 	t, v, ok := s.normalize(t, v)
 	if !ok {
@@ -354,9 +355,16 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 			return changed
 		}
 	}
+	created := now
+	if old, exists := s.entries[k]; exists && !old.expired(now.Unix()) && old.Mode != opt.Mode {
+		created = old.CreatedAt
+		if opt.ExpiresUnix == 0 {
+			opt.ExpiresUnix = old.ExpiresUnix
+		}
+	}
 	s.entries[k] = excludeEntry{
 		Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs,
-		CreatedAt: now, By: opt.By, KeepCritical: opt.KeepCritical, ExpiresUnix: opt.ExpiresUnix,
+		CreatedAt: created, By: opt.By, KeepCritical: opt.KeepCritical, ExpiresUnix: opt.ExpiresUnix,
 		CountryIn: countries, ASNIn: asns, Mode: opt.Mode,
 	}
 	s.rebuildCompiledLocked()

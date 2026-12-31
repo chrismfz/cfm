@@ -10,7 +10,7 @@
 // access on a page of its own.
 
 import {
-  EXCEPTION_TABS, exceptionTab, wafExcludeSkips, siteModeDoes, excludeWhere, filterExcludes, sortExcludes, excludeWhen,
+  EXCEPTION_TABS, exceptionTab, wafExcludeSkips, siteModeDoes, siteModeChoices, excludeWhere, filterExcludes, sortExcludes, excludeWhen,
   excludeBy, excludeExpires, excludeClients, TENANT_KEPT_NOTE,
 } from "./excludes-model.js";
 
@@ -45,6 +45,7 @@ export const exceptionsMixin = {
   methods: {
     exSkips: wafExcludeSkips,
     exDoes: siteModeDoes,
+    exModes(row) { return this.isScoped ? [] : siteModeChoices(row); },
     exWhere: excludeWhere,
     exClients: excludeClients,
     exWhen: excludeWhen,

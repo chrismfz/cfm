@@ -69,6 +69,17 @@ func TestSiteMode_WhatCounts(t *testing.T) {
 	if s.AddEntry("host", "b.gr", nil, nil, excludeOpts{}) {
 		t.Error("the same again is no change")
 	}
+	// the entry's age and end stay, unless the change brings an end of its own
+	get := func() excludeEntry { e, _ := s.Get("host", "end.gr", nil, []int{402}); return e }
+	s.AddEntry("host", "end.gr", nil, []int{402}, excludeOpts{ExpiresUnix: 4_000_000_000})
+	was := get()
+	add("host", "end.gr", nil, []int{402}, "logonly")
+	if e := get(); e.Mode != "logonly" || e.ExpiresUnix != was.ExpiresUnix || !e.CreatedAt.Equal(was.CreatedAt) {
+		t.Errorf("changed to %+v, was %+v", e, was)
+	}
+	if !s.AddEntry("host", "end.gr", nil, []int{402}, excludeOpts{ExpiresUnix: 4_100_000_000}) || get().ExpiresUnix != 4_100_000_000 || get().Mode != "" {
+		t.Errorf("a change with an end of its own: %+v", get())
+	}
 	if !s.RemoveWithRuleIDs("host", "a.gr", nil, []int{333}) {
 		t.Error("a remove needs no mode")
 	}
