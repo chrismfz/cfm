@@ -431,6 +431,8 @@ type Ask struct {
 	Again     int64  `json:"again"`    // asked again, for the daemon had closed the connection
 	Failed    int64  `json:"failed"`   // a fault of cfm-edge's own
 	Full      int64  `json:"full"`     // a worker had no connection to spare, and the Lua asked
+	Told      int64  `json:"told"`     // what the daemon is only told, and nobody waits for
+	Untold    int64  `json:"untold"`   // of that, what it did not take
 	// Where cfm_decision.lua asks and cfm-edge is compared.
 	Same   int64 `json:"same"`
 	Differ int64 `json:"differ"`

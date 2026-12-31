@@ -111,6 +111,11 @@ function H.run(req)
         if req.rpc_body then return req.rpc_body(kind, ...) end
         return nil
       end,
+      -- (as rpc: what is told, and nobody waits for)
+      tell = function(_, kind, path, body, ctx)
+        rpcs[#rpcs+1] = kind
+        if req.rpc_body then req.rpc_body(kind, "POST", path, body, ctx) end
+      end,
     } end,
   }
   package.loaded["cfm_clamav"] = nil

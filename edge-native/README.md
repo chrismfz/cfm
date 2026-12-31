@@ -74,7 +74,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
-| What happens to a request: `cfm.lua`'s steps | `cfm.lua`, `cfm_decision.lua` and what they ask | cfm-edge `modules/ngx_cfm/src/flow.rs` (its `NATIVE-FLOW.md`) | step 1 of 8 is done (`0022`); step 2, the steps 0 to 0c of `cfm.lua`: compared (`cfm_flow front`, `edge_health` `native-flow`); step 3, `Client:get` of `cfm_decision.lua` for the web: compared (`cfm_ask`, `edge_health` `native-ask`); step 4, a POST through a challenge (`store_post_resume`, `try_apply_post_resume`): compared (`cfm_post`, `edge_health` `native-post`) | 2026-12-30 |
+| What happens to a request: `cfm.lua`'s steps | `cfm.lua`, `cfm_decision.lua` and what they ask | cfm-edge `modules/ngx_cfm/src/flow.rs` (its `NATIVE-FLOW.md`) | step 1 of 8 is done (`0022`); step 2, the steps 0 to 0c of `cfm.lua`: compared (`cfm_flow front`, `edge_health` `native-flow`); step 3, `Client:get` of `cfm_decision.lua` for the web: compared (`cfm_ask`, `edge_health` `native-ask`); step 4, a POST through a challenge (`store_post_resume`, `try_apply_post_resume`): compared (`cfm_post`, `edge_health` `native-post`); step 5.2, what the daemon is only told: cfm-edge sends it where it asks (`cfm_ask_tell_v1`, `Client:tell`) | 2026-12-30 |
 | Handing an upload to ClamAV on a site whose visitors wait (inline mode) | `cfm_clamav.lua` | with `cfm.lua` | not begun; every other upload: `0019` | 2026-12-30 |
 
 ## Entries

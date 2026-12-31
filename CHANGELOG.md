@@ -21,6 +21,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **A visitor waits less for what the edge only tells the daemon** (cfm-edge's `NATIVE-FLOW.md`, step 5.2): a WAF hit that is logged or refused, and a cleared client's sign of life,
+  are sent by cfm-edge while the request goes on. The mark of a challenged client is still there before its visitor is at the challenge. `edge_health` `native-ask` counts
+  them (`told`, `untold`). Where the edge's Lua asks the daemon, it tells it, too, as before.
 - **Keeping a POST that meets a challenge, and putting it back when it is solved, moves into cfm-edge** (its `NATIVE-FLOW.md`, step 4), in memory of its own:
   what waits there can no longer take room from bans and decisions. Nothing changes yet: the edge's Lua does it, cfm-edge does it too and says whether it
   would have put back the same (`edge_health` `native-post`). For one site cfm-edge does it with `example.com on;` in `/etc/cfm-edge/cfm-post.conf` and a
