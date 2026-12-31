@@ -75,6 +75,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | W | `native-flow` | the edge's `/cfm-admin/native-stats` |
 | X | `native-ask` | the edge's `/cfm-admin/native-stats` |
 | Y | `native-http3` | `/var/lib/cfm/http3.policy`, `/run/cfm/http3.policy`, the edge's `/cfm-admin/native-stats` |
+| Z | `native-post` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -836,6 +837,17 @@ Lua asks, and cfm-edge says whether it would have asked the same), `on` (`/etc/c
   behind it, or cannot read some of its lines; or the daemon cannot read its own (`webdetector_http3_overrides.json`): then the edge goes on with the sites it has.
 - `ok`: how many sites offer it, `0` on most nodes.
 
+### Z. The POSTs that wait for a challenge (`native-post`)
+
+A POST that meets a challenge is kept (90 s, up to 512 KB) and put back when its visitor has solved it. `cfm.lua` did, and cfm-edge takes it over (its
+`NATIVE-FLOW.md`, step 4). By host, `$cfm_post_mode` in `cfm-edge.conf`: `compare` (the default: `cfm.lua` keeps it and puts it back; cfm-edge keeps it
+too, and says whether it would have put back the same), `on` (`/etc/cfm-edge/cfm-post.conf`, a line `example.com on;`, then a reload) or `off`.
+
+- `warn`: cfm-edge would have put something else back (`differ`; `post_differ in=…` in the edge's error log names the part, never what is in it), or a
+  fault of its own (`failed`).
+- `ok` with counts: `kept`, `waiting`, `back`, `same`, `not_theirs` (too late, another client, or a second time), `unfit` (another path, or no
+  plain GET), `refused` (no room), `pushed_out` (for a newer one), `gone` (compared, and cfm-edge's had to go already; `cfm.lua` has no limit for a client). Few come back: nearly all that meet a challenge with a POST are bots.
+
 ## Output
 
 ```jsonc
@@ -855,7 +867,7 @@ Lua asks, and cfm-edge says whether it would have asked the same), `on` (`/etc/c
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–Y, most severe first
+    // one finding per check A–C, E–Z, most severe first
   ]
 }
 ```

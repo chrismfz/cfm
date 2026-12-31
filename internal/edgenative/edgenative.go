@@ -327,6 +327,7 @@ type Stats struct {
 		Uploads *Uploads `json:"uploads"`
 		Flow    *Flow    `json:"flow"` // nil: a cfm-edge without it
 		Ask     *Ask     `json:"ask"`  // nil: a cfm-edge without it
+		Post    *Post    `json:"post"` // nil: a cfm-edge without it
 		// HTTP3 is the list of the sites that offer HTTP/3; nil: a cfm-edge without it.
 		HTTP3 *HTTP3 `json:"http3"`
 	} `json:"native"`
@@ -435,6 +436,23 @@ type Ask struct {
 	// Where cfm_decision.lua asks and cfm-edge is compared.
 	Same   int64 `json:"same"`
 	Differ int64 `json:"differ"`
+}
+
+// Post is what became of the POSTs that met a challenge and that cfm-edge kept (its NATIVE-FLOW.md, step 4), since the edge's start.
+type Post struct {
+	State     string `json:"state"`      // on, off
+	Waiting   int64  `json:"waiting"`    // now
+	Kept      int64  `json:"kept"`       // where cfm.lua keeps them and cfm-edge is compared, too
+	Back      int64  `json:"back"`       // put back by cfm-edge
+	NotTheirs int64  `json:"not_theirs"` // asked for too late, by another client, or twice
+	Refused   int64  `json:"refused"`    // there was no room
+	PushedOut int64  `json:"pushed_out"` // had to go for a newer one
+	Unfit     int64  `json:"unfit"`      // asked for with another path, or by no plain GET
+	Failed    int64  `json:"failed"`     // a fault of cfm-edge's own
+	// Where cfm.lua puts them back and cfm-edge is compared.
+	Same   int64 `json:"same"`
+	Differ int64 `json:"differ"`
+	Gone   int64 `json:"gone"` // cfm-edge's had to go already
 }
 
 // Uploads is what cfm-edge could not hand the daemon for its ClamAV scan since the edge's start.
