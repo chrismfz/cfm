@@ -300,9 +300,9 @@ func TestEdgeExcludes_ThroughTheEngine(t *testing.T) {
 	}
 	e = engine()
 	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now())
-	r := httptest.NewRequest(http.MethodGet, "/nginx/waf/excludes?client=1", nil)
-	r.Header.Set("X-CFM-Token", "tok")
-	expect("an empty list", 200, `"seq":1`)(call(e.nginxBridge.handleWAFExcludes, r))
+	if b, _ := os.ReadFile(file); !bytes.HasPrefix(b, []byte("CFMEXCL1 1 ")) || !bytes.HasSuffix(b, []byte("\nend 0\n")) {
+		t.Errorf("an empty list: %q", b)
+	}
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
@@ -329,25 +329,20 @@ func TestEdgeExcludes_ThroughTheEngine(t *testing.T) {
 	if err != nil || string(rows) != "e host all 0 0 0 0 0 a.gr\nend 1\n" {
 		t.Fatalf("%q %v", rows, err)
 	}
-	ask := func() (int, string) {
-		r := httptest.NewRequest(http.MethodGet, "/nginx/waf/excludes?client=1", nil)
-		r.Header.Set("X-CFM-Token", "tok")
-		return call(e.nginxBridge.handleWAFExcludes, r)
-	}
-	expect("its number", 200, fmt.Sprintf(`"seq":%d`, seq))(ask())
-	edgeExcludes.mu.Lock() // a write that hangs
-	expect("the list while it is written", 200, `"seq":0`)(ask())
-	edgeExcludes.mu.Unlock()
 	expect("another", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=b.gr")))
-	expect("a list that is not in the file yet", 200, `"seq":0`)(ask())
 	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now())
-	expect("and now it is", 200, fmt.Sprintf(`"seq":%d`, seq+1))(ask())
+	b, _ = os.ReadFile(file)
+	if next, _, rows, err := edgePolicyDecode(edgeExcludesMagic, b); err != nil || next != seq+1 || !strings.HasSuffix(string(rows), "end 2\n") {
+		t.Fatalf("%d after %d: %q %v", next, seq, rows, err)
+	}
 
 	// a list with an entry that the file has not
 	e.wafExcludes.entries["x"] = excludeEntry{Type: "path", Value: "/" + strings.Repeat("x", 1100)}
 	e.wafExcludes.rebuildCompiledLocked()
 	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now())
-	expect("not the whole of it", 200, `"seq":0`)(ask())
+	if f, _ := EdgeWAFExcludesFile(); f.Left != 1 {
+		t.Errorf("left out: %+v", f)
+	}
 	delete(e.wafExcludes.entries, "x")
 	e.wafExcludes.rebuildCompiledLocked()
 

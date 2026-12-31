@@ -3,8 +3,7 @@ package webdetector
 // The WAF's excludes as cfm-edge reads them itself (cfm-edge NATIVE-WAF-EXCLUDES.md, which says the
 // format; its reader is modules/cfm_waf/src/excludes.rs). The entries are excludeStore.List's.
 //
-// cfm-edge decides by it. (An edge that was not reloaded since 2026-12-31 still runs the Lua that decides by the list
-// it asks the bridge for, /nginx/waf/excludes, and compares.) The file is renewed every minute; a list that the daemon cannot read is not written at all.
+// cfm-edge decides by it. The file is renewed every minute; a list that the daemon cannot read is not written at all.
 
 import (
 	"bytes"
@@ -65,21 +64,6 @@ func EdgeWAFExcludesFile() (f EdgeWAFExcludes, err error) {
 		f.Changed = edgeExcludes.changed.Unix()
 	}
 	return f, err
-}
-
-// edgeExcludesSeqOf is the content number of the file when it has the whole of the list of this version
-// (excludeStore.Version), else 0. It never waits: an older edge's Lua decides by the answer that this goes with, and a
-// write to a slow disk may hold the lock.
-func edgeExcludesSeqOf(version uint64) uint64 {
-	x := &edgeExcludes
-	if version == 0 || !x.mu.TryLock() {
-		return 0
-	}
-	defer x.mu.Unlock()
-	if version != x.version || len(x.left) > 0 || !bytes.Equal(x.made, x.rows) {
-		return 0
-	}
-	return x.seq
 }
 
 // edgeExcludesText is a value or a host on a line.

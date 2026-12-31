@@ -44,7 +44,7 @@ only for the request's own client, and only where cfm-edge's country table decid
 
 **To bring the Lua back in a new release:** revert the merge of the pull request that wrote this entry (`git log --merges -- edge-native/0023-waf-excludes`), or by hand: `cfm_waf_excl.lua` into `configs/lua/`, the manifest of
 `scripts/install-edge.sh` and the list in `internal/apiserver/edge_health_reload.go`; its part of `cfm.lua` and the three settings of `cfm_cfg.lua`; the older `cfm_waf_excluded.lua`,
-`ExcludesSeen` in `internal/edgenative` and the check U with it. The bridge's route `/nginx/waf/excludes` stays for one release after this one; if it is gone by then, it comes back too.
+`ExcludesSeen` in `internal/edgenative` and the check U with it. The bridge's route `/nginx/waf/excludes` stayed for one release and is gone (2026-12-31): it comes back too (`handleWAFExcludes`).
 Then, on a test domain: an exclude for one rule is in force within 10 seconds of `cfm webtop waf exclude add`, and gone after `remove`.
 
 ## Tests

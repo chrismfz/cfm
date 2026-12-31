@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"cfm/internal/edgenative"
 )
@@ -179,28 +178,6 @@ func TestClientExclude_TenantCannotRemoveIt(t *testing.T) {
 	}
 	if got := filterExcludeListForScope(s.List(), scope); len(got) != 0 {
 		t.Fatalf("listed to the tenant: %+v", got)
-	}
-}
-
-func TestClientExclude_BridgeGivesItOnlyToAnEdgeThatKnows(t *testing.T) {
-	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
-	b.ListWAFExcludes = func() []excludeEntry {
-		return []excludeEntry{
-			{Type: "path", Value: "/a", RuleIDs: []int{402}},
-			{Type: "path", Value: "/b", RuleIDs: []int{402}, CountryIn: []string{"GR"}, ASNIn: []uint32{6799}},
-		}
-	}
-	for url, want := range map[string]int{"/nginx/waf/excludes": 1, "/nginx/waf/excludes?client=1": 2} {
-		req := httptest.NewRequest(http.MethodGet, url, nil)
-		req.Header.Set("X-CFM-Token", "tok")
-		w := httptest.NewRecorder()
-		b.handleWAFExcludes(w, req)
-		var got struct {
-			Entries []excludeEntry `json:"entries"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Entries) != want {
-			t.Errorf("%s: %v %s", url, err, w.Body)
-		}
 	}
 }
 

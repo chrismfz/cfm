@@ -178,18 +178,6 @@ func (e excludeEntry) coversClient(country string, asn uint32) bool {
 	return true
 }
 
-// everyClient leaves out the entries for some clients: what a reader that does
-// not know them may be given.
-func everyClient(entries []excludeEntry) []excludeEntry {
-	out := make([]excludeEntry, 0, len(entries))
-	for _, e := range entries {
-		if !e.forSomeClients() {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
 // readExcludeClient reads country_in= and asn_in= (comma lists; "AS15169" or
 // "15169") of a WAF exclude write, and takes the client- prefix off type. The
 // prefix without a list is an error.
