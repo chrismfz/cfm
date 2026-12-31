@@ -174,11 +174,7 @@ func (e *Engine) handleWAFEngineSummary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	scope := vhostScopeFromContext(r.Context())
-	key, err := answerKey("waf-summary", e.history.epoch.Load(), scope, p)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
+	key := answerKey("waf-summary", e.history.epoch.Load(), scope, p)
 	e.wafAnswers.writeSharedJSON(w, key, wafSummaryTTL, func() (any, error) {
 		return e.wafSummary(p, scope, time.Now())
 	})
@@ -211,11 +207,7 @@ func (e *Engine) handleWAFEngineCounts(w http.ResponseWriter, r *http.Request) {
 	}
 	hours := wafHours(r.URL.Query())
 	scope := vhostScopeFromContext(r.Context())
-	key, err := answerKey("waf-counts", e.history.epoch.Load(), scope, hours)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
+	key := answerKey("waf-counts", e.history.epoch.Load(), scope, hours)
 	e.wafAnswers.writeSharedJSON(w, key, wafCountsTTL, func() (any, error) {
 		to := time.Now()
 		c := wafEventCounts{FromUnix: to.Add(-time.Duration(hours) * time.Hour).Unix(), ToUnix: to.Unix(), Hours: hours}

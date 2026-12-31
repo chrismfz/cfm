@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -37,10 +38,10 @@ const sharedAnswersMaxBytes = 16 << 20
 
 // answerKey names an answer: what was asked (kind and params, as parsed, so an
 // unknown query parameter makes no new answer), whose vhosts it covers and
-// which state of the history it was read from. An admin's scope is null and a
+// which state of the history it was read from. An admin's scope is nil and a
 // scoped caller's a list, an empty one included: never the same key, whatever
 // the list holds.
-func answerKey(kind string, epoch int64, scope map[string]struct{}, params any) (string, error) {
+func answerKey(kind string, epoch int64, scope map[string]struct{}, params any) string {
 	var hosts []string
 	if scope != nil {
 		hosts = make([]string, 0, len(scope))
@@ -49,8 +50,10 @@ func answerKey(kind string, epoch int64, scope map[string]struct{}, params any) 
 		}
 		slices.Sort(hosts)
 	}
-	b, err := json.Marshal([]any{kind, epoch, hosts, params})
-	return string(b), err
+	// %#v, not JSON: it quotes every byte, where JSON writes all invalid UTF-8
+	// as the same character and two scopes could meet in one key. A nil list
+	// and an empty one differ too. params must hold no pointer.
+	return fmt.Sprintf("%q %d %#v %#v", kind, epoch, hosts, params)
 }
 
 // get returns the answer for key, making it if nobody has. An error is given

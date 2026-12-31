@@ -64,6 +64,9 @@ func TestIPShortSharedKeepsAWhile(t *testing.T) {
 	if len(first) != 10 {
 		t.Fatalf("%d rows", len(first))
 	}
+	if cap(first) > 20 {
+		t.Errorf("the 10 rows kept hold room for %d: the whole window's", cap(first))
+	}
 	if again := e.ipShortShared(10); &again[0] != &first[0] {
 		t.Error("walked again at once")
 	}

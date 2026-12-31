@@ -701,11 +701,13 @@ async function refreshLuaStats() {
   //
   // The WAF hits are counted over 24 h of history, so the timer reads them
   // every WAF_COUNTS_MS and shows what it has in between.
+  // The age counts from the question, and a tick may come a little early:
+  // hence the slack, without which the third tick would skip as well.
   const WAF_COUNTS_MS = 30000;
   async function wafCounts(byTimer) {
-    if (byTimer && state.waf && performance.now() - state.wafAt < WAF_COUNTS_MS) return state.waf;
-    state.waf = await api('/v1/waf/engine/counts?hours=24').catch(() => null);
+    if (byTimer && state.waf && performance.now() - state.wafAt < WAF_COUNTS_MS - 5000) return state.waf;
     state.wafAt = performance.now();
+    state.waf = await api('/v1/waf/engine/counts?hours=24').catch(() => null);
     return state.waf;
   }
 

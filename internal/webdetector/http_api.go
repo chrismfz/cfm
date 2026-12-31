@@ -4,6 +4,7 @@ package webdetector
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -315,7 +316,7 @@ func (e *Engine) ipShortShared(limit int) []IPSignals {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.rows == nil || m.limit != limit || time.Since(m.at) >= ipShortTTL {
-		m.rows = e.IPShort(limit)
+		m.rows = slices.Clone(e.IPShort(limit)) // a copy: the slice it cuts holds every address of the window
 		m.limit, m.at = limit, time.Now()
 	}
 	return m.rows

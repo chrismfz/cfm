@@ -85,20 +85,18 @@ func TestAnswerKeySeparatesScopes(t *testing.T) {
 	seen := map[string]string{}
 	for name, scope := range map[string]map[string]struct{}{
 		"admin": nil, "empty": set(), "blank": set(""), "a": set("a"), "b": set("b"), "a,b as two": set("a", "b"), "a,b as one": set("a,b"),
-		"quoted": set(`a","b`), "null": set("null"),
+		"quoted": set(`a","b`), "null": set("null"), "nil": set("nil"),
+		"byte ff": set("a\xff"), "byte fe": set("a\xfe"), "the replacement": set("a\ufffd"),
 	} {
-		key, err := answerKey("k", 0, scope, "q")
-		if err != nil {
-			t.Fatal(err)
-		}
+		key := answerKey("k", 0, scope, "q")
 		if other, dup := seen[key]; dup {
 			t.Errorf("%s and %s share the key %s", name, other, key)
 		}
 		seen[key] = name
 	}
-	one, _ := answerKey("k", 0, set("x", "y", "z"), "q")
+	one := answerKey("k", 0, set("x", "y", "z"), "q")
 	for range 20 {
-		if two, _ := answerKey("k", 0, set("z", "y", "x"), "q"); one != two {
+		if two := answerKey("k", 0, set("z", "y", "x"), "q"); one != two {
 			t.Fatal("the same scope gives two keys")
 		}
 	}

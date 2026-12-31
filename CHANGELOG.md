@@ -28,12 +28,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The WAF log and `cfm webtop waf` answer about four times faster, and pages opened together share one answer.** Identical requests within 5 seconds (10 for the Dashboard's counts) get the
   same one, so the newest hit can be that old. An answer is shared only between users who see the same vhosts. A site owner's request reads only their own vhosts' events: 5 ms where it took
   1.5 s. Fifteen site owners at once: 0.13 s of CPU, was 32 s.
-- **The WebDetector page of a site owner costs its own vhosts, not the node's** (`webdet/top-short`, `webdet/vhosts`), and the operator's walks the addresses of the window once
+- **The WebDetector page of a site owner sums the traffic of its own vhosts, not the node's** (`webdet/top-short`), the list of vhosts (`webdet/vhosts`) sums none, and the operator's page walks the addresses of the window once
   for its two lists, not twice.
 
 ### Fixed
-- **Reading the history no longer holds up its writes.** While a long read ran (the WAF log, the event history, the hit rates), each new event waited for it, and so did what had
-  reported it. Reads now have connections of their own; the hourly cleanup waits for them without stopping the writes.
+- **Reading the history no longer holds up its writes.** While a long read ran (the WAF log, the event history, the hit rates), each new event waited for it, and with it a visitor
+  who had just solved a challenge. Reads now have connections of their own; the hourly cleanup waits for them without stopping the writes.
 
 ## 2026.12.31
 

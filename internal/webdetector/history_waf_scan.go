@@ -113,8 +113,8 @@ func (s *HistoryStore) scanWAFEvents(from, to int64, scope map[string]struct{}, 
 	const cols = `SELECT id, ts_unix, event_type, host, ip, mode, reason, status_code, payload_json`
 	obs, args := wafWindow("waf_observe", from, to, hosts)
 	trg, args2 := wafWindow("waf_trigger", from, to, hosts)
-	// One arm per type: each comes out of the index in order and SQLite merges
-	// the two, where `event_type IN (...)` sorted the whole window, payloads
+	// One arm per type. For an admin each comes out of the index in order and
+	// SQLite merges the two (a scope's rows, by host, it still sorts), where `event_type IN (...)` sorted the whole window, payloads
 	// included, through a temporary file.
 	rows, err := db.Query(`SELECT * FROM (`+cols+obs+` UNION ALL `+cols+trg+`)
 ORDER BY ts_unix DESC, id DESC`, append(args, args2...)...)
