@@ -19,17 +19,9 @@ export function pctText(n, all) {
 
 export const countText = (n) => num(n).toLocaleString("en-US");
 
-// ── Finding a site ───────────────────────────────────────────────────────────
+// ── The sites ────────────────────────────────────────────────────────────────
 
-// What is typed need not be spelled as the name is: "enautilia" finds e-nautilia.gr.
-const loose = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-
-const TAGS = Object.freeze({
-  on: ["page cache on", "ok", 0], trial: ["on trial", "info", 1], static: ["static files only", "", 2],
-  gain: ["could gain", "warn", 3], none: ["", "", 4], off: ["opted out", "", 4],
-});
-
-// knownSites: every site this page has heard of, once. www.x is x, unless www.x has the policy or is all the caller may ask for.
+// knownSites: every site this page has heard of, once, as { host, kind }. www.x is x, unless www.x has the policy or is all the caller may ask for.
 export function knownSites({ entries = [], history = [], gain = [], vhosts = [], inScope = () => true } = {}) {
   const out = new Map();
   const has = new Set((entries || []).map((e) => canonHost(e && e.host)));
@@ -43,28 +35,13 @@ export function knownSites({ entries = [], history = [], gain = [], vhosts = [],
   for (const r of gain || []) add(r && r.host, r && r.trial ? "trial" : "gain");
   for (const r of history || []) add(r && r.host, "none");
   for (const h of vhosts || []) add(h, "none");
-  return [...out.values()].map((s) => ({ ...s, tag: TAGS[s.kind][0], tone: TAGS[s.kind][1] }));
+  return [...out.values()];
 }
 
 function entryKind(e) {
   if (e && e.micro && e.micro.enabled) return "on";
   if (e && e.trial_since) return "trial";
   return isOptOut(e) ? "off" : "static";
-}
-
-// pickSites: the ones that match, the best first: the very name, then those that begin so, then those with the cache on.
-export function pickSites(query, sites, limit = 12) {
-  const q = loose(query);
-  const typed = canonHost(query).replace(/^www\./, "");
-  const rank = (s) => {
-    const l = loose(s.host);
-    if (s.host === typed) return 0;
-    return l.startsWith(q) ? 1 : 2;
-  };
-  return (sites || []).filter((s) => !q || loose(s.host).includes(q))
-    .map((s) => ({ s, r: rank(s) }))
-    .sort((a, b) => a.r - b.r || TAGS[a.s.kind][2] - TAGS[b.s.kind][2] || a.s.host.localeCompare(b.s.host))
-    .slice(0, limit).map((x) => x.s);
 }
 
 // ── The report ───────────────────────────────────────────────────────────────
@@ -319,10 +296,8 @@ function whenText(at, daily) {
 export function siteActions(report, { inScope = true } = {}) {
   const wild = isWildcard(report.host);
   return {
-    edit: Boolean(report.entry),
-    create: (report.kind === "none" || isWildcard(report.covered)) && !report.noSite && !wild && inScope,
     trial: !report.noSite && ["none", "static", "off"].includes(report.kind) && !isWildcard(report.covered) && !wild && inScope,
-    turnOn: report.kind === "trial", endTrial: report.kind === "trial",
+    endTrial: report.kind === "trial",
     purge: report.kind === "on" || report.kind === "static",
   };
 }

@@ -10,9 +10,10 @@ import "../../shared/ui-scope.js";
 import { createWebdetApp } from "../core.js";
 import { siteCacheMixin } from "../feature-site-cache.js";
 import { siteCacheSiteMixin } from "../feature-site-cache-site.js";
+import { siteCacheOverviewMixin } from "../feature-site-cache-overview.js";
 
 createWebdetApp({
   pageMode: "site-cache",
   sections: ["site_cache"],
-  mixins: [siteCacheMixin, siteCacheSiteMixin],
+  mixins: [siteCacheMixin, siteCacheSiteMixin, siteCacheOverviewMixin],
 });

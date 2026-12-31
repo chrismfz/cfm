@@ -218,8 +218,12 @@ type SiteCacheEntry struct {
 	// the page cache were on and stores none. Never with Micro on. An entry made for a trial alone has it
 	// equal to CreatedAt, and goes with it.
 	TrialSince *time.Time `json:"trial_since,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	// PagesTried: the page cache is off, and was on before or had a trial of at least siteCacheScopedTrial. So a
+	// scoped token may turn it on (siteCacheScopedPages). Set by the store alone (setLocked), never with Micro on, so
+	// that a downgrade stops caching no page that is cached now.
+	PagesTried bool      `json:"pages_tried,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 	// A NEW field must be `omitempty`, with its zero value meaning the old
 	// behaviour: load freezes any row with a field it does not know (see
 	// siteCacheStore.frozen), so a field an older build would see on every
@@ -775,7 +779,7 @@ func (s *siteCacheStore) normalizeEntry(in SiteCacheEntry) (SiteCacheEntry, erro
 		return SiteCacheEntry{}, err
 	}
 	if r.Micro.Enabled { // the real thing ends it
-		r.TrialSince = nil
+		r.TrialSince, r.PagesTried = nil, false
 	} else if r.TrialSince != nil && strings.HasPrefix(h, "*.") {
 		return SiteCacheEntry{}, errors.New("a trial is of one site, not of a wildcard")
 	}
@@ -839,7 +843,7 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 	if !existed {
 		merged = SiteCacheEntry{Host: h}
 		if s.hasFrozenLocked(h) && ((p.Static != nil && p.Static.Enabled != nil && *p.Static.Enabled) ||
-			(p.Micro != nil && p.Micro.Enabled != nil && *p.Micro.Enabled) || p.Trial != nil && *p.Trial) {
+			(p.Micro != nil && p.Micro.Enabled != nil && *p.Micro.Enabled) || p.Preset != "" || p.Trial != nil && *p.Trial) {
 			// The host has a stored policy this build cannot load: merging onto
 			// an empty one would silently drop that policy's settings (its
 			// cookie rails first). Only an explicit off is allowed — it
@@ -888,10 +892,38 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 		}
 		return SiteCacheEntry{}, errors.New("new policy enables no tier: enable static and/or micro with a recipe, or set BOTH tiers off explicitly for an opt-out")
 	}
+	if scoped && merged.Micro.Enabled {
+		if err := siteCacheScopedPages(s.entries[h], h, time.Now()); err != nil {
+			return SiteCacheEntry{}, err
+		}
+	}
 	if !existed && scoped {
 		merged.ScopeHosts = []string{h}
 	}
 	return s.setLocked(merged)
+}
+
+// siteCacheScopedTrial: how long a site's pages must have been on trial before a scoped token (a site's owner, a
+// reseller) may turn the page cache on (operator, 2026-12-31). Static files need none, and an admin none at all.
+const siteCacheScopedTrial = 24 * time.Hour
+
+// siteCacheTriedLongEnough: e's trial that runs is as long as that.
+func siteCacheTriedLongEnough(e SiteCacheEntry, now time.Time) bool {
+	return e.TrialSince != nil && now.Sub(*e.TrialSince) >= siteCacheScopedTrial
+}
+
+// siteCacheScopedPages: may a scoped token have the page cache of h on? prev is the stored policy, zero for none.
+func siteCacheScopedPages(prev SiteCacheEntry, h string, now time.Time) error {
+	switch {
+	case prev.Micro.Enabled || prev.PagesTried || siteCacheTriedLongEnough(prev, now):
+		return nil
+	case strings.HasPrefix(h, "*."):
+		return errors.New("the page cache of a wildcard is the server operator's to turn on: a site is tried by its own name")
+	case prev.TrialSince != nil:
+		return fmt.Errorf("the page cache can be turned on after a trial of one day: this one began %s, wait until %s",
+			prev.TrialSince.Format("2006-01-02 15:04 UTC"), prev.TrialSince.Add(siteCacheScopedTrial).Format("2006-01-02 15:04 UTC"))
+	}
+	return errors.New("the page cache can be turned on after a trial of one day: start one (it stores nothing and changes nothing for visitors)")
 }
 
 // trialLocked starts or ends a trial in e as p says; ended: one that ran is over, and p says nothing of the
@@ -980,6 +1012,7 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 		// Preserve the original opt-in attribution: an admin edit (nil scope →
 		// empty ScopeHosts) must not erase which tenant first enabled caching.
 		norm.ScopeHosts = prev.ScopeHosts
+		norm.PagesTried = !norm.Micro.Enabled && (prev.PagesTried || prev.Micro.Enabled || norm.TrialSince == nil && siteCacheTriedLongEnough(prev, now))
 	} else {
 		if len(s.entries) >= maxSiteCacheEntries {
 			return SiteCacheEntry{}, fmt.Errorf("too many site-cache entries (max %d)", maxSiteCacheEntries)

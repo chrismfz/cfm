@@ -3,30 +3,35 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ignoreText } from "./site-cache-model.js";
 import { siteCacheSiteMixin } from "./feature-site-cache-site.js";
+import { siteCacheOverviewMixin } from "./feature-site-cache-overview.js";
 
 function page(answers = {}) {
-  const p = { ...siteCacheSiteMixin.data(), ...siteCacheSiteMixin.methods, scEntries: [{ host: "e-nautilia.gr", micro: { enabled: true } }], scHistory: [], scGain: [], knownVhosts: [], urls: [], asked: [],
+  const p = { ...siteCacheSiteMixin.data(), ...siteCacheOverviewMixin.data(), ...siteCacheSiteMixin.methods, ...siteCacheOverviewMixin.methods, isScoped: false, isAdmin: true, allowedVhosts: [], scAdvice: [],
+    scLoaded: true, scHistoryLoaded: true, scGainLoaded: true, scInScope: () => true, scEntries: [{ host: "e-nautilia.gr", micro: { enabled: true } }], scHistory: [], scGain: [], knownVhosts: [], urls: [], asked: [],
     formatApiError: (e) => e.message,
     async fetchJSON(u) { p.asked.push(u); const a = answers[u.includes("candidates") ? "gain" : "history"]; if (a instanceof Error) throw a; return a; } };
-  for (const [k, get] of Object.entries(siteCacheSiteMixin.computed)) Object.defineProperty(p, k, { get, configurable: true });
-  globalThis.window = { location: { href: "https://x/cfm-admin/webdetector/site-cache/?vhost=old.gr" }, history: { replaceState: (a, b, u) => p.urls.push(String(u).split("?")[1] || "") }, scrollTo() {} };
+  for (const [k, get] of Object.entries({ ...siteCacheSiteMixin.computed, ...siteCacheOverviewMixin.computed })) Object.defineProperty(p, k, { get, configurable: true });
+  globalThis.window = { location: { href: "https://x/cfm-admin/webdetector/site-cache/?vhost=old.gr" }, history: { pushState: (a, b, u) => p.urls.push(String(u).split("?")[1] || "") }, scrollTo() {} };
   return p;
 }
 
-test("Enter takes the match of a part of a name, and a whole name as it is typed", async () => {
+test("Enter opens the one that matches a part of a name, or a whole name that no list has", async () => {
   const p = page({ history: { hours: 24, rows: [], sites: [], policy: "" }, gain: { rows: [] } });
-  p.scSiteTyped = "enautilia";
-  await p.scSiteEnter();
+  p.scFind = "enautilia";
+  await p.scFindEnter();
   assert.deepEqual([p.scSite, p.urls], ["e-nautilia.gr", ["site=e-nautilia.gr"]]);
   assert.deepEqual(p.asked.sort(), ["v1/site-cache/candidates?host=e-nautilia.gr", "v1/site-cache/history?host=e-nautilia.gr&hours=24"]);
-  p.scSiteTyped = "nautilia.gr"; // a part of another's, but a whole name
-  await p.scSiteEnter();
+  p.scFind = "nautilia.gr"; // a part of another's, but a whole name
+  await p.scFindEnter();
   assert.equal(p.scSite, "nautilia.gr");
-  p.scSiteTyped = "nosuch";
-  await p.scSiteEnter();
-  assert.deepEqual([p.scSite, /no site known here/.test(p.scSiteError)], ["nautilia.gr", true]);
+  p.scFind = "nosuch";
+  assert.deepEqual([p.scFindEnter(), p.scFindNew, p.scFound.length], [undefined, "", 0]);
   p.closeSCSite();
   assert.deepEqual([p.scSite, p.scReport, p.urls.at(-1)], ["", null, ""]);
+  const n = p.urls.length;
+  await p.openSCSite("e-nautilia.gr");
+  p.openSCTool("numbers"); // one step back, not two
+  assert.deepEqual([p.urls.slice(n), p.scSite], [["site=e-nautilia.gr", "tool=numbers"], ""]);
 });
 
 test("a wildcard has no candidate row to ask for; a failed read keeps what is there and says so", async () => {

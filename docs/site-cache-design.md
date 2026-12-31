@@ -788,27 +788,21 @@ cfm webtop site-cache stats [host]        # hit-ratio + HIT/MISS/BYPASS breakdow
 ### 7.3 cfm-admin page "Site cache"
 
 `/cfm-admin/webdetector/site-cache/`, under "Policy" ("Site cache for
-<host>" in the Ctrl-K palette; `?vhost=` filters the list). A
-directory-routed page modelled on Challenge-Access; files in §15. It has:
+<host>" in the Ctrl-K palette; `?vhost=` opens that site). A
+directory-routed page; files in §15. Its words are **Files** (the static tier) and **Pages** (the micro tier). One of three
+views is open, and the address says which (`?site=<host>`, `?tool=<key>`; Back works):
 
-- **callouts** on what each tier does and never does, and the node's
-  `SITE_CACHE` / `MICRO_CACHE_ENFORCE` from the list response's `switches`:
-  the micro tier reads "enforced" or "dry run". When the page cannot tell it
-  says to treat an armed micro tier as live; a `SITE_CACHE = 0` node gets a
-  danger banner;
-- an **editor** (host, static tier + recipe label, micro tier + its TTL
-  menu + recipe label + auth cookies + strict) with a plain-language review
-  sentence. The model validates what the daemon validates (host, TTL, recipe,
-  cookie names, the 32-name cap) and warns about an opt-out, a TTL out of range,
-  a re-enable that starts the cache over, a host a wildcard covers;
-- **Check one URL**: the §11.3 debug-stamp `curl` for a vhost and path;
-- the **policy table** (filters, search, sort incl. HIT %; per row Edit,
-  Check, Purge, Turn off = the opt-out, and a separate, labelled Delete =
-  `remove`, whose confirm names the wildcard the host will then follow);
-  **Purge all** for an admin; the unloadable hosts with Delete (and Turn off
-  where the host is still valid);
-- a **Recipes** panel (§8) with a per-vhost preview, and a **Hit counts**
-  table (§11).
+- **the list** (`site-cache-overview-model.js`): one row and one step for each site known here, in tabs "Need a look", "On", "Worth a
+  trial", "All". What a site gains and the step are the daemon's (`site_cache_advice.go`); the page shortens the words and adds two
+  things of its own: a site whose pages take 3 s or more ("a cache does not fix that"), and which candidates are worth a trial (over a
+  day: 200 pages of people, 20 % that could be copies, 10 minutes saved). A scoped caller gets the two switches in each row instead;
+- **one site**: the next step, the switches (Files, Pages, how fresh, empty it when I save), what it gives; folded below, the reasons
+  one by one, all the other numbers (by the hour, bots, data), and **Advanced**, the whole editor, which always holds the open site;
+- **the tools**: all settings (the policy table, Purge all), what it gave, cookies in the way, trials and candidates, live counts, the
+  recipes (§8), the rules and the node's switches; for an admin also the §11.3 debug-stamp `curl` (it runs on the server).
+
+Nothing the page can tell is dropped when it is simplified: what leaves the front goes under Advanced, More or Tools (operator,
+2026-12-31). When the page cannot tell the node's switches it says to treat an armed micro tier as live.
 
 **Saves are merge patches carrying only what the operator decided** (§6): a
 new policy sends only the tiers turned on (both off explicitly for an
@@ -821,6 +815,11 @@ save resend the whole form:** that silently reverted a concurrent cookie-rail
 change, and a new-policy form over an existing host switched its caching off.
 Turning the micro tier on asks for confirmation unless the node is known to
 be in a dry run.
+
+**Pages for a scoped caller need a trial first** (operator, 2026-12-31): a site's owner or a reseller turns the static tier on freely,
+the micro tier only after the site was on trial for a day, or where it was on before (`siteCacheScopedPages`, in the daemon: the
+page only explains it). `pages_tried` on a policy whose micro tier is off is what remembers it; deleting the policy forgets it. A
+wildcard cannot be tried, so its micro tier is an admin's to turn on. What was on before the rule stays on.
 
 **Scoped users:** `site-cache` stays **out** of `ADMIN_ONLY_NAV_PATHS`
 (`controller-bootstrap.js`), and `v1/site-cache/` is in both the viewer write
@@ -1025,7 +1024,7 @@ are all its pages; `points` has the hours for the chart, bots and script-fetched
   in-scope host that resolves to nothing returns `rows: null`).
 - **CLI:** `cfm webtop site-cache stats [host]`. **MCP:** `site_cache_stats`
   (and `site_cache_status` for the policies).
-- **cfm-admin:** a HIT % column in the policy table and the Hit counts table
+- **cfm-admin:** a HIT % column in the policy table and the "Live counts" table
   (§7.3).
 - **Debug stamp** `X-CFM-Cache: observe static=on|off micro=<ttl>s[+<old>s]|off gen=<n> …`, only on a request that sends
   `X-CFM-Cache-Debug` from a trusted source (loopback / link-local, the box's
@@ -1284,8 +1283,9 @@ runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
   maps, the static-asset and `@cfm_micro_<n>s` locations, the `location /` sentinel, the HTTPS header
   filter, the log-phase hook.
 - **UI:** `internal/webui/static/webdetector/site-cache/index.html`,
-  `assets/webdet/pages/site-cache.js`, `feature-site-cache.js`,
-  `site-cache-model.js`, `site-cache-recipes.js`, plus `nav.js` / `core.js`
+  `assets/webdet/pages/site-cache.js`, `feature-site-cache.js` (loads, saves, the
+  editor), `feature-site-cache-overview.js` + `site-cache-overview-model.js` (the list, the switches, the tools),
+  `feature-site-cache-site.js` + `site-cache-site-model.js` (one site's numbers), `site-cache-model.js`, `site-cache-recipes.js`, plus `nav.js` / `core.js`
   hooks.
 - **Install:** `scripts/cfm-cache-dirs.sh` (deb postinst, rpm `%post`, both
   installers); `configs/detectors.conf` (`[webdetector]` knobs).
