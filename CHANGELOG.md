@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.31
+
 ### Added
 - **Five new WAF rules, all of them only log.** 105: a path that climbs out of its folder, in a form's field, a JSON body or a cookie. 448: a body sent
   with another method than POST, and which rules it would meet. 10046: Product Filter by WBW before 3.4.7 (CVE-2026-112866). 10047: PPOM for
@@ -62,8 +66,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Removed
 - What nothing asks for since 2026.12.31: the bridge's `/nginx/waf/excludes`, and a key that the panel ports set and nothing read.
-
-## 2026.12.31
 
 ### Added
 - **Another panel can say how many accounts a reseller's token covers** (`accounts` in `POST /api/v1/auth/token`, for NGM's resellers): the
