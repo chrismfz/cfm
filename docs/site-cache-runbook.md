@@ -249,7 +249,7 @@ access log:
   before micro is ever asked: `clearance` (a visitor holding a valid
   `cfm_clearance` cookie, on an edge conf older than 2026-11-24 only: since,
   the fast path is a micro entry and gives micro's own reasons), `waf` (a logonly WAF hit other than rule 337 or 531 alone, or an uninspected request) and
-  `self-ip` (the node's own addresses), and `cdn` for a CDN of the bypass list
+  `self-ip` (the node's own addresses, and `IGNORE_IPS` / `IGNORE_NETS`), and `cdn` for a CDN of the bypass list
   (QUIC.cloud), which is never micro-cached. So does `websocket`: a WebSocket
   handshake always goes to the origin. A crawler of the bypass list
   (Googlebot, Bingbot, Applebot, …) on a micro-armed vhost IS micro-cached,
@@ -427,6 +427,10 @@ cfm webtop site-cache trial shop.example off
 - What a trial does not see: a request without `Accept-Encoding` (never stored), and the pages that a save would have emptied. A cookie
   that the site sets only for who agreed to Complianz' banner keeps a page out of a trial, and not out of the cache, which hides the answer. It counts
   nothing while `SITE_CACHE` or `MICRO_CACHE_ENFORCE` is 0.
+- The server's own requests count in neither, nor do those from `IGNORE_IPS` / `IGNORE_NETS`: the edge never gives them a copy. So **your own visits from the office may not
+  show in a trial**. A plugin that preloads its cache (WP Rocket) asks for every page from the server's address, as a browser. Until 2026-12-31 such requests counted, and the
+  site looked better on the list and worse on a trial than it is. A trial that ran then is put right by itself, the list within a day; where a cron job
+  warms the site with `curl` or `wget`, start the trial again.
 - The usual find is `PHPSESSID` set on every page. **Never ignore it**: find what opens the session. On the fleet that was PixelYourSite in most
   cases (its settings can turn its session off) and one shop platform. `woocommerce_recently_viewed` comes from WooCommerce's
   "Recently viewed" widget, on product pages: the site can ignore it (`--ignore-recently-viewed`, §3).

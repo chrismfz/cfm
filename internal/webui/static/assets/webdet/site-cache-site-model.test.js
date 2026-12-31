@@ -124,14 +124,14 @@ test("a wildcard's policy: said, edited, and no trial under it", () => {
 test("a trial: where its pages went", () => {
   const since = "2026-12-29T10:00:00Z";
   const trial = { since, copies: 60, first: 30, cookie: 10, other: 100, bots: 50, bots_copies: 10, freed: 5, saved_seconds: 60, freed_seconds: 5, saved_bytes: 12e6,
-    why: { "self-ip": 100, auth: 12, waf: 3, strict: 3 }, cookies: [{ cookie: "PHPSESSID", how: "set", pages: 12 }] };
+    why: { range: 100, auth: 12, waf: 3, strict: 3 }, cookies: [{ cookie: "PHPSESSID", how: "set", pages: 12 }] };
   const history = { policy: "a.gr", rows: [], sites: [] };
   const entries = [{ host: "a.gr", static: {}, micro: {}, trial_since: since }];
   const r = siteReport("a.gr", { history, entries, gain: { rows: [{ host: "a.gr", people: 200, avg_ms: 40, trial }] }, switches: { siteCache: true, microEnforce: false } });
   assert.deepEqual([r.kind, tile(r, "pct"), tile(r, "bytes")[0], tile(r, "takes")[0]], ["trial", ["30 %", "of 200 pages of people"], "12.0 MB", "40 ms"]);
   assert.match(r.say, /^30 % .* Up to 33 %/);
   assert.match(r.warn, /MICRO_CACHE_ENFORCE/);
-  assert.deepEqual(r.causes.map((c) => [c.name, c.pages]), [["From the server itself", 100], ["The first request of a page", 62], ["Cookie PHPSESSID", 12], ["Several cookies", 3], ["The WAF had a hit", 3]]);
+  assert.deepEqual(r.causes.map((c) => [c.name, c.pages]), [["A part of a file", 100], ["The first request of a page", 62], ["Cookie PHPSESSID", 12], ["Several cookies", 3], ["The WAF had a hit", 3]]);
   assert.equal(r.causes.reduce((a, c) => a + c.pages, r.causesOf.copies), r.causesOf.pages);
   assert.deepEqual([r.causesOf.pages, r.causesOf.copies], [250, 70]);
   assert.deepEqual([siteActions(r).turnOn, siteActions(r).trial], [true, false]);
