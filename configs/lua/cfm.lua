@@ -1225,6 +1225,23 @@ end
 -- skip every step below); the request just keeps its cfm_nc.
 pcall(strip_cdn_bust_arg)
 
+-- ── What cfm-edge did of the steps 0 to 0c ──────────────────────────────────
+-- NATIVE: these steps move into cfm-edge (`cfm_flow front`, its NATIVE-FLOW.md, step 2; edge-native/README.md "In
+-- flight"). $cfm_flow says how far it is with this request:
+--   ""             nothing: every step below is taken (an older cfm-edge or conf, a host that is off, a request it leaves)
+--   "on:<floor>"   they are taken and none ended the request; <floor> is the fingerprint policy's challenge, if any
+--   "held:<floor>" the same, for a crawler whose vhost is in lockdown
+--   "=<word>"      compared: the Lua takes them all and decides, and took() says whether it came to the same word
+-- A request that ended there never comes here.
+local flow = ngx.var.cfm_flow or ""
+local flow_did, flow_floor = flow:match("^(%l+):([%w_]*)$")
+local flow_word = flow:sub(1, 1) == "=" and flow:sub(2) or nil
+local function took(word)
+  if not flow_word then return end
+  if native_ok then pcall(native.flow_compared, flow_word, word) end
+  flow_word = nil -- the first step that ends or decides it is the one
+end
+
 -- ── Step 0: Static IP/CIDR bypass ───────────────────────────────────────────
 -- challenge_waf_bypass.conf: "1" = a crawler, "2" = a CDN fetching for a
 -- site's visitors (QUIC.cloud). A vhost in LOCKDOWN (a manual vhost challenge
@@ -1246,17 +1263,19 @@ pcall(strip_cdn_bust_arg)
 local lockdown_held = false
 do
   local bp = ngx.var.cfm_bypass_ip
+  if flow_did then bp = flow_did == "held" and "1" or "0" end
   if bp == "1" or bp == "2" then
-    local held = false
+    local held = flow_did == "held"
     if bp == "1" then
       ngx.ctx.cfm_micro_class = "crawler"
-      if tables_ok then
+      if tables_ok and not held then
         local ok, act = pcall(tables.lockdown, host)
         held = ok and act == true
       end
     end
     lockdown_held = held
     if not held then
+      took(bp == "2" and "cdn" or "crawler")
       ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
       if bp == "2" then micro_skip("cdn") return end
       local crawler_target = micro_cache_target()
@@ -1278,9 +1297,10 @@ end
 -- EDGE_BAN_MODE=log it only counts and logs (enforce, 403, is the default). Never
 -- raises (verdict pcalls itself) and fails open: a missing module or list
 -- answers "not banned".
-do
+if not flow_did then
   local ok, eb = pcall(require, "cfm_edgeban")
   if ok and type(eb) == "table" and eb.verdict and eb.verdict(ip) == "block" then
+    took("ban")
     ngx.header["X-CFM-Action"] = "block"
     ngx.header["X-CFM-Edge-Ban"] = "1"
     ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
@@ -1289,25 +1309,21 @@ do
 end
 
 -- ── Step 0a: Local-origin hard bypass ────────────────────────────────────────
-do
-  local p = peer_ip; local has_cf = cf_ip ~= ""; local srv = ngx.var.server_addr or ""
+-- Whom CFM leaves alone (the node's own addresses, loopback, IGNORE_IPS / IGNORE_NETS), and the node itself where that list is
+-- not there yet. A neighbour in a private network (10/8, 172.16/12, 192.168/16) passed here too until 2026-12-31: name one
+-- that has to in IGNORE_NETS.
+if not flow_did then
+  local srv = ngx.var.server_addr or ""
   if is_self_origin(ip) then
+    took("alone")
     ngx.header["X-CFM-Bypass"] = "self_ip"
     log_route(ngx.INFO, "bypass=self_ip ip=" .. tostring(ip) .. " peer=" .. tostring(peer_ip) .. " host=" .. host)
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
     micro_skip("self-ip")
     return
   end
-  if not has_cf and p ~= "" then
-    local b2 = tonumber(p:match("^172%.(%d+)%."))
-    if (p == srv)
-       or (p:sub(1, 8) == "192.168.") or (p:sub(1, 3) == "10.")
-       or (b2 and b2 >= 16 and b2 <= 31) then
-      ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
-      return
-    end
-  end
-  if has_cf and srv ~= "" and ip == srv then
+  if srv ~= "" and (cf_ip == "" and peer_ip or ip) == srv then
+    took("own")
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
     return
   end
@@ -1355,10 +1371,11 @@ end
 -- origin). Read from the header: $cfm_ws_upgrade keeps the value of its first
 -- read, which must come after the POST resume below. The log has no Upgrade,
 -- so the engine's test does not know this one.
-do
+if not flow_did then
   if lower(uri):find("/.well-known/", 1, true) == 1
      and well_known_plain(method, uri, ngx.var.args, ngx.var.request_uri)
      and not lower(ngx.var.http_upgrade):find("websocket", 1, true) then
+    took("well-known")
     ngx.header["X-CFM-Bypass"] = "well-known"
     log_route(ngx.INFO, "bypass=well-known host=" .. host .. " uri=" .. uri)
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
@@ -1373,9 +1390,10 @@ end
 --
 -- Only "throttle" and "block" are supported. An "allow" action keyed on
 -- the UA string would be a trivially spoofable WAF bypass.
-if tables_ok then
+if tables_ok and not flow_did then
   local emerg = tables.ua(ngx.var.http_user_agent)
   if emerg then
+    took("ua-" .. emerg.action)
     if emerg.action == "block" then
       log_route(ngx.WARN, "ua_emerg=block ua=" .. tostring(emerg.ua) ..
         " ip=" .. tostring(ip) .. " host=" .. host)
@@ -1418,12 +1436,14 @@ if CFG.fp_policy and tables_ok then
     -- asking again.
     local raw = require("cfm_tlsfp").value()
     ngx.ctx.cfm_tlsfp_raw = raw or false
+    if flow_did then return flow_floor, nil end -- cfm-edge asked; the tuple is still wanted (Step 2, the decision RPC)
     if not raw then return "", nil end
     return tables.fp(raw)
   end)
   if ok_fp and type(act) == "string" and act ~= "" then
     fp_action = act
     if fp_action == "deny" then
+      took("fp-deny")
       ngx.header["X-CFM-Action"] = "fp_deny"
       ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
       log_route(ngx.WARN, "fp_deny ip=" .. ip .. " host=" .. host ..
@@ -1432,6 +1452,9 @@ if CFG.fp_policy and tables_ok then
     end
   end
 end
+
+-- (FP_POLICY = 0 reaches this Lua and cfm-edge's list some seconds apart: nothing to compare then)
+if CFG.fp_policy then took((lockdown_held and "held:" or "on:") .. fp_action) end
 
 -- ── POST resume ──────────────────────────────────────────────────────────────
 try_apply_post_resume(ip, host)

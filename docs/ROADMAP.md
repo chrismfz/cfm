@@ -386,12 +386,10 @@ binds `::1`.
   someone else's whole /64 (as the kernel autoblock stays per address).
   Revisit only if the burn-in shows a client rotating its /64 there.
 
-- **The RFC1918 peer bypass at cfm.lua Step 0a** — [open]. Found while
-  closing the `fe80::` self bypass (2026-11-19): a direct (non-Cloudflare)
-  peer in 10/8, 172.16/12 or 192.168/16 skips WAF and challenge, so a host on
-  the same private L2 segment (a provider VLAN) can too. Pre-existing and
-  IPv4 only; it exists for private-network origins and proxies. Decide
-  whether to narrow it to the node's own networks or to an explicit list.
+- **The RFC1918 peer bypass at cfm.lua Step 0a** — [decided] 2026-12-31: removed. A direct
+  peer in 10/8, 172.16/12 or 192.168/16 skipped WAF and challenge, so a host on the same
+  private L2 segment could too; none had come in 8 days on 8 nodes. `[global] IGNORE_NETS`
+  is where a private network that has to pass is named.
 - **IPv6 link-local neighbours cannot be nft-banned** — [open]. The edge no
   longer treats `fe80::/10` as self (WAF and challenge apply), but nft's
   `self_v6` set still holds `fe80::/10` and is accepted early in the input

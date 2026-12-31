@@ -51,6 +51,7 @@ ALLOWED_INCLUDES = {
     "cfm-listen-v6-https.con[f]",
     "cfm-body.con[f]",
     "cfm-waf.con[f]",
+    "cfm-flow.con[f]",  # in a map: a host and its word
     "cfm-fp.con[f]",
     "cfm-geo.con[f]",
     "cfm-panel-listeners.conf",

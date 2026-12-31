@@ -72,6 +72,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | T | `native-log` | the edge's `/cfm-admin/native-stats` |
 | U | `native-waf-excludes` | the daemon's list of WAF excludes, `/var/lib/cfm/waf-excludes.policy`, `/run/cfm/waf-excludes.policy`, the edge's `/cfm-admin/native-stats` |
 | V | `native-uploads` | `/var/lib/cfm/nginx/uploads.conf`, the edge's `/cfm-admin/native-stats` |
+| W | `native-flow` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -803,6 +804,17 @@ cfm-edge hands them to the daemon ([clamav.md](clamav.md), "How an upload gets t
   there was no policy (the daemon was stopped for over 3 minutes).
 - `unknown`: a cfm-edge that does not count them.
 
+### W. The first steps of a request (`native-flow`)
+
+The bypass list, edge bans, the node's own addresses and `IGNORE_NETS`, `/.well-known/`, user-agent rules and a fingerprint's policy: `cfm.lua`'s steps 0 to 0c,
+which move into cfm-edge (its `NATIVE-FLOW.md`, step 2). By host, `$cfm_front` in `cfm-edge.conf` says who takes them: `compare` (the default: `cfm.lua`,
+with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf`, a line `example.com on;`, then a reload) or `off`.
+
+- `warn`: cfm-edge's answer was another one than `cfm.lua`'s (`differ`; `flow_differ edge=… lua=…` in the edge's error log says which), or it failed on a
+  request, which `cfm.lua` then had whole (`front_failed`); or, in the last hour, it was asked about a list or a counter it did not have, and let the request go on (`none`).
+- `ok` with counts: what cfm-edge did (`passed`, `bans`, `ua`, `fp`, `went_on`), what was compared (`same`), what it leaves to `cfm.lua` (`left`: a URL with
+  `cfm_nc`, a crawler of a site with the page cache).
+
 ## Output
 
 ```jsonc
@@ -822,7 +834,7 @@ cfm-edge hands them to the daemon ([clamav.md](clamav.md), "How an upload gets t
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–U, most severe first
+    // one finding per check A–C, E–W, most severe first
   ]
 }
 ```
