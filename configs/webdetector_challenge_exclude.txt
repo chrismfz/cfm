@@ -209,6 +209,42 @@ asn=as202042; action=skip
 nets=139.91.201.40, 139.91.200.222, 62.103.124.3, 62.103.124.5; action=skip
 
 # -----------------------------------------------------------------------------
+# 5c) ManageWP (GoDaddy's WordPress manager) — its published static IPs.
+#     https://managewp.com/troubleshooting/what-are-managewp-ips-so-i-can-allow-them-in-my-firewall-settings/
+#     lists 90 addresses, no ranges; they sit in Amazon's shared network, so
+#     no asn= rule would do. One address syncs every site of an account at once
+#     (28 hostnames a minute on rigel, 2026-12-31, ticket 188782), which is
+#     CHALLENGE_UNIQHOSTS_IP's scan, and its POST to wp-load.php cannot solve a
+#     challenge. No ua=: the same IP sends "ManageWP/1.0", "ManageWP" and
+#     "Symfony BrowserKit", the thumbnails a browser's. The WAF still runs. If
+#     the page's list changes, change these lines (and the test's count).
+# -----------------------------------------------------------------------------
+#     Clone
+nets=34.211.180.66, 54.70.65.107, 34.210.224.7, 52.41.5.108, 52.35.72.129; action=skip
+#     Management (dashboard, sync, updates)
+nets=54.191.137.17; action=skip
+#     Backup and other services
+nets=35.162.254.253, 52.11.12.231, 52.11.29.70, 52.11.54.161, 52.24.142.159, 52.25.191.255, 52.34.126.117, 52.34.254.47, 52.35.82.99, 52.36.28.80, 52.39.177.152, 52.41.237.12, 52.43.13.71; action=skip
+nets=52.43.76.224, 52.88.96.110, 52.89.155.51, 54.187.92.57, 54.191.32.65, 54.191.67.23, 54.191.80.119, 54.191.135.209, 54.191.136.176, 54.191.148.85, 54.191.149.8, 52.26.122.21, 52.24.187.29; action=skip
+nets=52.89.85.107, 54.186.128.167, 54.191.40.136, 52.88.119.122, 52.89.94.121, 52.25.116.116, 52.88.215.225, 54.186.143.184, 52.88.197.180, 52.27.171.126, 34.211.178.241, 52.24.232.158, 52.26.187.210; action=skip
+nets=52.42.189.119, 54.186.244.128, 54.71.54.102, 34.210.35.214, 34.213.77.188, 34.218.121.176, 52.10.190.191, 52.10.225.96, 52.11.187.168, 52.25.139.76, 52.43.127.200, 54.191.108.9, 54.70.201.228; action=skip
+nets=44.224.174.169, 52.32.57.81, 44.225.177.160, 34.223.186.249, 44.224.135.238, 44.226.111.14, 44.225.203.104, 44.226.100.122, 44.224.250.144, 44.225.118.211, 54.189.93.69, 44.231.184.112, 44.238.10.27; action=skip
+nets=54.185.116.30, 44.238.58.95, 52.13.23.154, 54.149.16.35, 44.226.97.20, 54.244.242.144, 44.238.67.135, 44.235.15.76, 54.214.47.164, 34.214.48.135, 54.184.234.227, 44.238.241.95, 52.37.217.170; action=skip
+#     Thumbnail generator
+nets=34.214.212.42, 54.203.109.179; action=skip
+#     Uptime monitoring
+nets=35.162.140.124, 54.184.226.94, 3.218.31.131, 54.162.61.185; action=skip
+
+# -----------------------------------------------------------------------------
+# 5d) exit1.dev uptime monitor — its published IPs (Frankfurt, Boston).
+#     https://docs.exit1.dev/monitoring/check-regions (ticket 794934). They are
+#     on the fleet's ignore list too, which stops bans and per-IP challenges
+#     but not a vhost-wide challenge: the monitor would report the site down.
+#     No ua=: its users can change it.
+# -----------------------------------------------------------------------------
+nets=187.77.85.132, 2a02:4780:79:2ec9::1, 177.7.34.19, 2a02:4780:75:77f5::1; action=skip
+
+# -----------------------------------------------------------------------------
 # 6) Applebot (Apple's ASN, Applebot's UA). Measured on the fleet 2026-12-13:
 #    every request from Apple's network (17.166.*, PTR *.applebot.apple.com)
 #    was Applebot, 11k–151k a day per node; no iMessage preview, no Siri. An

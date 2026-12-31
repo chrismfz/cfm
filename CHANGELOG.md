@@ -25,6 +25,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   with another method than POST, and which rules it would meet. 10046: Product Filter by WBW before 3.4.7 (CVE-2026-112866). 10047: PPOM for
   WooCommerce before 34.0.11 (CVE-2026-104801). 10048: a POST to WordPress's batch route from nobody who is logged in. None refuses or challenges anyone; what
   becomes of each is decided from its hits (`docs/waf-rules-ledger.md`). They need the cfm-edge that comes with this release (engine 23), which the package asks for.
+- **ManageWP and the exit1.dev uptime monitor are no longer challenged for how they visit** (tickets 188782, 794934): their published addresses (90 and 4) are in the
+  shipped `webdetector_challenge_exclude.txt`. ManageWP syncs all the sites of an account from one address, which read as a scan (`CHALLENGE_UNIQHOSTS_IP`), and neither
+  can solve a challenge. A vhost-wide challenge is lifted for them too, except in lockdown. The WAF and the bans still apply, and so does a challenge from a WAF rule, a
+  country / ASN policy or a `CHALLENGE` feed. A node whose `/etc/cfm/webdetector_challenge_exclude.txt` was edited keeps its own file: copy sections 5c and 5d and
+  restart cfm.
 
 ### Changed
 - **Asking the daemon for its decision on a request moves into cfm-edge** (its `NATIVE-FLOW.md`, step 3), with the copies of the answers and the breaker.
@@ -36,6 +41,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   upgrade both together (the packages ask for it).
 - **A list of sites with HTTP/3 that the daemon cannot read is not an empty one any more**: the edge goes on with the sites it has, nothing is saved over the file, and
   `edge_health` says so. A URL, or letters that are not ASCII, are refused as a site's name; they never matched.
+
+### Fixed
+- **tbi bank's answer about a loan (`/tbi_status_update_<n>.php`) reaches the shop while the whole site is challenged.** It comes from a server, which
+  can solve nothing, and was lost. The challenge leaves it out, as it does PayPal's and Stripe's; the WAF still reads it. **A node with a WAF exclude for this
+  path needs it no longer**: rule 201 lets such an answer pass since 2026.12.04.
+- **cfm-admin's dashboard shows the edge's `cfm_decisions` counts again** (cached decisions, solved addresses, kept forms, WAF pushes): it asked for them
+  under names that the edge does not have, and showed `-`. Its box with the WAF excludes is gone: the edge's Lua has no list since 2026.12.31
+  (`cfm webtop waf exclude list`, and Excludes in cfm-admin).
+- **A form sent to an address with Greek (or any encoded) letters gets there after a challenge.** The edge keeps a challenged form and sends it on when
+  the visitor has passed; it encoded such an address twice, and the site answered that there is no such page.
+
+### Security
+- **A WAF exclude for a path counts only for a request whose path is as the client sent it** (cfm-edge decides; **needs the next cfm-edge release**). For
+  any other, one with a doubled slash among them, the rules run.
+
+### Removed
+- What nothing asks for since 2026.12.31: the bridge's `/nginx/waf/excludes`, and a key that the panel ports set and nothing read.
 
 ## 2026.12.31
 

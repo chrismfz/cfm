@@ -58,7 +58,7 @@ local function request(tok)
   _G.ngx = {
     HTTP_POST = "POST", INFO = 7,
     ctx = {},
-    var = { arg_cfm_rt = tok },
+    var = { arg_cfm_rt = tok, uri = "/" },
     decode_base64 = function(s) return s end,
     req = {
       get_method = function() return "GET" end,

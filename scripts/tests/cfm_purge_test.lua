@@ -49,12 +49,11 @@ local function fresh_store()
     ["ds|1.2.3.4|example.com|web"]               = "x",
     ["ok_touch|1.2.3.4|example.com|web"]         = "x",
     ["wafpush|WAF_RCE:REVERSE_SHELL|1.2.3.4"]    = "x", -- IP is LAST field
-    ["panel_cooldown|1.2.3.4|panel.example.com"] = "x",
     ["panel_ok|1.2.3.4|panel.example.com"]       = "x",
     ["panel_loop|1.2.3.4|panel.example.com"]     = "x",
     -- Must SURVIVE (different IP, or victim IP only in a non-IP field):
     ["wafpush|403waf_flood|9.9.9.9"]             = "x",
-    ["panel_cooldown|9.9.9.9|panel.example.com"] = "x",
+    ["panel_loop|9.9.9.9|panel.example.com"] = "x",
     ["d|9.9.9.9|1.2.3.4|GET|https|/"]            = "x", -- victim IP as Host field
   }
 end
@@ -64,11 +63,11 @@ local r = purge.purge_ip("1.2.3.4")
 check(r.deleted.decision_cache == 2, "decision_cache should be 2, got " .. tostring(r.deleted.decision_cache))
 check(r.deleted.ok_touch == 1,       "ok_touch should be 1")
 check(r.deleted.wafpush == 1,        "wafpush should be 1 (IP is last field), got " .. tostring(r.deleted.wafpush))
-check(r.deleted.panel == 3,          "panel should be 3, got " .. tostring(r.deleted.panel))
+check(r.deleted.panel == 2,          "panel should be 2, got " .. tostring(r.deleted.panel))
 check(store["clrrv_over|1.2.3.4"] ~= nil, "cfm-edge's own list is overruled until it hears of it")
 
 check(store["wafpush|403waf_flood|9.9.9.9"] ~= nil,             "other-IP wafpush must survive")
-check(store["panel_cooldown|9.9.9.9|panel.example.com"] ~= nil, "other-IP panel must survive")
+check(store["panel_loop|9.9.9.9|panel.example.com"] ~= nil, "other-IP panel must survive")
 check(store["d|9.9.9.9|1.2.3.4|GET|https|/"] ~= nil,            "victim IP in Host field must NOT be purged")
 
 -- ── bad input / missing dict ─────────────────────────────────────────────────

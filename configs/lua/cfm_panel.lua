@@ -463,16 +463,6 @@ local function parse_duration_seconds(raw, fallback)
     return n
 end
 
-local function challenge_state()
-    local sh = ngx.shared and (ngx.shared.cfm_decisions or ngx.shared.cfm_stats)
-    if not sh then return nil end
-    return sh
-end
-
-local function cooldown_key(ip, host)
-    return "panel_cooldown|" .. tostring(ip or "-") .. "|" .. tostring(host or "-")
-end
-
 local function validator_degraded_reason(reason)
     return reason == "module_error" or reason == "crypto_unavailable"
 end
@@ -504,15 +494,6 @@ local function set_loop_marker_cookie(ttl)
         attrs = attrs .. "; Secure"
     end
     append_set_cookie("cfm_vd_loop=1; " .. attrs)
-end
-local function mark_challenge_issued(ip, host, cooldown_ttl)
-    local ttl = tonumber(cooldown_ttl or 0) or 0
-    if ttl <= 0 then return end
-
-    local sh = challenge_state()
-    if not sh then return end
-
-    sh:set(cooldown_key(ip, host), 1, ttl)
 end
 
 local decision_uri = "/__cfm_panel_decide"
@@ -703,10 +684,8 @@ local function challenge_redirect_target(decision, include_loop_marker)
     return with_single_next_arg(loc, safe_next, include_loop_marker)
 end
 
-local function issue_challenge(mode, reason, decision, cooldown_ttl, include_loop_marker)
+local function issue_challenge(mode, reason, decision, include_loop_marker)
     local loc = challenge_redirect_target(decision, include_loop_marker)
-
-    mark_challenge_issued(ngx.var.remote_addr, ngx.var.host or "", cooldown_ttl or 0)
 
     decision_log(ngx.INFO, {
         mode = mode,
@@ -1424,7 +1403,7 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
         -- idle on both burn-in nodes in a window entirely after the enforce flip.
         -- The validator_degraded fail-open above still catches a genuinely broken
         -- validator module (HMAC unavailable), which is a different failure mode.
-        return issue_challenge(mode, "human_entry_challenge_" .. tostring(clearance_reason or "invalid"), nil, 0, false)
+        return issue_challenge(mode, "human_entry_challenge_" .. tostring(clearance_reason or "invalid"), nil, false)
     end
 
     return allow_origin(mode, "non_browser_entry_passthrough_" .. tostring(clearance_reason or "invalid"), origin, method, ua)

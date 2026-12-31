@@ -31,7 +31,7 @@ local block = src:sub(a, b)
 local _now = 1000
 local getkeys_calls = 0
 local keys = {
-  "snap_ips", "snap_vhosts", "pr|1", "pr|2", "ok_touch|x",
+  "ds|1.2.3.4|h|web", "pr|1", "pr|2", "ok_touch|x",
   "wafpush|reason|1.2.3.4", "d|1.2.3.4|h|GET|https|/", "rand1", "rand2",
 }
 local free_val = 1000
@@ -40,11 +40,7 @@ local dict = {
   capacity   = function() return CAP end,
   free_space = function() return free_val end,
   get_keys   = function(_, _) getkeys_calls = getkeys_calls + 1; return keys end,
-  get        = function(_, k)
-    if k == "snap_ts" then return "0" end
-    if k == "snap_waf_excludes" then return "[]" end
-    return nil
-  end,
+  get        = function() return nil end,
 }
 _G.ngx = { now = function() return _now end, time = function() return _now end }
 _G.cjson = { decode = function(_) return {} end }
@@ -60,13 +56,23 @@ do
   local r = decisions_stats(dict)
   check(getkeys_calls == 1, "first call performs exactly one get_keys scan")
   check(r.total_keys == #keys, "total_keys = " .. #keys .. ", got " .. tostring(r.total_keys))
-  check(r.key_breakdown.snapshot_ips == 1, "snap_ips counted (1)")
-  check(r.key_breakdown.snapshot_vhosts == 1, "snap_vhosts counted (1)")
+  check(r.key_breakdown.decision_cache_entries == 2, "d| and ds| counted (2)")
   check(r.key_breakdown.post_resume_entries == 2, "pr| counted (2), got " .. tostring(r.key_breakdown.post_resume_entries))
   check(r.key_breakdown.solved_ip_touch_entries == 1, "ok_touch| counted (1)")
   check(r.key_breakdown.waf_push_cooldowns == 1, "wafpush| counted (1)")
-  check(r.key_breakdown.other == 3, "other counted (d|.., rand1, rand2 = 3), got " .. tostring(r.key_breakdown.other))
+  check(r.key_breakdown.other == 2, "other counted (rand1, rand2 = 2), got " .. tostring(r.key_breakdown.other))
   check(r.capacity_bytes == CAP and r.free_bytes == 1000, "capacity/free reported")
+end
+
+-- ── the dashboard asks for these counts by these names ───────────────────────
+do
+  local js = assert(io.open("internal/webui/static/assets/dashboard.js")):read("*a")
+  local counts, n = decisions_stats(dict).key_breakdown, 0
+  for name in js:gmatch("%f[%w]bk%.([%w_]+)") do
+    n = n + 1
+    check(counts[name] ~= nil, "dashboard.js asks for " .. name .. ", which the edge does not give")
+  end
+  check(n >= 4, "dashboard.js: " .. n .. " counts")
 end
 
 -- ── second call within TTL: scan NOT repeated, but capacity is FRESH ─────────
@@ -74,7 +80,7 @@ do
   free_val = 2000   -- capacity changed since the first call
   local r = decisions_stats(dict)
   check(getkeys_calls == 1, "F20: within SCAN_TTL the get_keys scan is NOT repeated")
-  check(r.key_breakdown.snapshot_ips == 1, "breakdown served from cache")
+  check(r.key_breakdown.decision_cache_entries == 2, "breakdown served from cache")
   check(r.total_keys == #keys, "total_keys served from cache")
   check(r.free_bytes == 2000, "F20: capacity/free are recomputed FRESH each call (not cached), got " .. tostring(r.free_bytes))
 end
@@ -82,7 +88,7 @@ end
 -- ── past TTL: the scan runs again and reflects the new key set ───────────────
 do
   _now = 1000 + SCAN_TTL + 1
-  keys = { "snap_ips" }   -- key set shrank
+  keys = { "d|1.2.3.4|h|GET|https|/" }   -- key set shrank
   local r = decisions_stats(dict)
   check(getkeys_calls == 2, "F20: past SCAN_TTL the scan runs again")
   check(r.total_keys == 1, "refreshed scan reflects the new key set (1)")

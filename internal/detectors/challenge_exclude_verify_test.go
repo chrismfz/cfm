@@ -28,10 +28,10 @@ func TestVerify_RealRuleFile(t *testing.T) {
 	t.Logf("loaded %d rules", len(ce.rules))
 
 	type tc struct {
-		name                            string
-		host, ua, asn, ptr              string
-		wantMatch                       bool
-		mustContainRule                 string // substring expected in matched rule.raw
+		name               string
+		host, ua, asn, ptr string
+		wantMatch          bool
+		mustContainRule    string // substring expected in matched rule.raw
 	}
 	cases := []tc{
 		{"Googlebot", "ex.com",
@@ -104,5 +104,52 @@ func TestVerify_RealRuleFile(t *testing.T) {
 		if ok != c.want || (ok && !strings.Contains(rule, "nets=")) {
 			t.Errorf("[BestPrice %s] matched=%v rule=%q want match=%v", c.ip, ok, rule, c.want)
 		}
+	}
+
+	// ManageWP's and exit1.dev's published IPs: per-IP and vhost-wide, whatever
+	// the UA, never a neighbour in the same shared network.
+	for _, c := range []struct {
+		ip   string
+		want bool
+	}{
+		{"54.191.137.17", true}, // ManageWP management
+		{"34.211.180.66", true}, // clone (first of the list)
+		{"52.37.217.170", true}, // backup
+		{"34.214.212.42", true}, // thumbnails
+		{"54.162.61.185", true}, // uptime (last of the list)
+		{"187.77.85.132", true}, // exit1.dev
+		{"177.7.34.19", true},
+		{"2a02:4780:79:2ec9::1", true},
+		{"2a02:4780:75:77f5::1", true},
+		{"54.191.137.18", false},
+		{"187.77.85.133", false},
+		{"2a02:4780:79:2ec9::2", false},
+	} {
+		for _, rn := range []string{"CHALLENGE_UNIQHOSTS_IP", "CHALLENGE_VHOST"} {
+			for _, ua := range []string{"ManageWP/1.0", "Symfony BrowserKit", ""} {
+				if _, rule, ok := ce.Match(c.ip, "ex.com", ua, "as16509", "", rn); ok != c.want {
+					t.Errorf("[%s %s ua=%q] matched=%v rule=%q want match=%v", c.ip, rn, ua, ok, rule, c.want)
+				}
+				// the edge's serve-time matcher
+				if _, rule, ok := ce.MatchNoDNS(c.ip, "ex.com", ua, func() string { return "AS16509" }, nil, rn); ok != c.want {
+					t.Errorf("[%s %s ua=%q] MatchNoDNS matched=%v rule=%q want match=%v", c.ip, rn, ua, ok, rule, c.want)
+				}
+			}
+		}
+	}
+
+	// A dropped line or a lost address would go unseen: count them. 4
+	// BestPrice, 90 ManageWP, 4 exit1.dev, each a single address, once.
+	seen := map[string]bool{}
+	for _, r := range ce.rules {
+		for _, p := range r.nets {
+			if !p.IsSingleIP() || seen[p.String()] {
+				t.Errorf("nets entry %s: not a single address, or listed twice", p)
+			}
+			seen[p.String()] = true
+		}
+	}
+	if len(seen) != 98 {
+		t.Errorf("shipped nets= addresses = %d, want 98", len(seen))
 	}
 }

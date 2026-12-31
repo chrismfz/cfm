@@ -183,6 +183,18 @@ func TestScopedWAFExcludeAPI(t *testing.T) {
 	if !e.wafObservationExcluded("t1.gr", "/x", "WAF_CVE:CVE_2026_1:A:B") {
 		t.Fatal("operator whole-WAF exclude: a CVE hit was not excluded")
 	}
+	for _, p := range []string{"/%78", "//x", "/x/./y"} { // the host counts for any path
+		if !e.wafObservationExcluded("t1.gr", p, "WAF_CVE:CVE_2026_1:A:B") {
+			t.Errorf("a host's exclude, on %s", p)
+		}
+	}
+	want(call(add, adminReq("POST", base+"add?type=path&value=/off")), 200, "a path")
+	for p, is := range map[string]bool{"/off": true, "/off/x": true, "/off/./x": false, "//off/x": false, "/off/%78": false} {
+		if e.wafObservationExcluded("t9.gr", p, "WAF_SQLI:UNION") != is {
+			t.Errorf("a path's exclude, on %s: not %v", p, is)
+		}
+	}
+	want(call(rm, adminReq("POST", base+"remove?type=path&value=/off")), 200, "the path removed")
 	want(call(rm, adminReq("POST", base+"remove?type=host&value=t1.gr")), 200, "admin remove")
 	// ...and removing the operator's entry left the owner's in place.
 	if _, _, crit := e.wafExcludes.MatchWAFDecision("t1.gr", "/x"); !crit {
