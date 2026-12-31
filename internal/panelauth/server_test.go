@@ -32,17 +32,12 @@ func sessionDir(t *testing.T, files map[string]string) {
 	t.Cleanup(func() { sessionLookupDirs = old })
 }
 
-// resellerOn turns the reseller page on for the test (as reseller.sh does).
-func resellerOn(t *testing.T) {
+// atServerName gives the server the host name that issue() asks at.
+func atServerName(t *testing.T) {
 	t.Helper()
-	old := resellerAppConfig
-	resellerAppConfig = filepath.Join(t.TempDir(), "cfm_whm_reseller.conf")
-	oldName := serverHostname
+	old := serverHostname
 	serverHostname = func() (string, error) { return "Srv.host.gr", nil }
-	t.Cleanup(func() { resellerAppConfig, serverHostname = old, oldName })
-	if err := os.WriteFile(resellerAppConfig, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { serverHostname = old })
 }
 
 func rawSession(user, token, app string) string {
@@ -61,7 +56,7 @@ func issue(panel, user string) issueReq {
 // A reseller's token covers other people's accounts: only a login to WHM opens
 // it, never a cPanel, webmail or webdav session of the same user.
 func TestWHMPanelTakesOnlyAWHMSession(t *testing.T) {
-	resellerOn(t)
+	atServerName(t)
 	jsonSession := func(app string) string {
 		b, _ := json.Marshal(map[string]string{"user": "rita", "cp_security_token": testCPSess,
 			"origin_as_string": "address=198.51.100.7,app=" + app + ",creator=rita,method=handle_form_login"})
@@ -100,7 +95,7 @@ func TestWHMPanelTakesOnlyAWHMSession(t *testing.T) {
 // The page lives on the host WHM was opened at: on a customer's domain it would
 // share its origin, and the token, with that customer's own pages.
 func TestWHMPanelOpensOnlyAtTheServersOwnName(t *testing.T) {
-	resellerOn(t)
+	atServerName(t)
 	sessionDir(t, map[string]string{"rita:abc": rawSession("rita", testCPSess, "whostmgrd")})
 	ask := func(panel, host string) string {
 		req := issue(panel, "rita")
@@ -127,7 +122,7 @@ func TestWHMPanelOpensOnlyAtTheServersOwnName(t *testing.T) {
 }
 
 func TestWHMPanelRefusesRootAndUnknownPanels(t *testing.T) {
-	resellerOn(t)
+	atServerName(t)
 	sessionDir(t, map[string]string{"root:abc": rawSession("root", testCPSess, "whostmgrd")})
 	if _, reason, _ := validateCpanelRequest(issue("whm", "root"), time.Now()); reason != "root_has_admin" {
 		t.Errorf("root: reason %q", reason)
@@ -137,23 +132,9 @@ func TestWHMPanelRefusesRootAndUnknownPanels(t *testing.T) {
 	}
 }
 
-// Off (reseller.sh off, or never on) the broker itself refuses: hiding the page
-// is not what keeps the wider token in.
-func TestWHMPanelIsOffWithoutItsAppConfig(t *testing.T) {
-	resellerOn(t)
-	sessionDir(t, map[string]string{"rita:abc": rawSession("rita", testCPSess, "whostmgrd")})
-	resellerAppConfig += ".gone"
-	if _, reason, _ := validateCpanelRequest(issue("whm", "rita"), time.Now()); reason != "reseller_off" {
-		t.Errorf("reseller page off: reason %q", reason)
-	}
-	if user, reason, _ := validateCpanelRequest(issue("cpanel", "rita"), time.Now()); user != "rita" || reason != "" {
-		t.Errorf("cPanel page: user %q reason %q", user, reason)
-	}
-}
-
 // The whole issue call: what is signed, what is minted, and under what label.
 func TestIssueSignsTheScopeOfThePanel(t *testing.T) {
-	resellerOn(t)
+	atServerName(t)
 	for _, tc := range []struct{ panel, scope, label string }{
 		{"cpanel", "", "cpanel:rita"},
 		{"whm", ScopeReseller, "whm-reseller:rita"},

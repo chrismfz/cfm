@@ -11,6 +11,7 @@ WHM_ICON_DIR="/usr/local/cpanel/whostmgr/docroot/addon_plugins"
 CPANEL_THEME="jupiter"
 
 WHM_CONF="$APP_DIR/cfm_whm.conf"
+RESELLER_CONF="$APP_DIR/cfm_whm_reseller.conf"
 CPANEL_CONF="$APP_DIR/cfm_cpanel.conf"
 
 # Best-effort unregister
@@ -24,8 +25,10 @@ if [ -f "$CPANEL_CONF" ]; then
     /usr/local/cpanel/bin/unregister_appconfig "$CPANEL_CONF" || true
 fi
 
-# The reseller entry (reseller.sh on), where it is.
-bash "$(dirname "${BASH_SOURCE[0]}")/reseller.sh" off || true
+if [ -f "$RESELLER_CONF" ]; then
+    echo "[+] Unregistering the resellers' WHM appconfig..."
+    /usr/local/cpanel/bin/unregister_appconfig "$RESELLER_CONF" || true
+fi
 
 # Remove Jupiter plugin entries (old + new ids) if supported
 if [ -x /usr/local/cpanel/scripts/uninstall_plugin ]; then
@@ -58,9 +61,11 @@ rm -f /var/cpanel/pluginscache/*cfm* 2>/dev/null || true
 # Remove files
 echo "[+] Removing installed files..."
 rm -f "$WHM_CGI_DIR/cfm_whm.cgi"
+rm -f "$WHM_CGI_DIR/cfm_whm_reseller.cgi"
 rm -f "$CPANEL_CGI_DIR/cfm_cpanel.cgi"
 
 rm -f "$WHM_CONF"
+rm -f "$RESELLER_CONF"
 rm -f "$CPANEL_CONF"
 
 rm -f "$WHM_ICON_DIR/cfm.png"

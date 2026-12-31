@@ -20,6 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **CFM in WHM for resellers comes with the cPanel plugin**, as the page in cPanel does: this upgrade adds it where it is missing. There is
+  nothing to turn on or off any more (`reseller.sh` is gone).
+- **On a new cPanel server, close `https://<server>/~account/`** (WHM > Security Center > Apache mod_userdir Tweak, `DefaultHost` not
+  excluded): cPanel leaves it open, and a customer's page there could use the cfm-admin that you, or a reseller, have open. It is closed on
+  every node of the fleet (`docs/node-setup.md`).
+
 ### Fixed
 - **Site cache: a trial and "Would gain most" no longer count the server's own requests as visitors.** A plugin that preloads its cache, such as WP Rocket, asks for every
   page of its site from the server itself: one site's trial said 2 % instead of about 23 %, and such sites stood too high on the list. The addresses of
