@@ -1302,8 +1302,7 @@ runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
 
 ## 16. References
 
-- Templates this design reuses: `cfm_h3_config.lua` (per-worker edge pull),
-  `http3_overrides_store.go` (store mechanics),
+- Templates this design reuses: `http3_overrides_store.go` (store mechanics),
   `challenge_access_api_handlers.go` + `vhost_filter.go` / `authz.go` (scoped
   writes), `webdetector/challenge-access/` + `challenge-access-recipes.js`
   (page and recipe catalog).

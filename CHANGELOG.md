@@ -20,6 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **HTTP/3 for a site (`cfm webtop http3`) is cfm-edge's to say** (`edge-native/0024-http3-header`): the edge's Lua no longer adds the header, nor asks the daemon for the
+  list every minute. A change is in force within about two seconds. `edge_health` `native-http3` warns where cfm-edge does not have the list. **Needs a cfm-edge with `cfm_http3`**:
+  upgrade both together (the packages ask for it).
+- **A list of sites with HTTP/3 that the daemon cannot read is not an empty one any more**: the edge goes on with the sites it has, nothing is saved over the file, and
+  `edge_health` says so. A URL, or letters that are not ASCII, are refused as a site's name; they never matched.
+
 ### Fixed
 - **tbi bank's answer about a loan (`/tbi_status_update_<n>.php`) reaches the shop while the whole site is challenged.** It comes from a server, which
   can solve nothing, and was lost. The challenge leaves it out, as it does PayPal's and Stripe's; the WAF still reads it. **A node with a WAF exclude for this
@@ -27,7 +34,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **cfm-admin's dashboard shows the edge's `cfm_decisions` counts again** (cached decisions, solved addresses, kept forms, WAF pushes): it asked for them
   under names that the edge does not have, and showed `-`. Its box with the WAF excludes is gone: the edge's Lua has no list since 2026.12.31
   (`cfm webtop waf exclude list`, and Excludes in cfm-admin).
-
 - **A form sent to an address with Greek (or any encoded) letters gets there after a challenge.** The edge keeps a challenged form and sends it on when
   the visitor has passed; it encoded such an address twice, and the site answered that there is no such page.
 

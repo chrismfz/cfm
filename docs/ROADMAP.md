@@ -987,7 +987,7 @@ carries it, then removed with its `edge-native/` record:
 11. **libinjection**: [decided 2026-12-24] not built, §1's entry. Since rule
     334 it would add 17 attack requests against 11 ordinary ones in a week.
 
-The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
+The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`,
 `cfm_purge`, `cfm_filecache`, `cfm_hostmatch`) goes with the
 last job that needs it. Policy that stays: `cfm.lua`'s steps, `cfm_waf*`,
 `cfm_panel*`, and `cfm_cache` (its C form is "Site Cache in the edge"

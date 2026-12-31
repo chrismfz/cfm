@@ -1,5 +1,5 @@
 -- Tests for cfm_hostmatch.lua — the shared host normalizer + minimal glob
--- matcher used by cfm_h3_config.lua and cfm_cache.lua. Pure Lua, no ngx.
+-- matcher used by cfm_tables.lua. Pure Lua, no ngx.
 
 package.path = "configs/lua/?.lua;" .. package.path
 
