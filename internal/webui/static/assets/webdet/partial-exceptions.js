@@ -12,7 +12,7 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
       <h2>Exceptions</h2>
       <p class="muted">Everything that is let through on purpose: what the WAF skips, where the visitor check is off, and which clients are never asked to verify.</p>
     </div>
-    <div class="toolbar wrap" v-if="exTab !== 'trusted'">
+    <div class="toolbar wrap" v-if="exTab === 'waf' || exTab === 'challenge'">
       <label class="muted" for="ex-filter">Find</label>
       <input id="ex-filter" class="input input-wide pt-host" type="text" placeholder="vhost or path" v-model.trim="exFilter" />
     </div>
@@ -35,7 +35,7 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
       <option value="host">a host</option>
       <option value="path" v-if="pathTypeAllowedFor('waf')">a path</option>
     </select>
-    <input class="input input-wide" type="text" v-model.trim="wafExcludeValue" :placeholder="wafExcludeType === 'path' ? '/api/callback' : 'example.com'" aria-label="Host or path" />
+    <input id="ex-waf-value" class="input input-wide" type="text" v-model.trim="wafExcludeValue" :placeholder="wafExcludeType === 'path' ? '/api/callback' : 'example.com'" aria-label="Host or path" />
     <label class="muted" for="ex-waf-rules">for rules</label>
     <input id="ex-waf-rules" class="input" style="width: 9rem" type="text" v-model.trim="wafExcludeRules" :placeholder="isScoped ? 'one rule, e.g. 402' : 'all (or 402, 431-436)'" :title="isScoped ? 'One WAF rule ID (shown in the WAF log). Empty = the WAF of your site off.' : 'Comma-separated WAF rule IDs. Empty = the whole WAF.'" />
     <template v-if="!isScoped || wafExcludeType === 'path'">
@@ -61,13 +61,18 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
     </template>
     <button type="button" class="btn-quiet" @click="addExclude('waf')">Add</button>
   </div>
+  <ul class="ex-rules muted pt-sub" v-if="exFormRules.known.length || exFormRules.unknown.length" role="status">
+    <li v-for="id in exFormRules.known.slice(0, 12)" :key="id"><b class="mono">{{ id }}</b> {{ wafRuleLine(id) }}</li>
+    <li v-if="exFormRules.known.length > 12">and {{ exFormRules.known.length - 12 }} more</li>
+    <li v-if="exFormRules.unknown.length" class="danger-text">No such rule: {{ exFormRules.unknown.join(', ') }}</li>
+  </ul>
   <div class="table-wrap">
     <table>
       <thead><tr><th>For</th><th>Rules</th><th>There</th><th>Where</th><th>Added</th><th>Expires</th><th></th></tr></thead>
       <tbody>
         <tr v-for="row in exWAFRows" :key="'w-' + row.type + '-' + row.value + '-' + (row.rule_ids || []).join('.') + '-' + (row.scope_hosts || []).join('.') + '-' + exClients(row)">
           <td><span class="muted">{{ row.type }}</span> <code>{{ row.value }}</code></td>
-          <td><span class="pill" :class="exSkips(row).whole && !row.mode ? 'warn' : ''">{{ exSkips(row).text }}</span></td>
+          <td><span class="pill" :class="exSkips(row).whole && !row.mode ? 'warn' : ''">{{ exSkips(row).text }}</span><div v-for="r in wafRuleLines(row.rule_ids, 4).lines" :key="r.id" class="muted pt-sub">{{ row.rule_ids.length > 1 ? r.id + ' ' : '' }}{{ r.text }}</div><div v-if="wafRuleLines(row.rule_ids, 4).more" class="muted pt-sub">and {{ wafRuleLines(row.rule_ids, 4).more }} more</div></td>
           <td class="pt-nowrap">
             <select v-if="exModes(row).length" class="input" :value="row.mode || ''" @change="setExcludeMode(row, $event.target.value, $event)" :aria-label="'What the rules do for ' + row.value" title="Changes this entry in place; its expiry stays.">
               <option v-for="m in exModes(row)" :key="m.key" :value="m.key">{{ m.label }}</option>
@@ -84,6 +89,35 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
     </table>
   </div>
   </template>
+</section>
+
+<section class="card wide" v-if="exTab === 'rules' && exRulesShown">
+  <div class="pt-head">
+    <div>
+      <h2>WAF rules</h2>
+      <p class="muted">Which rule is which: its number, what it looks for, and what it does as shipped. This server may set some otherwise (cfm.conf), and a site its own (tab WAF).</p>
+    </div>
+    <div class="toolbar wrap">
+      <label class="muted" for="ex-rule-find">Find</label>
+      <input id="ex-rule-find" class="input input-wide" type="text" placeholder="701, upload, a CVE, refuses…" v-model.trim="exRuleFind" />
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Rule</th><th>Name</th><th>Looks for</th><th>As shipped</th><th>Exceptions</th><th></th></tr></thead>
+      <tbody>
+        <tr v-for="r in exRules" :key="r.id">
+          <td class="mono">{{ r.id }}</td>
+          <td><span class="pt-nowrap">{{ exRuleName(r) }}</span><div class="muted pt-sub mono">{{ r.reason_family }}</div></td>
+          <td>{{ r.description || '–' }}</td>
+          <td class="pt-nowrap">{{ exRuleDoes(r) }}</td>
+          <td>{{ exRuleUses[r.id] || '–' }}</td>
+          <td class="pt-nowrap"><button v-if="exExcludesShown" type="button" class="btn-quiet btn-sm" :title="'An exception for rule ' + r.id + ', on one site or path'" @click="exUseRule(r.id)">Exception…</button></td>
+        </tr>
+        <tr v-if="!exRules.length"><td colspan="6" class="muted">{{ wafRulesFor ? 'No rule matches.' : wafRulesFailed ? 'The list of rules could not be read: refresh to try again.' : 'Loading the rules…' }}</td></tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <section class="card wide" v-if="exTab === 'challenge'">

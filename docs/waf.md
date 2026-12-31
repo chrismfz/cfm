@@ -1039,9 +1039,9 @@ block rules as logonly and missed 439, 440 and the CVE band). List them with
 - **WAF log line** — `cfm.waf.log` events carry `waf_rule_id=N` alongside the existing `reason=` field.
 - **History persistence** — stored in `HistoryEvent.Payload["waf_rule_id"]` for forensic queries.
 - **Behind-the-headline rules (`also_rule_ids`, 2026-10-06)** — `cfm.waf.log` and the history payload also carry `also_rule_ids`: the OTHER rules that matched the same request behind the headline (`cfm_waf.also_rule_ids`, distinct, ascending, at most 16; record-only, nothing enforces on them). Without it a logonly rule placed after a stronger one never appears anywhere: a 30-day fleet read (2026-10-06) found **zero** hits for 421-425 and 430-436/439, which run after 402 (block) and 404/437/438 (challenge). `GET /api/v1/waf/engine/summary?rule=<numeric id>&also=1` also matches events where the id is in `also_rule_ids` and reports how many as `also_matches` (without `also=1` a numeric filter stays headline-only, which the cfm-admin WAF page relies on); the MCP `waf_rule_detail` shows the split as `web_by_id {total_events, headline, also_matches}`. **Sampled, not exact:** the list rides the ip_push, and the edge sends at most one push per (IP, reason family, tier — and rule, on the block tier) per `push_cooldown` (60 s), so a rule matching behind the headline on 100 requests from one IP in a minute counts once. Read `also_matches` as a presence signal (does the rule fire at all, on which hosts/IPs), not a rate; an exact per-rule edge counter (a shdict `cfm_shdict.incr` per matched id, exposed via the bridge) is the follow-up if a promotion decision ever needs volumes. Residual: a rule after a **block** that ends the list is still never evaluated on that request, so it cannot appear in `also_rule_ids` either (cost design, see the autoblock decision record). The panel edge does not push, so it is web-only.
-- **API** — `GET /api/v1/waf/rules` returns the registry with group / group_name / reason_family / default_mode.
+- **API** — `GET /api/v1/waf/rules` returns the registry with group / group_name / reason_family / default_mode, and `description` (what the rule looks for, from `configs/cfm-waf.rules`; the operator's, a scoped caller gets the names alone). cfm-admin shows both next to a rule's number: in the WAF log, on the Exceptions page, and there as a list of all rules (tab "WAF rules").
 - **Header lines** — the WAF reads up to `max_header_lines` (default 1000, never below 100) request header lines (`cfm_waf_util.waf_request_headers`); nginx forwards every line, so before 2026-10-09 a header past line 100 was invisible to the WAF. A request with more lines is logged as `[cfm] header_lines=over_max` (one line per IP a minute) and, under `max_header_lines_mode = "block"` (default `logonly` for burn-in), refused with `431` on the web edge / blocked as `WAF_HEADER_LINES` on the panel ports.
-- **CLI** — `cfm webtop waf rules` prints the table grouped by family. `--json` for scripts.
+- **CLI** — `cfm webtop waf rules` prints the table grouped by family; `cfm webtop waf rules 701`, or a word, prints what it finds. `--json` for scripts.
 
 The `rule_id` field returned by the bridge's `/nginx/decision` endpoint is a **separate** namespace (decision-engine traffic-rule IDs, not WAF rule IDs). The WAF path uses `waf_rule_id` everywhere to avoid collision.
 
@@ -3611,6 +3611,21 @@ The list is the most there can be: what lets a hit of a rule on a body go by for
 It changes nothing else: no rule it names acts, a request that is blocked already is not asked about, nor is one where the site's owner
 switched the WAF off. The rules that count (501, 502, 512) and an excluded rule are not named. The rules that read uploads and whole bodies are asked only
 where the edge holds the whole body (under 32 KB). HTTP/2 and HTTP/3 requests without a Content-Length, and chunked ones, are not read.
+
+### An object, or SQL, in a field (340, 341) — `WAF_OBJECT_FIELD`, `WAF_SQLI_SUBQUERY`, `logonly`
+
+Since 2026-12-31. Both read each field of a POSTed form and each value of a JSON body, decoded once as PHP does (cfm-edge `NATIVE-WAF.md`, "Engine 23"); 340 each
+cookie too, 341 each argument of the query. They stand behind most rules that block, so a hit is one that those let by.
+
+| Tag | What |
+|---|---|
+| `WAF_OBJECT_FIELD:BODY`, `COOKIE` | a serialized PHP object (`O:8:"…`, `C:`), alone or inside an array |
+| `WAF_OBJECT_FIELD:COOKIE_B64` | a cookie that is one in base64 |
+| `WAF_SQLI_SUBQUERY:TABLE` | `(select … from …` a table of users, options, customers or settings, or `information_schema` |
+| `WAF_SQLI_SUBQUERY:EXISTS`, `CASE` | `and exists(select …`; `case when … then … end` behind an operator |
+| `WAF_SQLI_SUBQUERY:CHAR` | a string read letter by letter: `ascii(substr(…`, `substr((select …` |
+
+**Will be hits though nobody attacks:** a database plugin or an import that sends SQL or objects of its own; an article about SQL; software that keeps an object in a cookie.
 
 ### A backdoor's cookie, a program uploaded (449, 450, 451) — all `logonly`
 

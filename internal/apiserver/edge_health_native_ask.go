@@ -25,8 +25,8 @@ func nativeAskFinding(ctx context.Context, engine string, now time.Time, sev *se
 	a := st.Native.Ask
 	ev := map[string]any{"measured": true, "ask": a}
 	unanswered := a.Timeout + a.Connect + a.Broken + a.HTTP
-	line := fmt.Sprintf("since the edge's start cfm-edge asked the daemon %d times itself (%d not answered) and had %d answers kept; it was compared with cfm_decision.lua %d times and would have asked the same",
-		a.Asked, unanswered, a.Copies, a.Same)
+	line := fmt.Sprintf("since the edge's start cfm-edge asked the daemon %d times itself (%d not answered) and had %d answers kept; it was compared with cfm_decision.lua %d times and would have asked the same; it told the daemon %d things (%d not taken)",
+		a.Asked, unanswered, a.Copies, a.Same, a.Told+a.Untold, a.Untold)
 	switch {
 	case a.Differ > 0:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have asked the daemon something else than cfm_decision.lua did %d times; ", a.Differ)+line, ev, "\"ask_differ\" in the edge's error log names the parameters; turn no host on in /etc/cfm-edge/cfm-ask.conf")
@@ -34,6 +34,8 @@ func nativeAskFinding(ctx context.Context, engine string, now time.Time, sev *se
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed %d times at asking the daemon; ", a.Failed)+line, ev, "\"cfm_ask failed\" in the edge's error log")
 	case !a.Token && now.Sub(edgeHealthDaemonStart) > 30*time.Second:
 		return sev.add(check, "warn", "cfm-edge has no token to ask the daemon with; "+line, ev, "\"cfm_ask: … not loaded\" in the edge's error log; /var/lib/cfm/lua/cfm_bridge_token.lua")
+	case a.Untold >= 20 && a.Untold*10 > a.Told+a.Untold:
+		return sev.add(check, "warn", fmt.Sprintf("the daemon did not take %d of the %d things that cfm-edge told it (WAF hits among them: its log, its history and the bans miss them); ", a.Untold, a.Told+a.Untold)+line, ev, "\"the daemon was not told\" in the edge's error log says why")
 	case a.Open:
 		return sev.add(check, "warn", "cfm-edge leaves the daemon alone just now, for it did not answer 3 times in a row: its part of the checks is left out; "+line, ev, "\"decision breaker\" in the edge's error log")
 	}

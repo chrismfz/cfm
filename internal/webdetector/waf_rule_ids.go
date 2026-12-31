@@ -36,6 +36,9 @@ type WAFRule struct {
 	GroupName    string `json:"group_name"`    // "injection", "upload", …
 	ReasonFamily string `json:"reason_family"` // canonical WAF_* prefix the rule emits
 	DefaultMode  string `json:"default_mode"`  // as shipped: `mode` in configs/cfm-waf.rules
+	// Description: what the rule looks for, `description` in configs/cfm-waf.rules. The
+	// operator's: handleWAFRules leaves it out for a scoped caller.
+	Description string `json:"description,omitempty"`
 	// HoldAutoblock (`hold` in configs/cfm-waf.rules): a block rule whose waf_security
 	// ban is held (the default for its RULE_<id> key is 0) while its family stays armed. For a
 	// rule whose edge 403 is right but whose ban can land on a legitimate
@@ -172,6 +175,13 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// 339: `2>&1` / `2>/dev/null` in the query (webshell commands). Logonly
 	// burn-in; as with 338, a block here arms WAF_CMD_PAYLOAD's autoblock.
 	{ID: 339, Name: "rule_cmd_payload_shell_redirect", ReasonFamily: "WAF_CMD_PAYLOAD"},
+	// 340: a serialized PHP object as a field's value, of a JSON body's too, or a cookie's (2026-12-31).
+	// 329 and 333 block what they find in the query and in a form. A family of its own: WAF_RCE is armed.
+	{ID: 340, Name: "rule_php_object_field", ReasonFamily: "WAF_OBJECT_FIELD"},
+	// 341: SQL that asks without UNION or a wait (a subquery on a table of users, EXISTS, CASE, a string
+	// letter by letter) in an argument of the query or of a body (2026-12-31). Not 301's family, which is armed: a tool that sends SQL of
+	// its own (a database plugin) may match.
+	{ID: 341, Name: "rule_sqli_subquery", ReasonFamily: "WAF_SQLI_SUBQUERY"},
 	{ID: 320, Name: "rule_rce", ReasonFamily: "WAF_RCE"},
 	{ID: 321, Name: "rule_proxy_header_sqli", ReasonFamily: "WAF_PROXY_HDR"},
 	{ID: 322, Name: "rule_reverse_shell", ReasonFamily: "WAF_RCE"},
@@ -592,6 +602,11 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 10046, Name: "rule_cve_wbw_product_filter", ReasonFamily: "WAF_CVE"},
 	{ID: 10047, Name: "rule_cve_ppom_file_path", ReasonFamily: "WAF_CVE"},
 	{ID: 10048, Name: "rule_cve_wp_batch_guest", ReasonFamily: "WAF_CVE"},
+	// 10049: Advanced Popup Creator for PrestaShop (CVE-2023-27032): the fields that go
+	// into its SQL, with more in them than its own script sends. Block since its first day
+	// (2026-12-31), 403 only: the ban is held per rule. A mistake costs a visitor the popup and,
+	// as every WAF block does, block_ttl_sec (10 s) of 403s for the address on the node.
+	{ID: 10049, Name: "rule_cve_advancedpopupcreator", ReasonFamily: "WAF_CVE"},
 })
 
 // withWAFModes gives each rule its mode and its held ban (waf_modes_gen.go). 311 has none
@@ -601,6 +616,7 @@ func withWAFModes(rules []WAFRule) []WAFRule {
 	for i := range rules {
 		if m, ok := wafModes[rules[i].ID]; ok {
 			rules[i].DefaultMode, rules[i].HoldAutoblock, rules[i].TagBlocks = m.mode, m.hold, m.tagBlocks
+			rules[i].Description = m.what
 		}
 	}
 	return rules
@@ -609,8 +625,9 @@ func withWAFModes(rules []WAFRule) []WAFRule {
 // Blocks: some hit of this rule, as shipped, is a block.
 func (r WAFRule) Blocks() bool { return r.DefaultMode == "block" || r.TagBlocks }
 
-// wafMode is what configs/cfm-waf.rules says of a rule's hit.
+// wafMode is what configs/cfm-waf.rules says of a rule and of its hit.
 type wafMode struct {
+	what      string // what the rule looks for, in words
 	mode      string
 	hold      bool
 	tagBlocks bool // one of its `modes` is block

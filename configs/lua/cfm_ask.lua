@@ -15,6 +15,7 @@ local cjson = require "cjson.safe"
 local BUF  = 65536 -- the most cfm-edge takes of an answer
 local WAIT = 11    -- seconds; cfm-edge wakes the request long before (`timeout=`, 10 s at the most)
 
+local tells -- this cfm-edge can tell the daemon something without anybody waiting
 local C, ffi, semaphore, get_request -- C: false where this cfm-edge has none
 local buf, len, id
 local spare -- a semaphore that nobody waits on and nobody posts
@@ -40,6 +41,8 @@ local function start()
   ffi, semaphore, get_request = f, s, b.get_request
   buf, len, id = f.new("unsigned char[?]", BUF), f.new("size_t[1]"), f.new("uint64_t[1]")
   C = f.C
+  pcall(f.cdef, "int cfm_ask_tell_v1(const unsigned char *path, size_t path_len, const unsigned char *body, size_t body_len);")
+  tells = pcall(function() return f.C.cfm_ask_tell_v1 end)
 end
 
 local function native()
@@ -82,6 +85,19 @@ function _M.get()
     return nil
   end
   return obj, why
+end
+
+-- As ask(): never compiled.
+local function tell(path, body)
+  return native() and tells and C.cfm_ask_tell_v1(path, #path, body, #body) == 0
+end
+if jit and jit.off then jit.off(tell, true) end
+
+-- The daemon is told this (JSON), and the visitor does not wait for it. false: it was not, tell it another way.
+function _M.tell(path, body)
+  if ngx.var.cfm_ask_mode ~= "on" or type(body) ~= "string" then return false end
+  local ok, done = pcall(tell, path, body)
+  return ok and done == true
 end
 
 -- `target` was asked, `body` came, and was kept or not.

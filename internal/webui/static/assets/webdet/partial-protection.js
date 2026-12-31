@@ -51,7 +51,8 @@ export const PROTECTION_PARTIAL = `<template v-if="shouldShow('protection')">
           <tr :class="{ 'pinned-row': ptOpenKey === g.key }">
             <td>
               <button type="button" class="pt-link" :aria-expanded="ptOpenKey === g.key ? 'true' : 'false'" @click="ptToggleGroup(g.key)"><span aria-hidden="true">{{ ptOpenKey === g.key ? '▾' : '▸' }}</span> <span class="mono">{{ g.key }}</span></button>
-              <span v-if="ptGroupBy === 'rule' && g.ruleIDs.length" class="muted"> · rule{{ g.ruleIDs.length === 1 ? '' : 's' }} {{ g.ruleIDs.join(', ') }}</span>
+              <span v-if="ptGroupBy === 'rule' && g.ruleIDs.some((n) => !wafRuleLine(n))" class="muted"> · rule{{ g.ruleIDs.length === 1 ? '' : 's' }} {{ g.ruleIDs.join(', ') }}</span>
+              <template v-if="ptGroupBy === 'rule'"><div v-for="id in g.ruleIDs.filter((n) => wafRuleLine(n))" :key="id" class="muted pt-sub"><span class="mono">{{ id }}</span> {{ wafRuleLine(id) }}</div></template>
               <button v-if="ptGroupBy === 'ip'" type="button" class="btn-quiet btn-sm" @click="ptOpenIP(g.key, $event.currentTarget)">Who is it</button>
               <div class="muted pt-sub" v-if="g.who">{{ g.who }}</div>
             </td>
@@ -78,7 +79,7 @@ export const PROTECTION_PARTIAL = `<template v-if="shouldShow('protection')">
                         <td class="muted pt-nowrap">{{ ptWho(r) }}</td>
                         <td><button type="button" class="pt-link" title="Filter the log by this vhost" @click="ptSetFilter('host', r.host)">{{ r.host }}</button></td>
                         <td class="mono pt-uri" :title="r.uri">{{ (r.method || '').toUpperCase() }} {{ r.uri }}</td>
-                        <td class="mono">{{ r.rule }}<span v-if="r.waf_rule_id" class="muted"> ({{ r.waf_rule_id }})</span></td>
+                        <td><span class="mono">{{ r.rule }}</span><span v-if="r.waf_rule_id" class="muted mono"> ({{ r.waf_rule_id }})</span><div v-if="ptGroupBy !== 'rule' && wafRuleLine(r.waf_rule_id)" class="muted pt-sub">{{ wafRuleLine(r.waf_rule_id) }}</div></td>
                         <td><span class="pill" :class="ptTierTone(ptTier(r))">{{ ptTier(r) }}</span><span v-if="ptWould(r)" class="muted pt-sub"> {{ ptWould(r) }}</span></td>
                         <td class="pt-nowrap"><template v-if="ptExcludeOffer(r) && isScoped"><span class="muted pt-sub">Let through for</span> <button type="button" class="btn-quiet btn-sm" :title="'Let ' + ptPath(r.uri) + ' through rule ' + r.waf_rule_id + ' on ' + r.host + ' for 24 hours'" @click="ptExclude(r, '24h')">24 h</button> <button type="button" class="btn-quiet btn-sm" :title="'Let ' + ptPath(r.uri) + ' through rule ' + r.waf_rule_id + ' on ' + r.host + ' for 7 days'" @click="ptExclude(r, '7d')">7 d</button></template><button v-else-if="ptExcludeOffer(r)" type="button" class="btn-quiet btn-sm" :title="'Let ' + ptPath(r.uri) + ' through rule ' + r.waf_rule_id + ' on ' + r.host" @click="ptExclude(r)">Exclude this path</button><a v-else class="btn-quiet btn-sm pt-a" :href="ptExceptionsURL(r.host)" title="The WAF exceptions of this vhost">Exceptions</a> <button v-if="!isScoped && ptExcludeOffer(r, '', true)" type="button" class="btn-quiet btn-sm" :title="'Rule ' + r.waf_rule_id + ' only logs for ' + ptPath(r.uri) + ' on ' + r.host + ': nobody is stopped, and it stays in this log'" @click="ptExclude(r, '', true)">Only log there</button></td>
                       </tr>
@@ -342,7 +343,7 @@ export const PROTECTION_PARTIAL = `<template v-if="shouldShow('protection')">
                 <tr v-for="(r, i) in ptPanelRows" :key="i">
                   <td class="muted pt-nowrap" :title="ptTime(r.ts_unix)">{{ ptAge(r.ts_unix) }}</td>
                   <td>{{ r.host }}</td>
-                  <td class="mono pt-uri pt-uri-narrow" :title="r.rule + ' · ' + r.uri">{{ (r.method || '').toUpperCase() }} {{ r.uri }}</td>
+                  <td class="mono pt-uri pt-uri-narrow" :title="r.rule + (wafRuleLine(r.waf_rule_id) ? ' · ' + wafRuleLine(r.waf_rule_id) : '') + ' · ' + r.uri">{{ (r.method || '').toUpperCase() }} {{ r.uri }}</td>
                   <td><span class="pill" :class="ptTierTone(ptTier(r))">{{ ptTier(r) }}</span></td>
                   <td class="pt-nowrap"><template v-if="ptExcludeOffer(r) && isScoped"><span class="muted pt-sub">Let through for</span> <button type="button" class="btn-quiet btn-sm" @click="ptExclude(r, '24h')">24 h</button> <button type="button" class="btn-quiet btn-sm" @click="ptExclude(r, '7d')">7 d</button></template><button v-else-if="ptExcludeOffer(r)" type="button" class="btn-quiet btn-sm" @click="ptExclude(r)">Exclude this path</button> <button v-if="!isScoped && ptExcludeOffer(r, '', true)" type="button" class="btn-quiet btn-sm" :title="'Rule ' + r.waf_rule_id + ' only logs for ' + ptPath(r.uri) + ' on ' + r.host + ': nobody is stopped, and it stays in this log'" @click="ptExclude(r, '', true)">Only log there</button></td>
                 </tr>

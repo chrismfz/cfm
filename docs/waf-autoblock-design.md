@@ -185,7 +185,7 @@ The registry today:
 | `BACKDOOR` | 438, 440, and 431, 434, 436 and 437 for a cleared client (the edge turns that challenge into a block) | `RULE_431`, `RULE_434`, `RULE_436`, `RULE_439`, `RULE_440` | 1 |
 | `PHP_WRAPPER` | 305 | — | 1 |
 | `AUTH_BURST` | 510, 511, 512 | `RULE_511` | 1 |
-| `CVE` | 328 and every 10xxx rule (10001-10045; 10045's `TOKEN` challenge_v2 (logonly after clearance), and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_328`, `RULE_10007`, `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10038`, `RULE_10040`, `RULE_10041`, `RULE_10042`, `RULE_10043`, `RULE_10044` | 1 |
+| `CVE` | 328 and every 10xxx rule (10001-10045, 10049; 10045's `TOKEN` challenge_v2 (logonly after clearance), and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_328`, `RULE_10007`, `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10038`, `RULE_10040`, `RULE_10041`, `RULE_10042`, `RULE_10043`, `RULE_10044`, `RULE_10049` | 1 |
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `SHELLSHOCK` | 308 | `RULE_308` | 1 |
 | `CMD_PARAM` | 310 | `RULE_310` | 1 |

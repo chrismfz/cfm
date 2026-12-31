@@ -329,7 +329,8 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	if !ok {
 		return false
 	}
-	scopeHosts := scopeMapToHosts(scope)
+	asGiven := scopeMapToHosts(scope)
+	scopeHosts := asGiven
 	if t == "host" {
 		scopeHosts = scopeHostsForValue(v, scopeHosts)
 	}
@@ -345,7 +346,7 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 		return false
 	}
 	changed := false
-	if s.waf && s.modeProblem(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, By: opt.By, CountryIn: countries, ASNIn: asns, Mode: opt.Mode, ExpiresUnix: opt.ExpiresUnix}, opt.Change) != nil {
+	if s.waf && s.modeProblem(excludeEntry{Type: t, Value: v, ScopeHosts: asGiven, RuleIDs: ruleIDs, By: opt.By, CountryIn: countries, ASNIn: asns, Mode: opt.Mode, ExpiresUnix: opt.ExpiresUnix}, opt.Change) != nil {
 		return false
 	}
 	s.mu.Lock()
@@ -354,6 +355,12 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 		return false
 	}
 	k := s.key(t, v, scopeHosts, ruleIDs) + excludeClientKey(countries, asns)
+	if opt.Change {
+		// a listed entry is changed where it is, with the scope that it has: an older one may be wider
+		if at := s.key(t, v, asGiven, ruleIDs) + excludeClientKey(countries, asns); s.entries[at].Type != "" {
+			k, scopeHosts = at, asGiven
+		}
+	}
 	now := time.Now()
 	if s.waf && s.roomLocked(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, By: opt.By, CountryIn: countries, ASNIn: asns}) != nil {
 		return false
@@ -390,12 +397,32 @@ func (s *excludeStore) Room(e excludeEntry) error {
 	return s.roomLocked(e)
 }
 
+// sameLocked: the entries that e names, by its scope as given (one of before 2026-12-30
+// may be stored with a wider scope than its host needs) and as AddEntry stores it.
+func (s *excludeStore) sameLocked(e excludeEntry) []excludeEntry {
+	ck := excludeClientKey(e.CountryIn, e.ASNIn)
+	given := s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs) + ck
+	keys := []string{given}
+	if e.Type == "host" {
+		if k := s.key(e.Type, e.Value, scopeHostsForValue(e.Value, e.ScopeHosts), e.RuleIDs) + ck; k != given {
+			keys = append(keys, k)
+		}
+	}
+	var out []excludeEntry
+	for _, k := range keys {
+		if old, ok := s.entries[k]; ok {
+			out = append(out, old)
+		}
+	}
+	return out
+}
+
 func (s *excludeStore) roomLocked(e excludeEntry) error {
+	if len(s.sameLocked(e)) > 0 {
+		return nil
+	}
 	if e.Type == "host" {
 		e.ScopeHosts = scopeHostsForValue(e.Value, e.ScopeHosts) // as AddEntry stores it
-	}
-	if _, there := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]; there {
-		return nil
 	}
 	most, bytes := wafExcludeMax, edgeExcludesMaxBytes
 	if e.By != "" {
@@ -612,28 +639,36 @@ func (s *excludeStore) Get(t, v string, scope map[string]struct{}, ruleIDs []int
 	if !ok {
 		return excludeEntry{}, false
 	}
-	k := s.key(t, v, scopeMapToHosts(scope), normalizeRuleIDs(ruleIDs))
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	e, found := s.entries[k]
-	if !found || e.expired(time.Now().Unix()) {
-		return excludeEntry{}, false
+	for _, e := range s.sameLocked(excludeEntry{Type: t, Value: v, ScopeHosts: scopeMapToHosts(scope), RuleIDs: normalizeRuleIDs(ruleIDs)}) {
+		if !e.expired(time.Now().Unix()) {
+			return e, true
+		}
 	}
-	return e, true
+	return excludeEntry{}, false
 }
 
 // modeProblem says why this add cannot change the mode of the entry that is there. It
 // would have to name one; and an entry without an end gets none with it: when it ends the
 // entry is gone, and with it what it was before.
 func (s *excludeStore) modeProblem(e excludeEntry, change bool) error {
-	if e.Type == "host" {
-		e.ScopeHosts = scopeHostsForValue(e.Value, e.ScopeHosts)
-	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	old, there := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]
+	for i, old := range s.sameLocked(e) {
+		if change && i > 0 {
+			break // the first is the one that is changed
+		}
+		if err := modeProblemWith(old, e, change); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func modeProblemWith(old, e excludeEntry, change bool) error {
 	switch {
-	case !there || old.Mode == e.Mode || old.expired(time.Now().Unix()):
+	case old.Mode == e.Mode || old.expired(time.Now().Unix()):
 		return nil
 	case e.By != "":
 		return errSiteModeAdmin
@@ -649,13 +684,10 @@ func (s *excludeStore) modeProblem(e excludeEntry, change bool) error {
 
 // there: an entry on exactly this (type, value, scope, rules, clients) is in force.
 func (s *excludeStore) there(e excludeEntry) bool {
-	if e.Type == "host" {
-		e.ScopeHosts = scopeHostsForValue(e.Value, e.ScopeHosts)
-	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	old, ok := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]
-	return ok && !old.expired(time.Now().Unix())
+	same := s.sameLocked(e)
+	return len(same) > 0 && !same[0].expired(time.Now().Unix()) // the first is the one that is changed
 }
 
 // modeStands: removing (type, value, scope, rules) would take an entry with a mode.

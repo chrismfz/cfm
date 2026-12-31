@@ -101,6 +101,8 @@ export const EXCEPTION_TABS = Object.freeze([
   Object.freeze({ key: "waf", label: "WAF" }),
   Object.freeze({ key: "challenge", label: "Challenge" }),
   Object.freeze({ key: "trusted", label: "Trusted clients" }),
+  // which rule is which; the operator's (its words are, too)
+  Object.freeze({ key: "rules", label: "WAF rules", admin: true }),
 ]);
 export function exceptionTab(key) {
   return EXCEPTION_TABS.some((t) => t.key === key) ? key : "waf";

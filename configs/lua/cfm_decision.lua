@@ -359,6 +359,17 @@ function Client:rpc(kind, method, path, body, req_ctx)
   return resp, err
 end
 
+-- What the daemon is only told. NATIVE: where cfm-edge asks, it tells, too, and the visitor waits for nothing (cfm_ask.lua); else as rpc().
+-- Not for what the visitor's next request needs the daemon to know: a WAF hit that challenges writes the mark that the challenge's page asks for.
+function Client:tell(kind, path, body, req_ctx)
+  local e = self.h.edge
+  if e and e.tell then
+    local ok, done = pcall(e.tell, path, body)
+    if ok and done then return end
+  end
+  self:rpc(kind, "POST", path, body, req_ctx)
+end
+
 -- plain (cfm.lua, optional): true when the raw request target equals the
 -- decoded path byte for byte and there is no query; false when it does not;
 -- nil from a caller that does not say (the panel). A false folds "|r" into the

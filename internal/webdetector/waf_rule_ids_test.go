@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -119,6 +120,21 @@ func TestHandleWAFRules_Smoke(t *testing.T) {
 	}
 	if out.Groups["1"] != "path" || out.Groups["3"] != "injection" {
 		t.Errorf("unexpected groups map: %+v", out.Groups)
+	}
+	// What each rule looks for is the operator's; every rule of the file says it (311 is
+	// not in the file).
+	for _, r := range out.Rules {
+		if (r.Description == "") != (r.ID == 311) {
+			t.Errorf("rule %d: description %q", r.ID, r.Description)
+		}
+	}
+	scoped := httptest.NewRequest("GET", "/api/v1/waf/rules", nil)
+	ctx = context.WithValue(scoped.Context(), CtxAuthnKey{}, true)
+	ctx = context.WithValue(ctx, CtxRoleKey{}, CtxRoleScoped)
+	rs := httptest.NewRecorder()
+	e.handleWAFRules(rs, scoped.WithContext(ctx))
+	if rs.Code != 200 || strings.Contains(rs.Body.String(), "description") || !strings.Contains(rs.Body.String(), "rule_ssrf") {
+		t.Errorf("a site owner gets the names alone: %d %.200s", rs.Code, rs.Body.String())
 	}
 	// Spot-check one rule is fully populated.
 	r, ok := WAFRuleByName("rule_rce")

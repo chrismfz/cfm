@@ -819,6 +819,13 @@ end
 -- real_ip, log_route, the token-refresh hook) are defined; the RPC callers
 -- defined between here and the construction capture it as an upvalue.
 local decision
+-- What it is only told (cfm_decision.lua). A worker may have the module set of before an upgrade, without tell(): an error here would let a request pass that is
+-- being refused.
+local function tell(...)
+  if decision.tell then return decision:tell(...) end
+  local kind, path, body, ctx = ...
+  return decision:rpc(kind, "POST", path, body, ctx)
+end
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -827,7 +834,7 @@ local decision
 
 local function observe_waf(ip, host, uri, method, status, reason, waf_rule_id)
   if not ip or ip == "" then return end
-  decision:rpc("observe", "POST", "/nginx/observe", cjson.encode({
+  tell("observe", "/nginx/observe", cjson.encode({
     ip = ip, host = host or "", uri = uri or "/",
     method = method or "", status = status or 403, reason = reason or "",
     waf_rule_id = waf_rule_id,
@@ -935,7 +942,7 @@ local function touch_ok_scoped(ip, host, scope)
   local last = SH:get(k)
   if last and (now - last) < CFG.ok_touch_every_sec then return end
   SH:set(k, now, CFG.ok_touch_every_sec)
-  decision:rpc("ok_touch", "POST", "/nginx/ok/touch",
+  tell("ok_touch", "/nginx/ok/touch",
     cjson.encode({ ip = ip, host = normalize_host(host), scope = scope, ttl_sec = CFG.ok_ttl_sec }),
     { ip = ip, host = host })
 end
@@ -1852,8 +1859,13 @@ if waf_runs then
               break
             end
           end
-          decision:rpc("ip_push", "POST", "/nginx/ip", cjson.encode(push),
-            { ip = ip, host = p_host, uri = p_uri, method = p_meth })
+          local about = { ip = ip, host = p_host, uri = p_uri, method = p_meth }
+          if waf_challenge_tier then
+            -- its mark is there before the visitor is at the challenge, whose page asks for it
+            decision:rpc("ip_push", "POST", "/nginx/ip", cjson.encode(push), about)
+          else
+            tell("ip_push", "/nginx/ip", cjson.encode(push), about)
+          end
         end
         log_route(ngx.INFO, "waf_" .. waf_action .. " ip=" .. ip .. " host=" .. host ..
           " reason=" .. tostring(reason) ..

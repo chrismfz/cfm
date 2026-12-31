@@ -25,7 +25,7 @@ State of 2026-12-31.
 | `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
 | `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (26) | burn-in still running | 105, 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 448, 449, 450, 451, 614, 701, 10046, 10047, 10048 |
+| `wait` (29) | burn-in still running | 105, 330, 338, 339, 340, 341, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 448, 449, 450, 451, 614, 701, 10046, 10047, 10048, 10049 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (101) | right where it is | the rest |
 
@@ -87,6 +87,10 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
 - **10046, 10047, 10048:** new and logonly, same release. 10046 and 10047 match what the vendors' own fixes refuse, so a
   visitor among the hits is a mistake of the rule: a week without one, with a sample that shows they fire, and they go to `block`, ban
   held. 10048 is a question: which visitors, apps and plugins send a batch without a login. It blocks only if nobody does.
+- **340, 341 (logonly) and 10049 (block, ban held):** new, with the release after 105's. Read them a week after they are on the nodes, by tag. 340: a cookie or a field of
+  somebody's own software that holds an object gets an exclude, the rest goes to `block` with the ban held. 341: who sends SQL in a field, a database
+  plugin or an attacker; its tags one by one. 10049 refuses what the module's own script does not send: look for a visitor among
+  its hits (a broken script's `undefined`, a referrer with a quote in it); if there is none, arm the ban or leave it.
 - **449, 450, 451 (a cookie that commands a backdoor, a program uploaded, a script saved through a field):** new and logonly, with the
   first CFM release after 2026-12-31 (the engine is on the nodes). Read them by tag:
   - **449:** its shell is on the site already, so look at the file the request asked for first (`account_forensics`), whatever becomes of
@@ -97,8 +101,8 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
     file manager is the false positive. Without one, `ELF`, `NAME_SO` and `NAME_ELF` block first, then the rest.
   - **451:** who saves a script in a page: a file manager is an attacker's or the owner's, a snippet, a ticket or a forum is a visitor's.
 - **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 447 on 2027-01-03 (above),
-  418 on form fields on 2027-01-04. **On 2027-01-07, together** (the operator, 2026-12-31): the new rules of 2026-12-31, 105, 448, 449, 450, 451,
-  10046, 10047 and 10048: hits, false positives, and what comes next for each. One that has been on the nodes for less than about 5 days by then
+  418 on form fields on 2027-01-04. **On 2027-01-07, together** (the operator, 2026-12-31): the new rules of 2026-12-31, 105, 340, 341, 448, 449, 450, 451 and
+  10046 to 10049: hits, false positives, and what comes next for each. One that has been on the nodes for less than about 5 days by then
   is read a week after its release instead.
 
 ## Reading the numbers
@@ -202,6 +206,8 @@ who met a challenge and left.
 | 337 | `cf_noclient` | logonly | 2026-12-21 / 2026-12-21 | 13,798 (+67,357) | 28,329 | 45 | 0 | 2026-12-27 | Cloudflare Workers used as a proxy pool, mixed with real services hosted there. Nothing can ban the source. | measure |
 | 338 | `b64_nested` | logonly | 2026-12-27 / 2026-12-27 | 0 | 0 | 0 | 0 | none | On the nodes since 2026-12-27. Read it after a week. | wait |
 | 339 | `cmd_payload_shell_redirect` | logonly | 2026-12-27 / 2026-12-27 | 0 | 0 | 0 | 0 | none | On the nodes since 2026-12-27. One day of old logs on one node had 15 matches, all an attacker. Read it after a week. | wait |
+| 340 | `php_object_field` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): a serialized object in a field or a cookie (`docs/waf.md`, "An object, or SQL, in a field"). Bodies and cookies are not logged, so its hits are the first to say who sends one. | wait |
+| 341 | `sqli_subquery` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): SQL without UNION or a wait, in an argument. Of about 5,650 requests on 6 nodes in a few days whose query had words of it, every one of an attacker's got a 403 or the challenge page: for something else in it, or a ban. Bodies are not logged; about one SQL injection in twenty comes in one. | wait |
 
 ### 4xx upload and malware
 
@@ -223,7 +229,7 @@ who met a challenge and left.
 | 418 | `body_facts_past` | block, ban held | 2026-12-16 / 2026-12-19 | 42 | 14 | 10 | 0 | 2026-12-27 | Fixed four times in its first week (editors, chance bytes in binaries). The GR/CY hits are site owners saving code snippets, all on tags that stay logonly. 2026-12-29: a webshell's name matched by chance in uploads of base64 (measured in a test, no real hit found in mars' and orion's kept logs); it counts as a word from the next cfm-edge on. 2026-12-30: `EARLY_…_FILE`, logonly: PHP that cfm-edge found in a file and 402 and 415 let through. A week of all 8 nodes' body facts has no visitor's file it would name. Read it a week after it is on the nodes. Ban held. | keep |
 | 419 | `body_facts_disguise` | block, ban held | 2026-12-16 / 2026-12-17 | 0 | 0 | 0 | 0 | none | 12 hits in the replay of 3.2 M bodies, all attacks. None since. Ban held. | keep |
 | 420 | `body_facts_glued` | block, ban held | 2026-12-23 / 2026-12-23 | 0 | 0 | 0 | 0 | none | Exact; new (2026-12-23). Ban held. | keep |
-| 426 | `upload_content_whole` | logonly | 2026-12-24 / 2026-12-24 | 0 | 0 | 0 | 0 | none | Since 2026-12-24, no hit yet. The first rule the native engine reads whole. | wait |
+| 426 | `upload_content_whole` | logonly | 2026-12-24 / 2026-12-24 | 1 | 1 | 1 | 0 | 2026-12-29 | The first rule the native engine reads whole. A week on 8 nodes (read 2026-12-31): one hit, `WHOLE_JSP_TAG_PAST`, on a file sent to WordPress's media library from Greece: five letters by chance, most likely. | wait |
 | 427 | `padded_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): the plain words of 301, 309, 322 to 325, 327 and 328 in a form's field, whole; those read 2 to 32 KB. Since 2026-12-29 more of 301's words and 330's (SQLI, XSS), past 32 KB only. `WIDE:<ids>`: what the named rules find only in 32 KB of a body they read less of; no visitor among those, and `body_scan_budget` goes up. Read who sends them (an article on Linux, a saved script) before a step up. | wait |
 | 428 | `padded_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 427, in a JSON, XML or text body. | wait |
 | 431 | `php_char_pool_obfuscation` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | No real hit ever read; it reads PHP inside a JSON or text body, which 402 / 416 do not. Challenge since 2026-12-27; a cleared client gets a 403. | wait |
@@ -241,7 +247,7 @@ who met a challenge and left.
 | 441 | `b64_deep_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): PHP and an attack's words in base64, once or twice, anywhere in a form's field; 304, 338 and 438 read 2 to 32 KB. Read who sends them (page builders, snippet plugins, settings saved as base64) before a step up. | wait |
 | 442 | `b64_deep_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, in a JSON, XML or text body. | wait |
 | 443 | `b64_deep_file` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, PHP and a shell's words in an uploaded file (a saved mail, an export, a backup may have them). | wait |
-| 444 | `php_hidden_deep` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): the shapes of 431, 434 and 436 to 439 in the first 32 KB of a body, where those read 2; and in a form's decoded text (`FORM_`). Its hits decide which of them reads further. | wait |
+| 444 | `php_hidden_deep` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): the shapes of 431, 434 and 436 to 439 in the first 32 KB of a body, where those read 2; and in a form's decoded text (`FORM_`). Its hits decide which of them reads further. Before it does more than log: a site's mode for one of the rules that it stands in for would hide it (cfm-edge `tests/judge.rs`, `with_modes_of_its_own`). | wait |
 | 445 | `template_injection` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): an expression that makes a template engine run code, or a server-side include, in the path or the query. Access logs of a week on five nodes before it: its only matches were 66 requests of one scanner. | wait |
 | 446 | `template_injection_body` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): 445 in a POST body. Bodies are not logged, so its hits are the first to say who sends one: editors of templates and of code may. | wait |
 | 447 | `php_in_data_dir` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): a PHP file asked for in a folder of data, or of code that others include (`docs/waf.md`, "A PHP file in a folder of data"). Access logs of 3.5 to 7 days on 8 nodes before it: about 349 000 such requests, 86 % of them refused by other rules or bans, up to 25 000 at the origin. Scripts that visitors do run there, in a month of logs: Autoptimize's and WebP Converter's, which are let through (WordPress's `repair.php` and `wp-tinymce.php` too), and on two sites images with a name in `.php`, which are not. | wait |
@@ -272,7 +278,7 @@ who met a challenge and left.
 | 609 | `header_flood` | challenge_v2 | 2026-05-09 / 2026-09-23 | 1 | 1 | 0 | 0 | 2026-12-26 | A few hits in 30 days of logs, all scanners testing long headers. The challenge stays. | keep |
 | 612 | `fetch_metadata_missing` | logonly | 2026-09-03 / 2026-09-03 | 227,814 (+11,490) | 45,322 | 1,848 | 0 | 2026-12-27 | A signal for the challenge, not an attack: in-app browsers, readers and monitors have no such headers either (1 848 GR/CY). Never enforce it alone. | measure |
 | 613 | `content_type_repeated` | block, ban held | 2026-12-22 / 2026-12-22 | 0 | 0 | 0 | 0 | none | Exact; new (2026-12-22). Ban held. | keep |
-| 614 | `unanswered` | challenge_v2 | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28), a challenge from the start by the operator's decision: what the engine could not be asked must not pass once the Lua is gone. The engine left no rule unanswered on 16.4 M requests (three nodes, a week). A hit is an attack or a fault of ours: read its evidence line. | wait |
+| 614 | `unanswered` | challenge_v2 | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28), a challenge from the start by the operator's decision: what the engine could not be asked must not pass once the Lua is gone. The engine left no rule unanswered on 16.4 M requests (three nodes, a week). A hit is an attack or a fault of ours: read its evidence line. Since 2026-12-31 it also answers for 10049, the first rule on the arguments that blocks: a body made to spend their budget (2 M) with the word `referrer` in it is challenged, on any site. No body that people send came near in the tests; look for `WAF_UNREAD:BUDGET` after the release. | wait |
 
 ### 7xx server-side requests
 
@@ -337,6 +343,7 @@ who met a challenge and left.
 | 10046 | `cve_wbw_product_filter` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the vendor's fix. No hit yet. | wait |
 | 10047 | `cve_ppom_file_path` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the vendor's fix. No hit yet. | wait |
 | 10048 | `cve_wp_batch_guest` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): who sends WordPress's batch route a POST without a login. 199 such requests in 13 days on one node before it; who sent them was not read. 10011 and 10042 block the exploit. | wait |
+| 10049 | `cve_advancedpopupcreator` | block, ban held | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the module's own code and script. Block at once, the operator's decision of that day: the hole was being tried, and a mistake costs a visitor the popup and, as every WAF block, about 10 s of 403s for the address on the node. The module has to be updated all the same. No hit yet. | wait |
 
 ## Retired
 

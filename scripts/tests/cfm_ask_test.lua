@@ -49,6 +49,29 @@ edge.is_open = true
 check(c:breaker_should_skip("fppolicy") and not c:breaker_should_skip("ip_push"), "the client policies' question follows cfm-edge's breaker, no other does")
 check(not dec.new(cfg, { shdict = shd }):breaker_should_skip("fppolicy"), "without it: the Lua's own")
 
+-- ── what the daemon is only told ────────────────────────────────────────────
+local http
+c.http = function(_, m, p, b) http = { m, p, b } return "" end
+edge.tell = function(p, b) edge.told = { p, b } return edge.takes end
+edge.takes = true
+c:tell("observe", "/nginx/observe", "{}")
+check(edge.told[1] == "/nginx/observe" and edge.told[2] == "{}" and http == nil, "cfm-edge tells it, and nobody waits")
+edge.takes = false
+c:tell("observe", "/nginx/observe", "{}")
+check(http and http[1] == "POST" and http[2] == "/nginx/observe" and http[3] == "{}", "it could not: the Lua tells it")
+http, edge.tell = nil, function() error("x") end
+c:tell("observe", "/nginx/observe", "{}")
+check(http ~= nil, "nor does an error lose it")
+http, edge.tell = nil, nil
+c:tell("observe", "/nginx/observe", "{}")
+check(http ~= nil, "an older cfm_ask.lua")
+do -- a challenge's mark has to be there before the visitor is
+  local f = assert(io.open("configs/lua/cfm.lua")); local s = f:read("*a"); f:close()
+  local i = assert(s:find("if waf_challenge_tier then\n", 1, true))
+  local part = s:sub(i, i + 500)
+  check((part:find('decision:rpc("ip_push"', 1, true) or 1e9) < (part:find(' tell("ip_push"', 1, true) or 0), "the visitor of a challenge waits for its mark, no other")
+end
+
 -- ── the module, on a runtime without cfm-edge's functions ───────────────────
 package.loaded["resty.core.base"] = { get_request = function() end }
 package.loaded["ngx.semaphore"] = { new = function() return { sem = 1, wait = function() end } end }
@@ -58,6 +81,8 @@ for _, mode in ipairs { "on", "compare", "off", false } do
   check(ask.get() == nil, tostring(mode) .. ": an older cfm-edge: the Lua asks")
   ask.compare("t", "b", true)
 end
+ngx.var.cfm_ask_mode = "on"
+check(ask.tell("/nginx/observe", "{}") == false, "and tells nothing")
 check(ask.open() == false, "and leaves nobody alone")
 
 -- ── the panel ports have none of it ─────────────────────────────────────────

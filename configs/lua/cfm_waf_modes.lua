@@ -47,6 +47,8 @@ return {
   [337] = { name = "rule_cf_noclient", family = "WAF_CF_NOCLIENT", mode = "logonly" },
   [338] = { name = "rule_b64_nested", family = "WAF_B64_INJECT", mode = "logonly" },
   [339] = { name = "rule_cmd_payload_shell_redirect", family = "WAF_CMD_PAYLOAD", mode = "logonly" },
+  [340] = { name = "rule_php_object_field", family = "WAF_OBJECT_FIELD", mode = "logonly" },
+  [341] = { name = "rule_sqli_subquery", family = "WAF_SQLI_SUBQUERY", mode = "logonly" },
   [401] = { name = "rule_upload_filename", family = "WAF_UPLOAD_FNAME", mode = "block" },
   [402] = { name = "rule_upload_content", family = "WAF_UPLOAD_CONTENT", mode = "block" },
   [403] = { name = "rule_upload_obfuscation", family = "WAF_UPLOAD_OBFUSCATION", mode = "block", hold = true },
@@ -152,4 +154,5 @@ return {
   [10046] = { name = "rule_cve_wbw_product_filter", family = "WAF_CVE", mode = "logonly" },
   [10047] = { name = "rule_cve_ppom_file_path", family = "WAF_CVE", mode = "logonly" },
   [10048] = { name = "rule_cve_wp_batch_guest", family = "WAF_CVE", mode = "logonly" },
+  [10049] = { name = "rule_cve_advancedpopupcreator", family = "WAF_CVE", mode = "block", hold = true },
 }
