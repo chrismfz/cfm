@@ -77,9 +77,43 @@ WHERE host IN (SELECT value FROM json_each(?)) AND ts_unix >= ? AND ts_unix <= ?
 		[]any{string(list), from, to}
 }
 
+// The host index costs a seek per row and a sort, the type index neither, so
+// it only pays for a part of the window: up to about half of its rows
+// (measured, BenchmarkWAFEngineSummary "reseller"). Below smallScopeRows it
+// always does, and the window is not even counted.
+const smallScopeRows = 5000
+
+// readByHost says whether to read the hosts' rows of [from, to] through the host
+// index, for a caller such as a reseller with most of a node. It counts rows and
+// not names: a few sites can have most of the events, and random Host headers
+// most of the names. Index entries only, and never more of the hosts' than half
+// the window's.
+func readByHost(db *sql.DB, from, to int64, hosts []string) (bool, error) {
+	list, _ := json.Marshal(hosts)
+	// Every event type: the host index hands over all of a host's rows.
+	mine := func(limit int) (n int, err error) {
+		err = db.QueryRow(`SELECT COUNT(*) FROM (
+  SELECT 1 FROM history_events INDEXED BY idx_history_events_host_ts
+  WHERE host IN (SELECT value FROM json_each(?)) AND ts_unix >= ? AND ts_unix <= ? LIMIT ?)`, string(list), from, to, limit).Scan(&n)
+		return n, err
+	}
+	if n, err := mine(smallScopeRows); err != nil || n < smallScopeRows {
+		return true, err
+	}
+	var window int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM history_events INDEXED BY idx_history_events_type_ts
+WHERE event_type IN ('waf_observe', 'waf_trigger') AND ts_unix >= ? AND ts_unix <= ?`, from, to).Scan(&window); err != nil {
+		return false, err
+	}
+	n, err := mine(window/2 + 1)
+	return n <= window/2, err
+}
+
 // scopeHosts is the host list for a caller's scope: nil means "not narrowed in
-// SQL" (an admin, or too many names), none true that no stored row is theirs.
-func scopeHosts(db *sql.DB, scope map[string]struct{}) (hosts []string, none bool, err error) {
+// SQL" (an admin, too many names, or a scope that is most of the window), and
+// the caller applies vhostAllowed to what it reads. none: no stored row is
+// theirs.
+func scopeHosts(db *sql.DB, from, to int64, scope map[string]struct{}) (hosts []string, none bool, err error) {
 	if scope == nil {
 		return nil, false, nil
 	}
@@ -93,7 +127,13 @@ func scopeHosts(db *sql.DB, scope map[string]struct{}) (hosts []string, none boo
 	if !ok {
 		return nil, false, nil
 	}
-	return hosts, len(hosts) == 0, nil
+	if len(hosts) == 0 {
+		return nil, true, nil
+	}
+	if by, err := readByHost(db, from, to, hosts); err != nil || !by {
+		return nil, false, err
+	}
+	return hosts, false, nil
 }
 
 // scanWAFEvents calls fn for each WAF event of [from, to] that scope allows,
@@ -106,16 +146,17 @@ func scopeHosts(db *sql.DB, scope map[string]struct{}) (hosts []string, none boo
 func (s *HistoryStore) scanWAFEvents(from, to int64, scope map[string]struct{}, fn func(*wafRow)) error {
 	db, done := s.scan()
 	defer done()
-	hosts, none, err := scopeHosts(db, scope)
+	hosts, none, err := scopeHosts(db, from, to, scope)
 	if err != nil || none {
 		return err
 	}
 	const cols = `SELECT id, ts_unix, event_type, host, ip, mode, reason, status_code, payload_json`
 	obs, args := wafWindow("waf_observe", from, to, hosts)
 	trg, args2 := wafWindow("waf_trigger", from, to, hosts)
-	// One arm per type. For an admin each comes out of the index in order and
-	// SQLite merges the two (a scope's rows, by host, it still sorts), where `event_type IN (...)` sorted the whole window, payloads
-	// included, through a temporary file.
+	// One arm per type: through the type index each comes out in order and SQLite
+	// merges the two, where `event_type IN (...)` sorted the whole window,
+	// payloads included, through a temporary file. Rows read by host are few
+	// enough to sort (readByHost).
 	rows, err := db.Query(`SELECT * FROM (`+cols+obs+` UNION ALL `+cols+trg+`)
 ORDER BY ts_unix DESC, id DESC`, append(args, args2...)...)
 	if err != nil {
@@ -146,7 +187,7 @@ ORDER BY ts_unix DESC, id DESC`, append(args, args2...)...)
 func (s *HistoryStore) WAFEventCounts(from, to int64, scope map[string]struct{}) (total, blocked int, err error) {
 	db, done := s.scan()
 	defer done()
-	hosts, none, err := scopeHosts(db, scope)
+	hosts, none, err := scopeHosts(db, from, to, scope)
 	if err != nil || none {
 		return 0, 0, err
 	}
