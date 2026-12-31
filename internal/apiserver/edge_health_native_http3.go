@@ -1,6 +1,6 @@
 package apiserver
 
-// Check X: the sites that offer HTTP/3 (`native-http3`): does cfm-edge, which adds the Alt-Svc header for them, have the
+// Check Y: the sites that offer HTTP/3 (`native-http3`): does cfm-edge, which adds the Alt-Svc header for them, have the
 // daemon's list? Never critical: without the header a visitor is on HTTP/2.
 
 import (
