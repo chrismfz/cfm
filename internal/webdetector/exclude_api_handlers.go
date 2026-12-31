@@ -30,6 +30,7 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -161,7 +162,7 @@ func filterExcludeListForScope(entries []excludeEntry, scope map[string]struct{}
 			// Scoped users can only manage host excludes; hide global/path entries.
 			continue
 		}
-		if entry.forSomeClients() { // the operator's
+		if entry.forSomeClients() || entry.Mode != "" { // the operator's
 			continue
 		}
 		if !scopedExcludeHostAllowed(entry.Value, scope) {
@@ -499,6 +500,10 @@ func expiryFromTTL(ttl time.Duration) int64 {
 // optional for the operator (the entry then expires by itself).
 // country_in / asn_in (admin only, with rule_ids): for these clients only
 // (exclude_client.go).
+// mode (admin only, with type=mode-host / mode-path): what the rules do there
+// instead of being switched off: logonly, challenge, challenge_click, block;
+// without rule_ids only logonly, for all of them (waf_site_mode.go). On an entry
+// that is there it changes the mode.
 //
 // A SCOPED caller's add is scopedWAFExcludeAdd: see waf_exclude_tenant.go.
 func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
@@ -511,7 +516,16 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the administrator can write an exclude for a country or an ASN"})
 			return
 		}
+		if asksForMode(r, typ) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the administrator sets what a WAF rule does on a site"})
+			return
+		}
 		e.scopedWAFExcludeAdd(w, r, typ, value)
+		return
+	}
+	typ, mode, err := readSiteMode(r, typ, false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	typ, countries, asns, err := readExcludeClient(r, typ)
@@ -541,7 +555,7 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	opt := excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns}
+	opt := excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns, Mode: mode}
 	if !e.wafExcludeWritable(w, typ, value, scope, ruleIDs, opt) {
 		return
 	}
@@ -553,7 +567,8 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]string{"status": "ok"}
-	if note := clientExcludeNote(len(countries) + len(asns)); note != "" {
+	notes := []string{clientExcludeNote(len(countries) + len(asns)), siteModeNote(excludeEntry{RuleIDs: normalizeRuleIDs(ruleIDs), Mode: mode})}
+	if note := strings.Join(slices.DeleteFunc(notes, func(s string) bool { return s == "" }), "; "); note != "" {
 		resp["note"] = note
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -569,7 +584,7 @@ func (e *Engine) wafExcludeWritable(w http.ResponseWriter, typ, value string, sc
 	}
 	typ, value, _ = e.wafExcludes.normalize(typ, value)
 	countries, asns, _ := normalizeExcludeClient(opt.CountryIn, opt.ASNIn)
-	x := excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope), RuleIDs: normalizeRuleIDs(ruleIDs), By: opt.By, CountryIn: countries, ASNIn: asns}
+	x := excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope), RuleIDs: normalizeRuleIDs(ruleIDs), By: opt.By, KeepCritical: opt.KeepCritical, CountryIn: countries, ASNIn: asns, Mode: opt.Mode}
 	if err := wafExcludeProblem(x); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return false
@@ -753,6 +768,15 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the administrator can remove an exclude for a country or an ASN"})
 		return
 	}
+	if !admin && asksForMode(r, typ) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the administrator sets what a WAF rule does on a site"})
+		return
+	}
+	typ, _, err := readSiteMode(r, typ, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	typ, countries, asns, err := readExcludeClient(r, typ)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -818,6 +842,11 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	scope := effectiveExcludeScope(r)
+	if !admin && e.wafExcludes.modeStands(typ, value, scope, ruleIDs) {
+		// taking an exclude back only restores protection; taking this may lower it
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the administrator sets what a WAF rule does on a site"})
+		return
+	}
 	if ok := e.WAFExcludeRemoveEntry(typ, value, scope, ruleIDs, countries, asns); !ok {
 		if !e.wafExcludeSaved(w, admin) {
 			return

@@ -14,6 +14,8 @@ import {
   excludeClientQuery,
   excludeRequestType,
   TENANT_KEPT_NOTE,
+  SITE_MODES,
+  siteModeError,
 } from "./excludes-model.js";
 
 export const excludesMixin = {
@@ -40,6 +42,8 @@ export const excludesMixin = {
       // "GR, AS15169": the WAF exclude is for these clients only (admin only;
       // needs rules). Empty = every client.
       wafExcludeClients: "",
+      // What the rules do there ("" = off, an exclude). The operator's only.
+      wafExcludeMode: "",
       // Comma-separated vhost(s) a challenge PATH exclude applies to (each
       // also covers its www. alias). Required: an admin names any vhost, a
       // scoped session one or more of its own (prefilled with its first).
@@ -52,6 +56,7 @@ export const excludesMixin = {
 
   computed: {
     wafExcludeTTLs() { return EXCLUDE_TTLS; },
+    wafSiteModes() { return SITE_MODES; },
     // A site owner's exclude defaults to the shortest expiry (and its form
     // offers no other default); the operator's default is none.
     wafExcludeTTLChosen() {
@@ -163,6 +168,12 @@ export const excludesMixin = {
         this.actionMsg = `WAF exclude add failed: ${clients.error}.`;
         return;
       }
+      const mode = isChallenge || this.isScoped ? "" : this.wafExcludeMode;
+      const modeErr = siteModeError({ mode, rules: this.wafExcludeRules });
+      if (modeErr) {
+        this.actionMsg = `WAF exception add failed: ${modeErr}.`;
+        return;
+      }
       try {
         // rule_ids is WAF-only and optional. When present, the server adds a
         // rule-scoped exclude (WAF still runs; only these rule IDs are
@@ -175,7 +186,7 @@ export const excludesMixin = {
         const scopeHosts = isChallenge
           ? challengeScope.join(",")
           : String(this.wafExcludeScope || "").trim();
-        let path = `v1/${scope}/exclude/add?type=${encodeURIComponent(excludeRequestType(type, clients.country, clients.asn))}&value=${encodeURIComponent(value)}`;
+        let path = `v1/${scope}/exclude/add?type=${encodeURIComponent(excludeRequestType(type, clients.country, clients.asn, mode))}&value=${encodeURIComponent(value)}`;
         if (rules) path += `&rule_ids=${encodeURIComponent(rules)}`;
         if (scopeHosts) path += `&scope_hosts=${encodeURIComponent(scopeHosts)}`;
         // ttl: WAF only. A site owner's rule exclude always carries one; its
@@ -183,8 +194,9 @@ export const excludesMixin = {
         const ttl = isChallenge || (this.isScoped && !rules) ? "" : this.wafExcludeTTLChosen;
         if (ttl) path += `&ttl=${encodeURIComponent(ttl)}`;
         path += excludeClientQuery(clients.country, clients.asn);
+        if (mode) path += `&mode=${encodeURIComponent(mode)}`;
         const res = await this.postJSON(path, {});
-        this.actionMsg = `${scope.toUpperCase()} exclude added: ${type}=${value}${rules ? ` rules=${rules}` : ""}${scopeHosts ? ` scope=${scopeHosts}` : ""}${ttl ? ` for ${ttl}` : ""}`
+        this.actionMsg = `${scope.toUpperCase()} exclude added: ${type}=${value}${rules ? ` rules=${rules}` : ""}${scopeHosts ? ` scope=${scopeHosts}` : ""}${ttl ? ` for ${ttl}` : ""}${mode ? ` mode=${mode}` : ""}`
           + (!isChallenge && this.isScoped && !rules ? ` (${TENANT_KEPT_NOTE})` : "")
           + (res && res.note ? `. Note: ${res.note}` : "");
         if (isChallenge) {
@@ -197,6 +209,7 @@ export const excludesMixin = {
           this.wafExcludeRules = "";
           this.wafExcludeScope = "";
           this.wafExcludeClients = "";
+          this.wafExcludeMode = "";
         }
         await this.refreshExcludeLists();
       } catch (err) {
@@ -213,7 +226,7 @@ export const excludesMixin = {
       try {
         // A rule-scoped entry is keyed by its exact rule-id set on the server,
         // so removal must echo the row's rule_ids; a whole-WAF entry has none.
-        let path = `v1/${scope}/exclude/remove?type=${encodeURIComponent(excludeRequestType(entry.type, entry.country_in, entry.asn_in))}&value=${encodeURIComponent(entry.value)}`;
+        let path = `v1/${scope}/exclude/remove?type=${encodeURIComponent(excludeRequestType(entry.type, entry.country_in, entry.asn_in, entry.mode))}&value=${encodeURIComponent(entry.value)}`;
         const ids = Array.isArray(entry.rule_ids) ? entry.rule_ids : [];
         if (ids.length) path += `&rule_ids=${encodeURIComponent(ids.join(","))}`;
         // Echo the row's scope so a scope-qualified entry (keyed by its host

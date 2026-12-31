@@ -116,6 +116,47 @@ export function wafExcludeSkips(row) {
   return { text: `rule${ids.length === 1 ? "" : "s"} ${ids.join(", ")}`, whole: false };
 }
 
+// ── What a rule does on a site instead of being off (waf_site_mode.go) ────
+
+// The operator's choices, the exclude first. "" = off.
+export const SITE_MODES = Object.freeze([
+  Object.freeze({ key: "", label: "off", does: "off" }),
+  Object.freeze({ key: "logonly", label: "only log", does: "only logs" }),
+  Object.freeze({ key: "challenge_v2", label: "challenge", does: "challenges" }),
+  Object.freeze({ key: "challenge_click", label: "challenge + click", does: "challenges, with a click" }),
+  Object.freeze({ key: "block", label: "refuse", does: "refuses (no ban)" }),
+]);
+
+// siteModeDoes says what an entry's rules do there. A mode this page does not know
+// is shown as it is, never as "off".
+export function siteModeDoes(row) {
+  const mode = String((row && row.mode) || "");
+  const m = SITE_MODES.find((x) => x.key === mode);
+  return m ? m.does : mode;
+}
+
+// siteModeError: why the form would be refused, or "".
+export function siteModeError({ mode, rules }) {
+  if (!mode || mode === "logonly" || String(rules || "").trim()) return "";
+  return "name the rules: the whole WAF at once can only be set to only log";
+}
+
+// siteModeWould says of a logged hit what its rule would have done if the site had not
+// set it: "" = nothing was set. row.site_modes: ["701:challenge_v2"].
+export function siteModeWould(row) {
+  const own = String(num0(row && row.waf_rule_id));
+  for (const s of Array.isArray(row && row.site_modes) ? row.site_modes : []) {
+    const [id, was] = String(s).split(":");
+    if (id === own && was) return was === "none" ? "set for this site" : `set for this site; else ${was}`;
+  }
+  return "";
+}
+
+function num0(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
 // excludeClients says whom an exclude is for: "" = every client.
 export function excludeClients(row) {
   const cc = Array.isArray(row && row.country_in) ? row.country_in : [];
@@ -144,8 +185,9 @@ export function parseExcludeClients(raw) {
 // excludeRequestType is the type= of an add / remove request. An exclude for
 // some clients goes as "client-host" / "client-path": a daemon older than it
 // refuses that, where it would ignore the two lists and mean every client.
-export function excludeRequestType(type, country, asn) {
-  return (excludeClientQuery(country, asn) ? "client-" : "") + type;
+// One with a mode likewise is "mode-…": an older daemon would switch the rules off.
+export function excludeRequestType(type, country, asn, mode = "") {
+  return (mode ? "mode-" : "") + (excludeClientQuery(country, asn) ? "client-" : "") + type;
 }
 
 // excludeClientQuery is the clients' part of an add / remove request.

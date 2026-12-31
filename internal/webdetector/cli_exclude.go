@@ -10,6 +10,7 @@ import (
 )
 
 type excludeCLIEntry struct {
+	Mode       string   `json:"mode"`
 	Type       string   `json:"type"`
 	Value      string   `json:"value"`
 	RuleIDs    []int    `json:"rule_ids,omitempty"`
@@ -74,7 +75,12 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 		// RULES is "*" for whole-WAF / challenge entries, else the rule-id list.
 		// SCOPE is "*" for admin-global entries, else the comma-joined vhost(s)
 		// the entry is pinned to — the value to echo back on `remove`.
-		fmt.Printf("%-8s %-40s %-16s %-24s %s\n", "TYPE", "VALUE", "RULES", "SCOPE", "CREATED")
+		// DOES (waf): what the rules do there, "off" = excluded.
+		does := func(s string) string { return "" }
+		if prefix == "waf" {
+			does = func(s string) string { return fmt.Sprintf("%-16s ", s) }
+		}
+		fmt.Printf("%-8s %-40s %-16s %s%-24s %s\n", "TYPE", "VALUE", "RULES", does("DOES"), "SCOPE", "CREATED")
 		for _, r := range rows {
 			rules := "*"
 			if len(r.RuleIDs) > 0 {
@@ -88,7 +94,11 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 				// nothing: never print it as "every site".
 				scope = "none(inert)"
 			}
-			fmt.Printf("%-8s %-40s %-16s %-24s %s%s\n", r.Type, r.Value, rules, scope, r.CreatedAt, excludeClientsCLI(r.CountryIn, r.ASNIn))
+			mode := r.Mode
+			if mode == "" {
+				mode = "off"
+			}
+			fmt.Printf("%-8s %-40s %-16s %s%-24s %s%s\n", r.Type, r.Value, rules, does(mode), scope, r.CreatedAt, excludeClientsCLI(r.CountryIn, r.ASNIn))
 		}
 		return nil
 	}
@@ -104,6 +114,7 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 	var rules []string           // collected raw specifiers; sent verbatim to API for parsing
 	var scopes []string          // waf / challenge: host(s) to scope the entry to
 	var countries, asns []string // waf: for these clients only
+	mode := ""                   // waf: what the rules do there; "" = an exclude
 	for i := 2; i < len(args); i++ {
 		switch {
 		case args[i] == "--type" && i+1 < len(args):
@@ -126,6 +137,17 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 			i++
 		case prefix == "waf" && strings.HasPrefix(args[i], "--country="):
 			countries = append(countries, strings.TrimPrefix(args[i], "--country="))
+		case prefix == "waf" && (args[i] == "--mode" && i+1 < len(args) || strings.HasPrefix(args[i], "--mode=")):
+			v, inOne := strings.CutPrefix(args[i], "--mode=")
+			if !inOne {
+				v = args[i+1]
+				i++
+			}
+			m, err := parseSiteMode(v)
+			if err != nil || strings.TrimSpace(v) == "" {
+				return fmt.Errorf("--mode %q: off, logonly, challenge, challenge_click or block", v)
+			}
+			mode = m
 		case prefix == "waf" && args[i] == "--asn" && i+1 < len(args):
 			asns = append(asns, args[i+1])
 			i++
@@ -188,6 +210,11 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 			q.Set("asn_in", strings.Join(asns, ","))
 		}
 	}
+	if mode != "" && endpoint == "add" {
+		// likewise: an older daemon would switch the rules off
+		q.Set("type", modeExcludePrefix+q.Get("type"))
+		q.Set("mode", mode)
+	}
 	u := fmt.Sprintf("%s/api/v1/%s/%s/%s?%s",
 		strings.TrimRight(baseURL, "/"), prefix, resource, endpoint, q.Encode())
 	resp, err := clihttp.Post(u, "application/json", nil)
@@ -212,6 +239,9 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 	}
 	if len(asns) > 0 {
 		rulesShown += " asn=" + strings.Join(asns, ",")
+	}
+	if mode != "" {
+		rulesShown += " mode=" + mode
 	}
 	fmt.Printf("✓ %s exclude %s: type=%s value=%s%s\n", strings.ToUpper(prefix), action, typ, value, rulesShown)
 	if note, ok := result["note"].(string); ok && note != "" {
@@ -264,5 +294,5 @@ func ruleFlagUsage(prefix string) string {
 	if prefix != "waf" {
 		return ""
 	}
-	return " [--rule N|Nxx|N-M ...] [--scope host ...] [--country GR ...] [--asn AS15169 ...]"
+	return " [--rule N|Nxx|N-M ...] [--scope host ...] [--country GR ...] [--asn AS15169 ...] [--mode off|logonly|challenge|challenge_click|block]"
 }

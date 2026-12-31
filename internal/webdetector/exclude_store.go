@@ -46,6 +46,10 @@ type excludeEntry struct {
 	// these clients only. See exclude_client.go.
 	CountryIn []string `json:"country_in,omitempty"`
 	ASNIn     []uint32 `json:"asn_in,omitempty"`
+	// Mode (WAF store): what the rules do there instead of being switched off
+	// ("logonly", "challenge_v2", "challenge_click", "block"); "" = an exclude.
+	// Without RuleIDs only "logonly". See waf_site_mode.go.
+	Mode string `json:"mode,omitempty"`
 }
 
 // expired reports an entry past its expiry at now (unix seconds).
@@ -60,6 +64,7 @@ type excludeOpts struct {
 	ExpiresUnix  int64
 	CountryIn    []string
 	ASNIn        []uint32
+	Mode         string
 }
 
 type excludeStore struct {
@@ -309,7 +314,8 @@ func (s *excludeStore) AddWithRuleIDs(t, v string, scope map[string]struct{}, ru
 // two exceptions: an expired one is replaced, and an entry that expires is
 // RENEWED by an add that expires too (same writer kind), so "let it through
 // for another 24 h" works without a remove. A permanent entry is never turned
-// into an expiring one, nor the reverse, by an add.
+// into an expiring one, nor the reverse, by an add. The operator's add with
+// another mode changes the mode of the operator's entry that is there.
 func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs []int, opt excludeOpts) bool {
 	t, v, ok := s.normalize(t, v)
 	if !ok {
@@ -324,7 +330,10 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	if err != nil || clientExcludeProblem(t, v, ruleIDs, len(countries)+len(asns) > 0) != nil {
 		return false
 	}
-	if s.waf && wafExcludeProblem(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts}) != nil {
+	if s.waf && wafExcludeProblem(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, By: opt.By, KeepCritical: opt.KeepCritical, Mode: opt.Mode}) != nil {
+		return false
+	}
+	if !s.waf && opt.Mode != "" {
 		return false
 	}
 	changed := false
@@ -340,7 +349,7 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	}
 	if old, exists := s.entries[k]; exists && !old.expired(now.Unix()) {
 		renew := old.ExpiresUnix > 0 && opt.ExpiresUnix > 0 && old.By == opt.By && old.KeepCritical == opt.KeepCritical
-		if !renew {
+		if !renew && (old.Mode == opt.Mode || old.By != opt.By) {
 			changed = s.unsaved != nil // asked again because it could not be saved: this tries it
 			return changed
 		}
@@ -348,7 +357,7 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	s.entries[k] = excludeEntry{
 		Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs,
 		CreatedAt: now, By: opt.By, KeepCritical: opt.KeepCritical, ExpiresUnix: opt.ExpiresUnix,
-		CountryIn: countries, ASNIn: asns,
+		CountryIn: countries, ASNIn: asns, Mode: opt.Mode,
 	}
 	s.rebuildCompiledLocked()
 	changed = true
@@ -475,7 +484,7 @@ func (s *excludeStore) removeHostAnyScopeLocked(t, v string, scope map[string]st
 	want := ruleIDsKey(ruleIDs)
 	removed := false
 	for k, e := range s.entries {
-		if e.Type == "host" && e.Value == v && len(e.ScopeHosts) > 0 && !e.forSomeClients() && ruleIDsKey(e.RuleIDs) == want {
+		if e.Type == "host" && e.Value == v && len(e.ScopeHosts) > 0 && !e.forSomeClients() && e.Mode == "" && ruleIDsKey(e.RuleIDs) == want {
 			delete(s.entries, k)
 			removed = true
 		}
@@ -593,6 +602,18 @@ func (s *excludeStore) Get(t, v string, scope map[string]struct{}, ruleIDs []int
 		return excludeEntry{}, false
 	}
 	return e, true
+}
+
+// modeStands: removing (type, value, scope, rules) would take an entry with a mode.
+func (s *excludeStore) modeStands(t, v string, scope map[string]struct{}, ruleIDs []int) bool {
+	t, v, ok := s.normalize(t, v)
+	if !ok {
+		return false
+	}
+	hosts, ids := scopeMapToHosts(scope), normalizeRuleIDs(ruleIDs)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.entries[s.key(t, v, hosts, ids)].Mode != "" || s.entries[s.key(t, v, scopeHostsForValue(v, hosts), ids)].Mode != ""
 }
 
 func (s *excludeStore) List() []excludeEntry {
@@ -838,6 +859,26 @@ func (s *excludeStore) MatchWAFDecision(host, path string) (skipAll bool, skipID
 // MatchWAFClient is MatchWAFDecision for a client of this country ("" =
 // unknown) and ASN (0 = unknown).
 func (s *excludeStore) MatchWAFClient(host, path, country string, asn uint32) (skipAll bool, skipIDs map[int]struct{}, criticalOnly bool) {
+	skipAll, rules, criticalOnly := s.MatchWAFModes(host, path, country, asn)
+	for id, mode := range rules {
+		if mode != "" {
+			continue
+		}
+		if skipIDs == nil {
+			skipIDs = make(map[int]struct{}, len(rules))
+		}
+		skipIDs[id] = struct{}{}
+	}
+	return skipAll, skipIDs, criticalOnly
+}
+
+// MatchWAFModes says what each named rule does for the request: "" = it is
+// excluded, else its mode there (waf_site_mode.go). The number 0 is for every
+// rule that is not named. Where two entries say another thing of a rule, the one on
+// a path counts before the one on a host, and of two of the same kind the one that
+// does less; one for all rules says nothing of a named one, unless it alone is on a
+// path. cfm-edge's excludes.rs (`ask`) is the twin, and decides.
+func (s *excludeStore) MatchWAFModes(host, path, country string, asn uint32) (skipAll bool, rules map[int]string, criticalOnly bool) {
 	start, profEnabled := globalExcludeProfiler.start()
 	defer globalExcludeProfiler.end("match_waf", start, profEnabled)
 	host, path = lowerKeep(host), lowerKeep(path)
@@ -845,13 +886,18 @@ func (s *excludeStore) MatchWAFClient(host, path, country string, asn uint32) (s
 		return false, nil, false
 	}
 	now := s.expiryClock()
+	var onPath map[int]bool
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, e := range s.wafEntries {
 		if e.expired(now) || !e.wafCovers(host, path) || !e.Entry.coversClient(country, asn) {
 			continue
 		}
-		if len(e.RuleIDs) == 0 {
+		ids := e.RuleIDs
+		if len(ids) == 0 && e.Entry.Mode != "" {
+			ids = []int{0}
+		}
+		if len(ids) == 0 {
 			if e.Entry.KeepCritical {
 				criticalOnly = true
 				continue
@@ -860,14 +906,27 @@ func (s *excludeStore) MatchWAFClient(host, path, country string, asn uint32) (s
 			// "un-skip" what a whole-WAF exclude already covers.
 			return true, nil, false
 		}
-		if skipIDs == nil {
-			skipIDs = make(map[int]struct{}, len(e.RuleIDs))
+		if rules == nil {
+			rules, onPath = make(map[int]string, len(ids)), make(map[int]bool, len(ids))
 		}
-		for _, id := range e.RuleIDs {
-			skipIDs[id] = struct{}{}
+		for _, id := range ids {
+			had, there := rules[id]
+			switch p := e.Type == "path"; {
+			case !there || (p && !onPath[id]):
+				rules[id], onPath[id] = e.Entry.Mode, p
+			case p == onPath[id] && siteModeRank[e.Entry.Mode] < siteModeRank[had]:
+				rules[id] = e.Entry.Mode
+			}
 		}
 	}
-	return false, skipIDs, criticalOnly
+	if onPath[0] {
+		for id := range rules {
+			if !onPath[id] {
+				delete(rules, id)
+			}
+		}
+	}
+	return false, rules, criticalOnly
 }
 
 // MatchChallengePath reports whether a request on host under path is carved
@@ -1005,8 +1064,8 @@ func (s *excludeStore) FirstChallengeHostMatch(host string) (excludeEntry, bool)
 
 // FirstWAFHostMatch is the vhost controls' WAF column test: the first
 // (List order) WHOLE-WAF host entry that MatchWAFRules would apply on host,
-// scope_hosts included. Rule-scoped entries leave the WAF on, so they do not
-// count.
+// scope_hosts included. Rule-scoped entries leave the WAF on, and so does one
+// that has all rules only log: they do not count.
 func (s *excludeStore) FirstWAFHostMatch(host string) (excludeEntry, bool) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if s == nil || host == "" {
@@ -1018,7 +1077,7 @@ func (s *excludeStore) FirstWAFHostMatch(host string) (excludeEntry, bool) {
 	found := false
 	now := s.expiryClock()
 	for _, e := range s.wafEntries {
-		if e.expired(now) || e.Type != "host" || len(e.RuleIDs) > 0 || !e.waf.covers(host, "") {
+		if e.expired(now) || e.Type != "host" || len(e.RuleIDs) > 0 || e.Entry.Mode != "" || !e.waf.covers(host, "") {
 			continue
 		}
 		if !found || excludeEntryLess(e.Entry, best) {
@@ -1063,7 +1122,7 @@ func (s *excludeStore) load() {
 		}
 		e, known := e.loaded()
 		if !known {
-			logging.Logf("[exclude] entry for some clients left out, not applied: type=%s value=%q rule_ids=%s", e.Type, e.Value, ruleIDsKey(e.RuleIDs))
+			logging.Logf("[exclude] entry for some clients, or with a mode, left out, not applied: type=%s value=%q rule_ids=%s", e.Type, e.Value, ruleIDsKey(e.RuleIDs))
 			continue
 		}
 		t, v, ok := s.normalize(e.Type, e.Value)

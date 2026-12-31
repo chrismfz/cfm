@@ -1538,7 +1538,7 @@ func (e *Engine) appendHistory(ev HistoryEvent) {
 // ua, referer, contentType are the per-request forensic fields already
 // captured by the Lua bridge (see cfm.waf.log). They are persisted into
 // payload_json only when non-empty so older rows stay compact.
-func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, ttl time.Duration, asn uint, asnName, country, countryISO string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string) {
+func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, ttl time.Duration, asn uint, asnName, country, countryISO string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string, siteModes []string) {
 	if e == nil {
 		return
 	}
@@ -1570,6 +1570,11 @@ func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, 
 	// sanitized hostname from the bridge). Record-only.
 	if cfWorker != "" {
 		payload["cf_worker"] = cfWorker
+	}
+	// The hits whose rule does another thing on this site, with what each would
+	// have done without that (waf_site_mode.go; sanitized by the bridge).
+	if len(siteModes) > 0 {
+		payload["site_modes"] = siteModes
 	}
 	if ua = strings.TrimSpace(ua); ua != "" {
 		payload["ua"] = ua
@@ -1620,6 +1625,7 @@ func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, 
 		Method:    method,
 		Path:      uri,
 		Action:    action,
+		SiteOnly:  siteModeRaised(action, wafRuleID, siteModes),
 		UserAgent: ua,
 	})
 }
@@ -5234,6 +5240,9 @@ func (e *Engine) WAFExcludeAddEntry(typ, value string, scope map[string]struct{}
 		return false
 	}
 	ok := e.wafExcludes.AddEntry(typ, value, scope, ruleIDs, opt)
+	if opt.Mode != "" {
+		value += "|mode=" + opt.Mode
+	}
 	logExcludeChange("waf", "add", typ, value+excludeClientKey(opt.CountryIn, opt.ASNIn), scope, ruleIDs, ok)
 	return ok
 }

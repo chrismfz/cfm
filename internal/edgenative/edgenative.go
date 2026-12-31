@@ -352,6 +352,8 @@ type Excludes struct {
 		// Critical: the whole WAF but for the kept families.
 		Critical int `json:"critical"`
 		Rules    int `json:"rules"`
+		// Modes: entries whose rules do another thing there (0 from a cfm-edge before engine 24).
+		Modes int `json:"modes"`
 		// LeftOut: entries this cfm-edge cannot read; the rules run there.
 		LeftOut int `json:"left_out"`
 	} `json:"loaded"`

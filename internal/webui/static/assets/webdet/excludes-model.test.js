@@ -143,3 +143,36 @@ test("an exclude for some clients: shown, read from the form, sent back whole", 
   assert.equal((src.match(/exclude\/(add|remove)\?type=/g) || []).length, 2);
   assert.equal(M.filterExcludes([{ value: "/a", asn_in: [15169] }, { value: "/b" }], "as15169").length, 1);
 });
+
+// ── Another mode on a site ────────────────────────────────────────────────
+
+test("an entry with a mode says what its rules do, and is never shown as off", () => {
+  assert.equal(M.siteModeDoes({ rule_ids: [402] }), "off");
+  assert.equal(M.siteModeDoes({ rule_ids: [402], mode: "logonly" }), "only logs");
+  assert.equal(M.siteModeDoes({ mode: "block" }), "refuses (no ban)");
+  assert.equal(M.siteModeDoes({ mode: "teapot" }), "teapot");
+  assert.deepEqual(M.SITE_MODES.map((m) => m.key), ["", "logonly", "challenge_v2", "challenge_click", "block"]);
+});
+
+test("all rules at once can only be set to only log", () => {
+  assert.equal(M.siteModeError({ mode: "", rules: "" }), "");
+  assert.equal(M.siteModeError({ mode: "logonly", rules: " " }), "");
+  assert.match(M.siteModeError({ mode: "block", rules: " " }), /name the rules/);
+  assert.equal(M.siteModeError({ mode: "block", rules: "402" }), "");
+});
+
+test("a mode goes in the type, so an older daemon refuses it", () => {
+  assert.equal(M.excludeRequestType("host", [], []), "host");
+  assert.equal(M.excludeRequestType("host", [], [], "logonly"), "mode-host");
+  assert.equal(M.excludeRequestType("path", ["GR"], [], "block"), "mode-client-path");
+});
+
+test("a hit says what its rule would have done", () => {
+  const row = { waf_rule_id: 701, site_modes: ["402:block", "701:challenge_v2"] };
+  assert.equal(M.siteModeWould(row), "set for this site; else challenge_v2");
+  assert.equal(M.siteModeWould({ ...row, waf_rule_id: 402 }), "set for this site; else block");
+  assert.equal(M.siteModeWould({ waf_rule_id: 701, site_modes: ["701:none"] }), "set for this site");
+  for (const r of [null, {}, { waf_rule_id: 701 }, { waf_rule_id: 701, site_modes: "701:block" }, { waf_rule_id: 1, site_modes: ["701:block"] }]) {
+    assert.equal(M.siteModeWould(r), "");
+  }
+});

@@ -319,7 +319,7 @@ end
 -- ─────────────────────────────────────────────────────────────────────────────
 
 -- ctx: uri, args, method, raw_uri, host, ip, peer, cookie, headers, body (as much as cfm.lua holds),
--- body_unread, no_body_length, body_facts_line; skip_rule_ids: { [<id>] = true }, the vhost's excludes;
+-- body_unread, no_body_length, body_facts_line; skip_rule_ids: the vhost's excludes and modes, as cfm_waf_excluded.lua has them;
 -- critical_only: the site's owner switched its WAF off, and only the kept families count (cfm_waf_excluded.lua);
 -- after_challenge, after_high_risk: what becomes of a challenge of a client who has solved one.
 --
@@ -406,6 +406,20 @@ function _M.also_rule_ids(hits, headline_id)
     end
   end
   table.sort(out)
+  return out
+end
+
+-- The hits whose rule does another thing on this site than elsewhere, "<rule>:<what it would have done>" ("none": nothing,
+-- or another rule's block stood before it); nil: there is none. The daemon logs them, and bans nobody for a block that is
+-- only the site's (waf_site_mode.go).
+function _M.site_modes(hits)
+  local out
+  for _, h in ipairs(type(hits) == "table" and hits or {}) do
+    if h.was and #(out or {}) < ALSO_RULE_IDS_MAX then
+      out = out or {}
+      out[#out + 1] = tostring(h.waf_rule_id) .. ":" .. h.was
+    end
+  end
   return out
 end
 

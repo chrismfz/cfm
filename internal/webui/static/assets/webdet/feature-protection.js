@@ -20,6 +20,7 @@
 // would have let a request through.
 
 import * as M from "./protection-model.js";
+import { siteModeWould } from "./excludes-model.js";
 import { analyzeMixin } from "./feature-forensics.js";
 import { fmtCount, fmtPct, outcomeSummary, outcomeLine, OUTCOMES } from "./traffic-model.js";
 import * as CH from "./challenges-model.js";
@@ -150,6 +151,7 @@ export const protectionMixin = {
     ptPct: (v) => fmtPct(v, 0),
     ptAge(ts) { return M.age(ts, this.ptNow); },
     ptTier: M.tier,
+    ptWould: siteModeWould,
     ptTierTone: M.tierTone,
     ptEventLabel: M.eventLabel,
     ptEventTone: M.eventTone,

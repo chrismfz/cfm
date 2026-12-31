@@ -173,7 +173,7 @@ func init() {
 		// in logonly / challenge recon. Phase 2 will
 		// relax this to also feed challenge-tier families (bot-persistence).
 		webdetector.SubscribeWAFHitEvents(func(ev webdetector.WAFHitEvent) {
-			if ev.Action != "block" {
+			if ev.Action != "block" || ev.SiteOnly {
 				return
 			}
 			d.Enqueue(ev.InputEvent())

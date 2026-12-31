@@ -1592,7 +1592,8 @@ if waf_runs then
       -- Visibility for operators tuning per-vhost rule exclusions. Sorted
       -- output makes the header diffable across requests.
       local ids = {}
-      for id in pairs(skip_rule_ids) do ids[#ids+1] = id end
+      -- (what the rule does here stands above its 16 bits, 0: it is off; the number 0 is for all of them)
+      for id in pairs(skip_rule_ids) do ids[#ids+1] = id % 65536 .. (id > 65535 and "=" .. math.floor(id / 65536) or "") end
       table.sort(ids)
       ngx.header["X-CFM-WAF-Skip-Rules"] = table.concat(ids, ",")
     end
@@ -1819,6 +1820,7 @@ if waf_runs then
           -- encode an empty table as an object).
           local also = waf.also_rule_ids and waf.also_rule_ids(waf_hits, waf_rule_id)
           if also and #also > 0 then push.also_rule_ids = also end
+          push.site_modes = waf.site_modes and waf.site_modes(waf_hits) or nil
           -- CF-Worker (the Cloudflare zone whose Worker made the request,
           -- what an abuse report to Cloudflare names): attached only when
           -- rule 337 matched, i.e. the edge itself placed the peer in its

@@ -111,6 +111,13 @@ do
   check(r.ok and r.action == "logonly_pc" and r.upstream == "cfm_apache",
         "cleared challenge-tier hit converted to logonly: reported logonly_pc (" .. desc(r) .. ")")
 
+  -- a rule that does another thing on this site: the daemon is told what it would have done
+  local pushed = {}
+  local own = fake_waf(function() return true, "WAF_X:T", 10, "block", { { waf_rule_id = 999, was = "logonly" } }, 999 end)
+  own.site_modes = dofile("configs/lua/cfm_waf.lua").site_modes
+  r = H.run{ waf_fake = own, cjson = { encode = function(t) pushed[#pushed + 1] = t.site_modes return "{}" end, decode = function() end } }
+  check(r.exited == 403 and #pushed == 1 and table.concat(pushed[1], ",") == "999:logonly", "a site's own block: refused, and said (" .. desc(r) .. ")")
+
   local block = fake_waf(function() return true, "WAF_X:T", 600, "block", {}, 999 end)
   r = H.run{ waf_fake = block }
   check(r.ok and r.exited == 403 and not r.rpcs:find("decision", 1, true),

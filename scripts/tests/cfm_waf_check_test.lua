@@ -40,7 +40,7 @@ local function decide(how, out, q)
   keep = { h, n, u, say }
   for i, x in ipairs(say.hits) do
     local o = h[i - 1]
-    o.id, o.action, o.ttl, o.reason.data, o.reason.len = x[1], x[2], x[3], x[4], #x[4]
+    o.id, o.action, o.ttl, o.reason.data, o.reason.len, o.was = x[1], x[2], x[3], x[4], #x[4], x[5] or 0
   end
   for i, x in ipairs(say.notes or {}) do n[i - 1].id, n[i - 1].text.data, n[i - 1].text.len = x[1], x[2], #x[2] end
   out.hits, out.notes, out.silents, out.head = #say.hits, #(say.notes or {}), #(say.silent or {}), say.head or 0
@@ -118,6 +118,14 @@ eq("a challenge is over", cleared(), "logonly WAF_XSS:SCRIPT_TAG 600 302 true")
 say = { hits = {} }
 check()
 eq("nothing hit", cleared(), "-")
+
+-- a rule that does another thing on this site: the number goes to the engine as it came, and a hit says what it would have done
+eq("no site set anything", tostring(waf.site_modes(last[4])) .. tostring(waf.site_modes({ { waf_rule_id = 701 } })), "nilnil")
+check({ skip_rule_ids = { [402 + 5 * 65536] = true, [65536] = true } })
+eq("a site's own modes", table.concat(told.skips, ","), "65536,328082")
+say = { hits = { { 701, LOG, 600, "WAF_SSRF:FILE", 4 }, { 402, BLOCK, 10, "WAF_UPLOAD_CONTENT:X", 1 }, { 612, LOG, 600, "WAF_FETCH_METADATA:X" } }, head = 2, cleared = BLOCK, cleared_head = 2 }
+eq("the site's own block", check(), "402 block 10 WAF_UPLOAD_CONTENT:X")
+eq("what each would have done", table.concat(waf.site_modes(last[4]), ","), "701:challenge_v2,402:none")
 
 -- a worker keeps nothing of the requests before
 say = { hits = {}, notes = { { 10036, "callback=system" }, { 10034, "x" } } }

@@ -41,7 +41,7 @@ func TestWAFPushCarriesCFWorkerToTheHook(t *testing.T) {
 	b := NewNginxBridge("/tmp/cfm-test-cfw.sock", "tok", time.Minute, time.Minute)
 	var got string
 	called := false
-	b.SetTriggerHook(func(_, _, _ string, _ time.Duration, _, _, _ string, _ int, _, _, _, _ string, _ []int, cfw string) {
+	b.SetTriggerHook(func(_, _, _ string, _ time.Duration, _, _, _ string, _ int, _, _, _, _ string, _ []int, cfw string, _ []string) {
 		called, got = true, cfw
 	})
 	code := postIPPush(t, b, `{"ip":"2a06:98c0:3600::103","action":"logonly","host":"shop.example","uri":"/.git/HEAD","method":"get",`+
@@ -67,9 +67,9 @@ func TestRecordWAFTriggerStoresCFWorker(t *testing.T) {
 	}
 	e := &Engine{history: hs}
 	e.RecordWAFTrigger("198.51.100.20", "shop.example", "/.git/HEAD", "get", "block",
-		"WAF_SECRET_FILE:GIT", time.Minute, 0, "", "", "", 104, "ua", "", "", "", []int{337}, "zone.example")
+		"WAF_SECRET_FILE:GIT", time.Minute, 0, "", "", "", 104, "ua", "", "", "", []int{337}, "zone.example", nil)
 	e.RecordWAFTrigger("198.51.100.21", "shop.example", "/", "get", "logonly",
-		"WAF_CF_NOCLIENT:NOCLIENT", time.Minute, 0, "", "", "", 337, "ua", "", "", "", nil, "")
+		"WAF_CF_NOCLIENT:NOCLIENT", time.Minute, 0, "", "", "", 337, "ua", "", "", "", nil, "", nil)
 
 	evs, err := hs.QueryEvents("", "", "waf_trigger", 10)
 	if err != nil {

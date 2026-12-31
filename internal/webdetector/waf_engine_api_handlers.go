@@ -35,6 +35,9 @@ type wafEngineEvent struct {
 	// AlsoRuleIDs: the other rules that matched the same request behind the
 	// headline (cfm_waf.also_rule_ids, record-only).
 	AlsoRuleIDs []int `json:"also_rule_ids,omitempty"`
+	// SiteModes: the hits whose rule does another thing on this site, each
+	// "<rule>:<what it would have done>" (waf_site_mode.go).
+	SiteModes []string `json:"site_modes,omitempty"`
 }
 
 type wafTopValue struct {
@@ -257,6 +260,9 @@ func (e *Engine) handleWAFEngineSummary(w http.ResponseWriter, r *http.Request) 
 			Result:    "observed",
 		}
 		row.AlsoRuleIDs = alsoIDs
+		if scope == nil { // the operator's policy is not the site owner's to see
+			row.SiteModes = payloadSiteModes(ev.Payload["site_modes"])
+		}
 		if ev.Type == "waf_trigger" {
 			if mode := strings.TrimSpace(ev.Mode); mode != "" {
 				row.Result = mode + "_triggered"

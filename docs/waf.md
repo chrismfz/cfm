@@ -2629,13 +2629,15 @@ Operators can suppress specific WAF rules on specific hosts/paths without disabl
 | `RuleIDs == []int{}` (zero length but non-nil) | Stored as `nil` by `normalizeRuleIDs`; never round-trips as empty. |
 | `RuleIDs == [101, 320, …]` | **Rule-scoped skip.** Only the listed `waf_rule_id`s are suppressed; everything else still fires. |
 
+| `Mode != ""` | Not switched off: the rules do **another thing** there ("Another mode for one site", below). |
+
 Whole-WAF wins on collision. Two rule-scoped entries on the same host/path get merged via `MatchWAFRules` (sorted, deduplicated union).
 
 ### CLI
 
 ```
 cfm webtop waf exclude list
-cfm webtop waf exclude add    <value> [--type host|path] [--rule N|Nxx|N-M ...] [--scope host ...]
+cfm webtop waf exclude add    <value> [--type host|path] [--rule N|Nxx|N-M ...] [--scope host ...] [--mode off|logonly|challenge|challenge_click|block]
 cfm webtop waf exclude remove <value> [--type host|path] [--rule N|Nxx|N-M ...] [--scope host ...]
 ```
 
@@ -2742,6 +2744,43 @@ ignore the two lists and mean every client. On disk its type is `client-host` /
 `client-path`, which an older cfm drops (after a downgrade the entry is gone at
 that cfm's next save: add it again). cfm-edge leaves out an entry
 with a line it does not know, so it never applies one to every client either.
+
+### Another mode for one site: `--mode` (2026-12-31)
+
+An exclude is all or nothing, and while it is there nobody learns whether it is still needed. With `--mode` an entry says what the rules
+do on that host or path **instead of being off**. The operator's only; a site owner neither writes nor sees it.
+
+```
+cfm webtop waf exclude add shop.gr --rule 701 --mode logonly             # look, log, stop nobody
+cfm webtop waf exclude add /api/callback --type path --mode logonly      # the whole WAF there only logs
+cfm webtop waf exclude add shop.gr --rule 612 --mode challenge           # or challenge_click, block
+cfm webtop waf exclude add shop.gr --rule 701 --mode off                 # an exclude again
+```
+
+An add on an entry that is there changes its mode; `remove` needs no mode, and the rule does again what it does everywhere.
+
+| Mode | On that site |
+|---|---|
+| `off` (or none) | the rules are not counted: an exclude |
+| `logonly` | nobody is stopped; `cfm.waf.log` has the hit. The only one that all rules can have at once (without `--rule`) |
+| `challenge`, `challenge_click` | a ChallengeV2 page, or with the click. **Who solved it is through**, for a high-risk family too, where a challenge turns into a block elsewhere |
+| `block` | 403. **It bans nobody by itself** where the rule does not block elsewhere: no `waf_security` ban and no decision on the address, or a mistake on one site would cost a visitor the whole server. The 403s count as any others do for the 403 detectors |
+
+**What would it have done?** Each hit of such a rule carries it: `"site_modes": ["701:challenge_v2"]` in `cfm.waf.log`, the history and the WAF
+log page. `none`: nothing, or another rule's block stood before it. It is no guess: the engine decides the request twice, first as if the site had
+set nothing. So **to find out whether an exclude is still needed**: set it to `logonly`, wait for the traffic it was made for, and read
+`grep '"site_modes"' /var/log/cfm/cfm.waf.log`. Hits of real visitors: the rule still catches them. None, though they came: remove the entry.
+
+**What counts where two entries say another thing of a rule:** one on a path before one on a host; of two alike, the one that does less. One for
+all rules says nothing of a rule that is named, unless it alone is on the path. The whole WAF off is before everything. A site owner's exclude
+of a rule on their site therefore wins over an operator's `block` there.
+
+**What it does not do:** switch on a rule that the rules file (or this node's `cfm_waf_config.lua`) has `disabled`; make a tag that a rule only
+ever logs do more. The panel ports read no excludes and no modes.
+
+**Older versions never misread it.** In the API its type is `mode-host` / `mode-path` (`mode-client-host` with a country or an ASN) next to `mode=`; an older
+daemon refuses that, where it would switch the rule off. On disk likewise: an older cfm drops the entry at its next save. A cfm-edge before engine 24
+leaves it out of what it reads, and the rule does what it does everywhere. The code: `waf_site_mode.go`, `MatchWAFModes`; cfm-edge's `NATIVE-WAF-EXCLUDES.md`, "Another mode".
 
 ### Worked example — desktop-client false positive
 

@@ -169,6 +169,14 @@ test("exclude rows: WAF first, scope words", () => {
   assert.equal("outsideScope" in rows[1], false);
 });
 
+test("an entry with a mode is no exclude", () => {
+  const p = { ...PROFILE, waf_excludes: [{ type: "host", value: "www.example.com", mode: "logonly" }, { type: "path", value: "/x", rule_ids: [402], mode: "block" }] };
+  const t = wafTile(p);
+  assert.deepEqual(tileTexts(t), ["On", "Only logs"]);
+  assert.match(t.why, /^2 with another mode\./);
+  assert.deepEqual(excludeRows(p).slice(0, 2).map((r) => r.rules), ["whole WAF: only logs", "rules 402: refuses (no ban)"]);
+});
+
 test("related hosts keep the profile's order and always hold the host", () => {
   assert.deepEqual(relatedHosts(PROFILE), ["example.com", "b2b.example.com", "www.example.com"]);
   assert.deepEqual(relatedHosts({ host: "203.0.113.4", related_hosts: [] }), ["203.0.113.4"]);
