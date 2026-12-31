@@ -50,7 +50,13 @@ the bare names, while traffic is logged under the requested Host (nearly
 always `www.`), so scope checks matched almost none of the account's traffic.
 A **WHM reseller's** token (`docs/cpanel-plugin-token-transport.md`
 "A reseller in WHM") holds the same for every account they own. No handler
-tells the two apart: scope is the vhost set, whoever holds it.
+tells the two apart: scope is the vhost set, whoever holds it. Only the size of
+the scope matters in places: `ScopeAccounts` (the WAF exclude limits, a path
+exclude must name its sites, forms do not prefill a site) counts the accounts
+from cPanel's files. CFM cannot count another panel's, so that panel says it:
+`accounts` in `POST /api/v1/auth/token` (admin only, never more than the
+token's vhosts), which NGM sends for its resellers. `/api/v1/tokens/me` answers
+the count as `accounts`.
 
 **Who wins when a browser carries both cookies** (`TokenMiddleware`,
 `internal/apiserver/middleware.go:403`): a bearer token, then the admin SSO

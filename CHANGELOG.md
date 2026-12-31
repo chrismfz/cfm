@@ -20,6 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Another panel can say how many accounts a reseller's token covers** (`accounts` in `POST /api/v1/auth/token`, for NGM's resellers): the
+  WAF exclude limits then count per account, an exclude for a path must name its sites, and no form starts filled in with a customer's site.
+  On cPanel CFM counts them itself, as before.
+
 ### Changed
 - **CFM in WHM for resellers comes with the cPanel plugin**, as the page in cPanel does: this upgrade adds it where it is missing. There is
   nothing to turn on or off any more (`reseller.sh` is gone).

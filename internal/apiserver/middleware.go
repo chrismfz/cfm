@@ -537,6 +537,7 @@ func TokenMiddleware(adminToken string, store *TokenStore, opts ...TokenMiddlewa
 				if st, ok := store.Lookup(tok); ok {
 					auditAuthAttempt(r, authAttemptAudit{Kind: "token", Result: "success", AuthMech: string(authnMechanismTokenScoped), TokenID: st.ID, Status: http.StatusOK})
 					ctx := context.WithValue(r.Context(), webdet.CtxScopeKey{}, st.Vhosts)
+					ctx = context.WithValue(ctx, webdet.CtxScopeAccountsKey{}, st.Accounts)
 					ctx = context.WithValue(ctx, webdet.CtxDBScopeKey{}, webdet.ScopedDBScope{
 						Users:     st.DBUsers,
 						Databases: st.Databases,

@@ -273,7 +273,7 @@ func challengePathExcludeScope(r *http.Request, add bool) (map[string]struct{}, 
 		return nil, http.StatusForbidden, "exclude value outside token scope"
 	}
 	if len(asked) == 0 {
-		if add && scopeAccounts(literal) > 1 {
+		if add && ScopeAccounts(r.Context(), literal) > 1 {
 			return nil, http.StatusBadRequest, "name the sites this is for (scope_hosts): your login covers several accounts"
 		}
 		return literal, 0, ""
@@ -696,7 +696,7 @@ func (e *Engine) scopedWAFExcludeAdd(w http.ResponseWriter, r *http.Request, typ
 		// A new entry (the exact key: another scope_hosts subset is another
 		// entry) needs room. A renewal of an existing one does not.
 		rules, total := scopedWAFEntryCounts(e.WAFExcludeList(), ctxScope)
-		accounts := scopeAccounts(ctxScope)
+		accounts := ScopeAccounts(r.Context(), ctxScope)
 		if total >= accounts*scopedWAFEntryMax || (len(ruleIDs) > 0 && rules >= accounts*scopedWAFRuleExcludeMax) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many WAF excludes on your sites; remove one first, or ask the administrator"})
 			return
