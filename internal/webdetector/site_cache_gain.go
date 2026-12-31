@@ -24,6 +24,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/edgenative"
 	"cfm/internal/firewall/selfip"
 	"cfm/internal/ipkey"
@@ -47,7 +49,7 @@ const (
 	siteCacheGainRows    = 50      // sites a reading gives, besides the trials
 	siteCacheGainVersion = 1
 	siteCacheTrialWhy    = "trial"   // cfm-edge's word for a page of a trial that could be stored
-	siteCacheSelfWhy     = "self-ip" // the edge's for a request of the server itself, which the page cache is never asked for
+	siteCacheSelfWhy     = "self-ip" // the edge's for an address it leaves alone (siteCacheAlone), for which the page cache is never asked
 )
 
 // siteCacheGainHour is one hour of a site's pages.
@@ -232,19 +234,40 @@ func siteCacheFreeable(key string) bool {
 	return strings.EqualFold(name, "PHPSESSID") || name == siteCacheViewedCookie || siteCacheTracks(siteCacheKnownTracking, name)
 }
 
-// siteCacheSelf: is it an address of this server? A plugin that fills its own cache (WP Rocket's preload) asks for every
-// page of its site from there, with a browser's user agent: no visitor, and the edge never gives it a copy. The
-// addresses are read again every hour. (a var for the tests)
-var siteCacheSelf = func(ip string, now time.Time) bool {
-	if h := now.Unix() / 3600; siteCacheSelfRead.Swap(h) != h {
-		_ = siteCacheSelfIPs.Refresh() // (a failed read keeps those it had)
+// siteCacheAlone: is it an address that the edge leaves alone (is_self_origin in cfm.lua): this server's own, or one of
+// IGNORE_IPS / IGNORE_NETS? The edge never gives it a copy, so it is no visitor here either. Most of them are the server
+// itself: a plugin that fills its own cache (WP Rocket's preload) asks for every page of its site, with a browser's
+// user agent. The list is the one the edge has (edgealone); until the daemon has made it, the server's own addresses.
+// (a var for the tests)
+var siteCacheAlone = func(ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
 	}
-	return siteCacheSelfIPs.Contains(ip)
+	if a = a.Unmap().WithZone(""); a.IsLoopback() || a.IsLinkLocalUnicast() {
+		return true
+	}
+	l := siteCacheAloneNow.Load()
+	if v := edgealone.Version(); l == nil || l.version != v {
+		l = &siteCacheAloneList{version: v}
+		l.nets, l.known = edgealone.Alone()
+		siteCacheAloneNow.Store(l)
+	}
+	if !l.known {
+		return siteCacheOwn.Contains(ip)
+	}
+	return slices.ContainsFunc(l.nets, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+type siteCacheAloneList struct {
+	version uint64
+	nets    []netip.Prefix
+	known   bool
 }
 
 var (
-	siteCacheSelfIPs  = selfip.New()
-	siteCacheSelfRead atomic.Int64 // the hour of the last read
+	siteCacheAloneNow atomic.Pointer[siteCacheAloneList] // of the version it says
+	siteCacheOwn      = selfip.New()
 )
 
 // noteSiteCacheGain books one page of a site that has no page cache.
@@ -272,7 +295,7 @@ func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 	if d := now.Sub(at); d < -time.Minute || d >= siteCacheGainHours*time.Hour {
 		return
 	}
-	if rec.CacheWhy == siteCacheSelfWhy || siteCacheSelf(rec.IP, now) {
+	if rec.CacheWhy == siteCacheSelfWhy || siteCacheAlone(rec.IP) {
 		return
 	}
 	s := &siteCacheGains
@@ -462,8 +485,9 @@ func (s *siteCacheGainStore) save(path string) error {
 	return writeFileAtomic(path, ".site_cache_gain-*.json.gz", buf.Bytes())
 }
 
-// dropSelf takes out the server's own requests, which a trial counted until 2026-12-31. The file says how many, not
-// under which user agent: they were people's by it nearly always.
+// dropSelf takes out the requests of addresses the edge leaves alone, which a trial counted until 2026-12-31. The file
+// says how many, not under which user agent: taken for people's first, as a preload's are. A site that curl or wget
+// warms had them among the bots, and only a new trial puts that right.
 func (t *siteCacheTrial) dropSelf() {
 	n := t.Seen.Pages.Why[siteCacheSelfWhy]
 	people := min(n, t.Other)

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/edgenative"
 )
 
@@ -25,9 +27,9 @@ func newGainStore(t *testing.T) {
 	}
 	reset()
 	t.Cleanup(reset)
-	old := siteCacheSelf // (the machine may have an address the tests use)
-	siteCacheSelf = func(string, time.Time) bool { return false }
-	t.Cleanup(func() { siteCacheSelf = old })
+	old := siteCacheAlone // (the machine may have an address the tests use)
+	siteCacheAlone = func(string) bool { return false }
+	t.Cleanup(func() { siteCacheAlone = old })
 }
 
 type gainReply struct {
@@ -166,12 +168,12 @@ func TestSiteCacheGain(t *testing.T) {
 	}
 }
 
-// The server's own requests (a plugin that preloads its cache) are nobody's pages, on a trial or not, and leave no copy
-// that a visitor's next request could have had.
+// The requests of an address the edge leaves alone (the server's own, a plugin that preloads its cache) are nobody's
+// pages, on a trial or not, and leave no copy that a visitor's next request could have had.
 func TestSiteCacheGainLeavesTheServerOut(t *testing.T) {
-	real := siteCacheSelf
+	real := siteCacheAlone
 	newGainStore(t)
-	siteCacheSelf = func(ip string, _ time.Time) bool { return ip == "192.0.2.80" }
+	siteCacheAlone = func(ip string) bool { return ip == "192.0.2.80" }
 	s := newTestSiteCacheStore(t)
 	e := &Engine{siteCache: s}
 	siteCachePut(t, s, SiteCachePatch{Host: "try.test", Trial: boolp(true)})
@@ -188,9 +190,26 @@ func TestSiteCacheGainLeavesTheServerOut(t *testing.T) {
 	if r := gainAsk(t, e, "?host=off.test").Rows; len(r) != 1 || r[0].People != 1 || r[0].PeopleCould != 0 {
 		t.Errorf("%+v", r)
 	}
-	if !real("127.0.0.1", time.Now()) || real("203.0.113.77", time.Now()) {
-		t.Error("whose address")
+	// whose address: the edge's list, IGNORE_NETS too, as soon as there is one and with every change of it
+	is := func(want string) {
+		t.Helper()
+		got := ""
+		for _, ip := range []string{"127.0.0.1", "::1", "fe80::1%eth0", "203.0.113.77", "::ffff:203.0.113.77", "198.51.100.7", "2001:db8:1::5", "203.0.113.78", "-", ""} {
+			got += map[bool]string{true: "y", false: "n"}[real(ip)]
+		}
+		if got != want {
+			t.Errorf("%s, not %s", got, want)
+		}
 	}
+	edgealone.Reset()
+	t.Cleanup(edgealone.Reset)
+	is("yyynnnnnnn")
+	edgealone.SetOwn([]string{"203.0.113.77"})
+	is("yyynnnnnnn") // (half a list)
+	edgealone.SetIgnore([]netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:1::/48")})
+	is("yyyyyyynnn")
+	edgealone.SetIgnore(nil)
+	is("yyyyynnnnn")
 }
 
 // A trial that had counted them is put right when its numbers are read back, and not twice.

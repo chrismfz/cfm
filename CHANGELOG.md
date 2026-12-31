@@ -22,8 +22,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 - **Site cache: a trial and "Would gain most" no longer count the server's own requests as visitors.** A plugin that preloads its cache, such as WP Rocket, asks for every
-  page of its site from the server itself: one site's trial said 2 % instead of about 23 %, and such sites stood too high on the list. A trial
-  that runs is put right by itself at the upgrade, the list within a day.
+  page of its site from the server itself: one site's trial said 2 % instead of about 23 %, and such sites stood too high on the list. The addresses of
+  `IGNORE_IPS` / `IGNORE_NETS` are left out too, as the edge never gives them a copy. A trial that runs is put right by itself at the upgrade, the list within a day; only a site
+  that `curl` or `wget` warms needs a new trial.
 
 ## 2026.12.30
 
