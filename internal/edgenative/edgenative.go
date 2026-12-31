@@ -378,6 +378,22 @@ type Flow struct {
 	Refused     int64 `json:"refused"`
 	WouldRefuse int64 `json:"would_refuse"`
 	Failed      int64 `json:"failed"` // cfm.lua had the request instead
+
+	// The first steps of cfm.lua (cfm_flow front), where cfm-edge takes them.
+	Front       bool  `json:"front"`
+	Passed      int64 `json:"passed"`  // to the site unchecked: the bypass list, the node's own, /.well-known/
+	WentOn      int64 `json:"went_on"` // to cfm.lua's later steps
+	Bans        int64 `json:"bans"`    // refused by an edge ban
+	WouldBan    int64 `json:"would_ban"`
+	UA          int64 `json:"ua"`   // refused by a user agent's rule
+	FP          int64 `json:"fp"`   // refused by a fingerprint's policy
+	None        int64 `json:"none"` // it was asked about a list or a counter it does not have, and let the request go on
+	NoneAt      int64 `json:"none_at"`
+	FrontFailed int64 `json:"front_failed"` // cfm.lua had the request instead
+	Left        int64 `json:"left"`         // to cfm.lua whole
+	// Where cfm.lua takes them and cfm-edge's answer is compared.
+	Same   int64 `json:"same"`
+	Differ int64 `json:"differ"`
 }
 
 // Uploads is what cfm-edge could not hand the daemon for its ClamAV scan since the edge's start.

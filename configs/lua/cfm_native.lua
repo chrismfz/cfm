@@ -15,6 +15,7 @@
 --                  policy question (cfm_fppolicy.lookup_ip).
 --   asn()          the ASN itself, only where it decides (cfm_tables.lua deny).
 --   tuple_count()  whether a TLS request had cfm-edge's `tls_fp` tuple (NATIVE-FP.md).
+--   flow_compared()  whether the Lua's word on a request's first steps is cfm-edge's ($cfm_flow, its NATIVE-FLOW.md).
 --   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
 --
 -- Whether the native ones decide is $cfm_geo_native, a constant of the drop-in
@@ -55,6 +56,26 @@ local function native_fn()
     _ffi, _buf, _fn = ffi, ffi.new("unsigned char[?]", BUF), fn
   end
   return _fn
+end
+
+-- cfm-edge counts them (its status, `flow`); a difference is logged, a line a second and worker, without what the client sent.
+local _compared, _differ_at
+
+function _M.flow_compared(edge, lua)
+  if _compared == nil then
+    _compared = false
+    local ok, ffi = pcall(require, "ffi")
+    if not ok then return end
+    pcall(ffi.cdef, "void cfm_flow_compared_v1(int same);")
+    local found, fn = pcall(function() return ffi.C.cfm_flow_compared_v1 end)
+    _compared = found and fn or false
+  end
+  if not _compared then return end
+  _compared(edge == lua and 1 or 0)
+  if edge ~= lua and _differ_at ~= ngx.time() then
+    _differ_at = ngx.time()
+    ngx.log(ngx.WARN, "[cfm] flow_differ edge=", edge, " lua=", lua)
+  end
 end
 
 function _M.status()

@@ -145,6 +145,15 @@ local last_ka = calls.keepalive[#calls.keepalive]
 check(last_ka.idle == 2 and last_ka.reqs == 500,
       "bridge-config idle/max-reqs override the built-in defaults on the 80 pool")
 
+-- ORIGIN_KEEPALIVE = 0: a peer still (cfm-edge sends whom it passes itself this way), and no pool.
+do
+  local peers, pools = #calls.set_peer, #calls.keepalive
+  package.loaded["cfm_bridge_cfg"].get = function() return { origin_keepalive = false } end
+  ka.balance(80)
+  check(#calls.set_peer == peers + 1 and #calls.keepalive == pools, "the knob off: 80 has its peer, and is not pooled")
+  package.loaded["cfm_bridge_cfg"].get = function() return cfg_tbl end
+end
+
 -- ── Scenario 2: 2-arg-only core → identical behaviour (443 unpooled, 80 pooled)
 -- With the capability probe removed, the module never passes a 3rd arg, so a
 -- core whose set_current_peer takes only (addr, port) behaves identically. No

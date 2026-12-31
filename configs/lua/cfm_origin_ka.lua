@@ -162,6 +162,9 @@ end
 
 local function enable_pool()
   if keepalive_broken then return end
+  -- ORIGIN_KEEPALIVE = 0: cfm.lua goes to the origin directly then, but cfm-edge sends whom it lets pass itself
+  -- (cfm_flow front) through the upstream.
+  if bridge_cfg.get().origin_keepalive == false then return end
   if type(balancer.enable_keepalive) ~= "function" then
     -- No balancer keepalive at all in this engine's lua module build
     -- (possible on a non-OpenResty lua module build). Latch + one WARN so

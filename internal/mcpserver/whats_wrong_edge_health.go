@@ -91,6 +91,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-waf-excludes":    "what is excluded from the WAF: a list that cannot be read or saved, or that cfm-edge does not have",
 	"native-log":             "the edge's request lines do not reach the daemon, or some were lost: the web detector sees none of that traffic",
 	"native-uploads":         "uploads that cfm-edge could not hand over for their ClamAV scan, or none is",
+	"native-flow":            "a request's first steps, where cfm-edge's answer is not cfm.lua's, or it failed",
 	"native-cache":           "cfm-edge's own Site Cache rules are missing, old, or say something else than the Lua's",
 }
 
