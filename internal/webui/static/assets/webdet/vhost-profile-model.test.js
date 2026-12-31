@@ -174,7 +174,7 @@ test("an entry with a mode is no exclude", () => {
   const t = wafTile(p);
   assert.deepEqual(tileTexts(t), ["On", "Only logs"]);
   assert.match(t.why, /^2 with another mode\./);
-  assert.deepEqual(excludeRows(p).slice(0, 2).map((r) => r.rules), ["whole WAF: only logs", "rules 402: refuses (no ban)"]);
+  assert.deepEqual(excludeRows(p).slice(0, 2).map((r) => r.rules), ["whole WAF: only logs", "rules 402: refuses"]);
 });
 
 test("related hosts keep the profile's order and always hold the host", () => {

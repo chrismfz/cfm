@@ -64,16 +64,22 @@ func siteModeProblem(e excludeEntry) error {
 		}
 		return nil
 	}
-	known := false
 	for _, id := range e.RuleIDs {
-		rule, ok := WAFRuleByID(id)
-		if ok && rule.DefaultMode == "disabled" && len(e.RuleIDs) == 1 {
-			return fmt.Errorf("rule %d is switched off in the rules file, and no site can switch it on", id)
+		if _, ok := WAFRuleByID(id); ok {
+			return nil
 		}
-		known = known || ok
 	}
-	if !known {
-		return errors.New("there is no such WAF rule")
+	return errors.New("there is no such WAF rule")
+}
+
+// siteModeOffRule says that a new entry is for a rule that is off everywhere. One that
+// is there already stays: the rule may come back.
+func siteModeOffRule(e excludeEntry) error {
+	if e.Mode == "" || len(e.RuleIDs) != 1 {
+		return nil
+	}
+	if rule, ok := WAFRuleByID(e.RuleIDs[0]); ok && rule.DefaultMode == "disabled" {
+		return fmt.Errorf("rule %d is switched off in the rules file, and no site can switch it on", rule.ID)
 	}
 	return nil
 }
@@ -112,7 +118,7 @@ func siteModeNote(e excludeEntry) string {
 	}
 	for _, id := range e.RuleIDs {
 		if rule, ok := WAFRuleByID(id); ok && rule.DefaultMode != "block" {
-			return "the edge refuses these requests on this site (403); a block set for one site bans nobody on the server"
+			return "the edge refuses these requests on this site (403). A rule that refuses only here bans nobody; one that blocks on every site bans here too"
 		}
 	}
 	return ""

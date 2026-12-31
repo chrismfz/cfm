@@ -68,6 +68,8 @@ type excludeOpts struct {
 	// Change: the add says what the rules do (mode=, also "off"), so it may
 	// change an entry that has another mode.
 	Change bool
+	// ChangeOnly: never a new entry (the API's check, wafExcludeWritable).
+	ChangeOnly bool
 }
 
 type excludeStore struct {
@@ -339,7 +341,7 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	if s.waf && wafExcludeProblem(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, By: opt.By, KeepCritical: opt.KeepCritical, Mode: opt.Mode}) != nil {
 		return false
 	}
-	if !s.waf && opt.Mode != "" {
+	if opt.Mode != "" && (!s.waf || siteModeOffRule(excludeEntry{RuleIDs: ruleIDs, Mode: opt.Mode}) != nil) {
 		return false
 	}
 	changed := false
@@ -633,14 +635,27 @@ func (s *excludeStore) modeProblem(e excludeEntry, change bool) error {
 	switch {
 	case !there || old.Mode == e.Mode || old.expired(time.Now().Unix()):
 		return nil
-	case e.By != "" || old.By != "":
+	case e.By != "":
 		return errSiteModeAdmin
+	case old.By != "":
+		return errors.New("the site's owner has this exclude: remove it first")
 	case !change:
 		return fmt.Errorf("the rules are set to %q there already, not switched off: change or remove that entry (Exceptions; --mode off)", old.Mode)
 	case old.ExpiresUnix == 0 && e.ExpiresUnix > 0:
 		return errors.New("this entry is there already and does not expire: at the end of the time given it would be gone, not as it was. Change its mode without a time, and change it back")
 	}
 	return nil
+}
+
+// there: an entry on exactly this (type, value, scope, rules, clients) is in force.
+func (s *excludeStore) there(e excludeEntry) bool {
+	if e.Type == "host" {
+		e.ScopeHosts = scopeHostsForValue(e.Value, e.ScopeHosts)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	old, ok := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]
+	return ok && !old.expired(time.Now().Unix())
 }
 
 // modeStands: removing (type, value, scope, rules) would take an entry with a mode.

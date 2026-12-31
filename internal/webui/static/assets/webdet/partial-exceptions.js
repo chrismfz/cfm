@@ -48,7 +48,7 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
     </template>
     <template v-if="!isScoped">
       <label class="muted" for="ex-waf-mode">there</label>
-      <select id="ex-waf-mode" class="input" v-model="wafExcludeMode" aria-label="What the rules do there" title="off: not checked. only log: checked, logged, nobody is stopped. refuse: 403 on this site, and no ban on the server.">
+      <select id="ex-waf-mode" class="input" v-model="wafExcludeMode" aria-label="What the rules do there" title="off: not checked. only log: checked, logged, nobody is stopped. refuse: 403 on this site; a rule that does so only here bans nobody.">
         <option v-for="m in wafSiteModes" :key="m.key" :value="m.key">{{ m.label }}</option>
       </select>
     </template>

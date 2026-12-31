@@ -116,7 +116,7 @@ func printWebTopHelp() {
 	fmt.Println("  cfm webtop waf exclude list")
 	fmt.Println("  cfm webtop waf exclude add <host|path> [--type host|path] [--rule N ...] [--scope host ...] [--country GR ...] [--asn AS15169 ...] [--mode off|logonly|challenge|challenge_click|block]")
 	fmt.Println("      # --mode: what the rules do there instead of being off (off = an exclude, the default); without --rule only logonly: the whole WAF")
-	fmt.Println("      #   logonly shows in cfm.waf.log what a rule would have done (site_modes); a block set for one site refuses there and bans nobody")
+	fmt.Println("      #   logonly shows in cfm.waf.log what a rule would have done (site_modes); a rule that refuses only on this site bans nobody")
 	fmt.Println("  cfm webtop waf exclude remove <host|path> [--type host|path] (with the same flags)")
 	fmt.Println("  cfm webtop http3 list                     # vhosts opted-in to HTTP/3 (default: all OFF)")
 	fmt.Println("  cfm webtop http3 enable <vhost>           # advertise Alt-Svc for vhost (aliases: on, opt-in)")

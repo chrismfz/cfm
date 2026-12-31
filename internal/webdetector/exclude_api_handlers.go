@@ -505,6 +505,7 @@ func expiryFromTTL(ttl time.Duration) int64 {
 // instead of being switched off: logonly, challenge, challenge_click, block;
 // without rule_ids only logonly, for all of them (waf_site_mode.go). On an entry
 // that is there it changes the mode; mode=off, with the plain type, makes it an exclude.
+// change_only=1: only if the entry is there (404 else), as for a change in a listed row.
 //
 // A SCOPED caller's add is scopedWAFExcludeAdd: see waf_exclude_tenant.go.
 func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
@@ -556,7 +557,7 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	opt := excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns, Mode: mode, Change: r.URL.Query().Has("mode")}
+	opt := excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns, Mode: mode, Change: r.URL.Query().Has("mode"), ChangeOnly: r.URL.Query().Get("change_only") == "1"}
 	if !e.wafExcludeWritable(w, typ, value, scope, ruleIDs, opt) {
 		return
 	}
@@ -588,6 +589,14 @@ func (e *Engine) wafExcludeWritable(w http.ResponseWriter, typ, value string, sc
 	x := excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope), RuleIDs: normalizeRuleIDs(ruleIDs), By: opt.By, KeepCritical: opt.KeepCritical, CountryIn: countries, ASNIn: asns, Mode: opt.Mode, ExpiresUnix: opt.ExpiresUnix}
 	if err := wafExcludeProblem(x); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return false
+	}
+	if err := siteModeOffRule(x); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return false
+	}
+	if opt.ChangeOnly && !e.wafExcludes.there(x) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "this entry is no longer there (it ran out, or was removed)"})
 		return false
 	}
 	if err := e.wafExcludes.modeProblem(x, opt.Change); err != nil {

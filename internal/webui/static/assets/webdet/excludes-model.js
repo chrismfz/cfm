@@ -124,7 +124,7 @@ export const SITE_MODES = Object.freeze([
   Object.freeze({ key: "logonly", label: "only log", does: "only logs" }),
   Object.freeze({ key: "challenge_v2", label: "challenge", does: "challenges" }),
   Object.freeze({ key: "challenge_click", label: "challenge + click", does: "challenges, with a click" }),
-  Object.freeze({ key: "block", label: "refuse", does: "refuses (no ban)" }),
+  Object.freeze({ key: "block", label: "refuse", does: "refuses" }),
 ]);
 
 // siteModeDoes says what an entry's rules do there. A mode this page does not know
@@ -150,14 +150,15 @@ export function siteModeChoices(row) {
 }
 
 // excludeEntryURL is the add request that gives a listed entry this mode: the same
-// entry, by everything it is known by, so the daemon changes it in place.
-export function excludeEntryURL(row, mode) {
+// entry, by everything it is known by, so the daemon changes it in place. changeOnly:
+// never a new one, for a row whose entry ran out meanwhile.
+export function excludeEntryURL(row, mode, changeOnly = false) {
   const list = (v) => (Array.isArray(v) ? v : []).join(",");
   let q = `v1/waf/exclude/add?type=${encodeURIComponent(excludeRequestType(row.type, row.country_in, row.asn_in, mode))}&value=${encodeURIComponent(row.value)}`;
   if (list(row.rule_ids)) q += `&rule_ids=${encodeURIComponent(list(row.rule_ids))}`;
   if (list(row.scope_hosts)) q += `&scope_hosts=${encodeURIComponent(list(row.scope_hosts))}`;
   q += excludeClientQuery(row.country_in, row.asn_in);
-  return `${q}&mode=${encodeURIComponent(mode || "off")}`;
+  return `${q}&mode=${encodeURIComponent(mode || "off")}${changeOnly ? "&change_only=1" : ""}`;
 }
 
 // siteModeWould says of a logged hit what its rule would have done if the site had not

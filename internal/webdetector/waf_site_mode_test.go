@@ -212,6 +212,19 @@ func TestSiteModeAPI(t *testing.T) {
 	}
 	add("type=host&value=t1.gr&rule_ids=701&mode=off", 200)
 	add("type=mode-host&value=t1.gr&rule_ids=701&mode=block", 200)
+	add("type=mode-host&value=t1.gr&rule_ids=701&mode=block&change_only=1", 400) // (it has that mode)
+	add("type=mode-host&value=t1.gr&rule_ids=701&mode=logonly&change_only=1", 200)
+	add("type=mode-host&value=t1.gr&rule_ids=701&mode=block&change_only=1", 200)
+	if b := add("type=mode-host&value=gone.gr&rule_ids=701&mode=logonly&change_only=1", 404); !strings.Contains(b, "no longer there") {
+		t.Errorf("gone: %s", b)
+	}
+	if !e.wafExcludes.AddEntry("host", "own.gr", map[string]struct{}{"own.gr": {}}, []int{402}, excludeOpts{By: excludeByScoped, ExpiresUnix: 4_000_000_000}) {
+		t.Fatal("a site owner's exclude")
+	}
+	if b := add("type=mode-host&value=own.gr&rule_ids=402&mode=logonly&scope_hosts=own.gr", 400); !strings.Contains(b, "owner") {
+		t.Errorf("over a site owner's: %s", b)
+	}
+	e.wafExcludes.RemoveWithRuleIDs("host", "own.gr", map[string]struct{}{"own.gr": {}}, []int{402})
 	// a site's owner neither writes, sees nor takes it back
 	for _, q := range []string{"type=mode-host&value=t1.gr&rule_ids=701&mode=logonly&ttl=24h", "type=host&value=t1.gr&rule_ids=701&mode=logonly&ttl=24h", "type=mode-host&value=t1.gr"} {
 		call(e.handleWAFExcludeAdd, scopedReq("POST", base+"add?"+q, "t1.gr"), 403)

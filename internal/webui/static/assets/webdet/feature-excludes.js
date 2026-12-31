@@ -223,13 +223,13 @@ export const excludesMixin = {
     async setExcludeMode(row, mode, ev) {
       if (this.isScoped || String(row.mode || "") === mode) return;
       const what = `${row.type}=${row.value}${(row.rule_ids || []).length ? ` rules=${row.rule_ids.join(",")}` : " (the whole WAF)"}`;
-      const more = mode === "" ? "\n\nThe rules are then not checked there at all." : mode === "block" ? "\n\nThe rules then refuse there (403)." : "";
+      const more = mode === "" ? "\n\nThe rules are then not checked there at all." : mode === "block" ? "\n\nThe rules then refuse there (403). One that blocks on every site bans here too." : "";
       if ((mode === "" || mode === "block") && !window.confirm(`${what}: ${siteModeDoes({ mode })}?${more}`)) {
         if (ev && ev.target) ev.target.value = String(row.mode || "");
         return;
       }
       try {
-        const res = await this.postJSON(excludeEntryURL(row, mode), {});
+        const res = await this.postJSON(excludeEntryURL(row, mode, true), {});
         this.actionMsg = `WAF exception ${what} now: ${siteModeDoes({ mode })}` + (res && res.note ? `. Note: ${res.note}` : "");
       } catch (err) {
         if (ev && ev.target) ev.target.value = String(row.mode || "");

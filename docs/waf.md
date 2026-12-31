@@ -2628,7 +2628,6 @@ Operators can suppress specific WAF rules on specific hosts/paths without disabl
 | `RuleIDs == nil` | **Whole-WAF skip.** All WAF rules suppressed for this host/path. The legacy "WAF off for this vhost" case. |
 | `RuleIDs == []int{}` (zero length but non-nil) | Stored as `nil` by `normalizeRuleIDs`; never round-trips as empty. |
 | `RuleIDs == [101, 320, …]` | **Rule-scoped skip.** Only the listed `waf_rule_id`s are suppressed; everything else still fires. |
-
 | `Mode != ""` | Not switched off: the rules do **another thing** there ("Another mode for one site", below). |
 
 Whole-WAF wins on collision. Two rule-scoped entries on the same host/path get merged via `MatchWAFRules` (sorted, deduplicated union).
@@ -2765,7 +2764,7 @@ has one: that switch shows "Only logs". `remove` needs no mode, and the rule doe
 |---|---|
 | `off` (or none) | the rules are not counted: an exclude |
 | `logonly` | nobody is stopped; `cfm.waf.log` has the hit. The only one that all rules can have at once (without `--rule`) |
-| `challenge`, `challenge_click` | a ChallengeV2 page, or with the click. **Who solved it is through**, for a high-risk family too, where a challenge turns into a block elsewhere. It is that site's: no decision stays on the address, so no other site of the server challenges for it. (501, logins: from the limit on they are refused with 403, challenge solved or not) |
+| `challenge`, `challenge_click` | a ChallengeV2 page, or with the click. **Who solved it is through**, for a high-risk family too, where a challenge turns into a block elsewhere. Where the rule does another thing elsewhere it is that site's alone: no decision stays on the address, so no other site of the server challenges for it. (501, logins: from the limit on they are refused with 403, challenge solved or not) |
 | `block` | 403. **It bans nobody** where the rule does not block elsewhere, or a mistake on one site would cost a visitor the whole server: no `waf_security` ban, no decision on the address, and the 403s, logged `up=cfm_block_rule`, count for no 403 detector, as a traffic rule's |
 
 **What would it have done?** Each hit of such a rule carries it: `"site_modes": ["701:challenge_v2"]` in `cfm.waf.log`, the history and the WAF

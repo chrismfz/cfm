@@ -149,7 +149,7 @@ test("an exclude for some clients: shown, read from the form, sent back whole", 
 test("an entry with a mode says what its rules do, and is never shown as off", () => {
   assert.equal(M.siteModeDoes({ rule_ids: [402] }), "off");
   assert.equal(M.siteModeDoes({ rule_ids: [402], mode: "logonly" }), "only logs");
-  assert.equal(M.siteModeDoes({ mode: "block" }), "refuses (no ban)");
+  assert.equal(M.siteModeDoes({ mode: "block" }), "refuses");
   assert.equal(M.siteModeDoes({ mode: "teapot" }), "teapot");
   assert.deepEqual(M.SITE_MODES.map((m) => m.key), ["", "logonly", "challenge_v2", "challenge_click", "block"]);
 });
@@ -172,6 +172,7 @@ test("a listed entry is changed in place, by all it is known by", () => {
   assert.equal(M.excludeEntryURL(row, "logonly"),
     "v1/waf/exclude/add?type=mode-client-path&value=%2Fa%20b%2F&rule_ids=402%2C701&scope_hosts=a.gr%2Cb.gr&country_in=GR&mode=logonly");
   assert.equal(M.excludeEntryURL({ type: "host", value: "a.gr", mode: "logonly" }, ""), "v1/waf/exclude/add?type=host&value=a.gr&mode=off");
+  assert.match(M.excludeEntryURL(row, "logonly", true), /&mode=logonly&change_only=1$/);
   assert.equal(M.siteModeChoices(row).length, 5);
   assert.deepEqual(M.siteModeChoices({ type: "host", value: "a.gr" }).map((m) => m.key), ["", "logonly"]);
   assert.deepEqual(M.siteModeChoices({ ...row, by: "scoped" }), []);
