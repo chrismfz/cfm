@@ -92,13 +92,16 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
   plugin or an attacker; its tags one by one. 10049 refuses what the module's own script does not send: look for a visitor among
   its hits (a broken script's `undefined`, a referrer with a quote in it); if there is none, arm the ban or leave it.
 - **449, 450, 451 (a cookie that commands a backdoor, a program uploaded, a script saved through a field):** new and logonly, with the
-  first CFM release after 2026-12-31 (the engine is on the nodes). Read them by tag:
+  first CFM release after 2026-12-31 (the engine is on the nodes). Read them by tag, and
+  those behind another rule (`also_rule_ids`, no tag there) by the time and address in `body_facts.log`:
   - **449:** its shell is on the site already, so look at the file the request asked for first (`account_forensics`), whatever becomes of
     the rule. Attackers also send such cookies to files that are not there: a 404 is a probe, a 200 is a hacked site. `COUNT`, `FUNC` and
     the `PHP` tags without a visitor go to `block`, ban held; `SHELL` and `B64_SHELL` last, for a cookie may keep the page or the words someone looked for
-    (`sbjs_first_add`, WooCommerce's, has the address someone came to). `B64_FUNC` and a bare `mode=eval` may be a site's own.
-  - **450:** none in a week before it (24,596 files on 8 nodes), so every hit is worth a look. A developer who uploads his own `.py` through a
-    file manager is the false positive. Without one, `ELF`, `NAME_SO` and `NAME_ELF` block first, then the rest.
+    (`sbjs_first_add`, WooCommerce's, has the address someone came to). `B64_FUNC`, a bare `mode=eval` and a
+    layout called `array3` may be a site's own: look at which site and page before `COUNT` or `FUNC` goes up.
+  - **450:** none in a week before it (24,596 files on 8 nodes), so every hit is worth a look. A developer who uploads their own `.py` through a
+    file manager is the false positive,
+    or a Korean `messages.ko` and a Node or Gradle script in a project's folder. Without one, `ELF`, `NAME_SO` and `NAME_ELF` block first, then the rest.
   - **451:** who saves a script in a page: a file manager is an attacker's or the owner's, a snippet, a ticket or a forum is a visitor's.
 - **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 447 on 2027-01-03 (above),
   418 on form fields on 2027-01-04. **On 2027-01-07, together** (the operator, 2026-12-31): the new rules of 2026-12-31, 105, 340, 341, 448, 449, 450, 451 and

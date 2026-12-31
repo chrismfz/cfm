@@ -3662,7 +3662,13 @@ pieces (each piece but the first has no such start), a name with a version or a 
 an interpreter, `B64_SCRIPT` where it is base64 of something that begins with `#!/usr/`, `#!/bin/` or `#!/opt/`, `B64_ELF`. **Not covered:** a script further down in a text, one past the first 32 KB of the
 body, a Python file without a `#!` line, a `data:` URI, a body that is the script itself.
 
-All three are recorded behind the blocks, so they are logged next to one (`also_rule_ids`): an upload through a known shell is 410's 403, and 450 says what it was. Tests: cfm-edge's `modules/cfm_waf/tests/programs.rs`.
+All three are recorded behind the blocks, so they are logged next to one, **but by number alone**: `also_rule_ids` has no tags. An upload through a known shell is 410's or 413's line with 450 in
+that list, and what was uploaded is in the node's `body_facts.log` (its extension and class). The tag is there only where nothing else hit.
+
+As every rule that only logs, a hit keeps that answer out of the page cache: whoever has a cookie that 449 hits for good (an address with `curl https` in it) gets each page from the origin.
+
+**451 stands last in `configs/cfm-waf.rules`, on purpose.** The rules on arguments spend one budget, in the file's order. In front of 10049, which blocks, it could leave that one unread on a form of 16,000 empty
+fields, and 614 then challenged a request that nothing had hit. A new rule on arguments that only logs goes behind those that block. Tests: cfm-edge's `modules/cfm_waf/tests/programs.rs`.
 
 ### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
 

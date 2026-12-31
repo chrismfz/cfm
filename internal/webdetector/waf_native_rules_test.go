@@ -893,6 +893,24 @@ func TestNativeWAFRules_Place(t *testing.T) {
 	}
 }
 
+// The rules on arguments share a budget that the engine spends in the file's order: one that only logs, in front of one
+// that blocks, can leave that unread, and rule 614 then challenges. 451 has two patterns for every field of a form.
+func TestNativeWAFRules_ScriptFieldIsLast(t *testing.T) {
+	_, rules := readNativeRules(t)
+	at, block := -1, -1
+	for i, r := range rules {
+		onArgs := bytes.Contains(r["where"], []byte(`"args`)) || bytes.Contains(r["legs"], []byte(`"args`)) || bytes.Contains(r["all_of"], []byte(`"args`))
+		if string(r["id"]) == "451" {
+			at = i
+		} else if onArgs && string(r["mode"]) != `"logonly"` {
+			block = i
+		}
+	}
+	if at < 0 || block < 0 || at < block {
+		t.Errorf("451 is rule #%d of the file, the last one on arguments that acts #%d: 451 goes behind it", at, block)
+	}
+}
+
 // native402 is a short 402 (engine 2) for the cases below.
 const native402 = `{"id": 402, "name": "rule_upload_content", "description": "x", "rev": 1, "engine_min": 2,
  "tags": ["WAF_UPLOAD_CONTENT"], "phase": "body",
