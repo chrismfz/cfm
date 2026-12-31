@@ -1,9 +1,11 @@
 package edgewaf
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,6 +117,41 @@ func TestDirectivePath(t *testing.T) {
 	}
 }
 
+// The rules on arguments and cookies share one budget and are asked in the file's order: one that acts stands
+// before all that only log, or a body made to spend the budget leaves it unasked.
+func TestRulesOnArgumentsThatActStandFirst(t *testing.T) {
+	b, err := os.ReadFile("../../configs/cfm-waf.rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct{ Rules []json.RawMessage }
+	if err := json.Unmarshal(b, &file); err != nil {
+		t.Fatal(err)
+	}
+	args, n, logs := regexp.MustCompile(`"t":\s*"(args|args_get|args_post|cookies)"`), 0, 0
+	for _, raw := range file.Rules {
+		var r struct {
+			ID   int
+			Mode string
+		}
+		if err := json.Unmarshal(raw, &r); err != nil {
+			t.Fatal(err)
+		}
+		if !args.Match(raw) {
+			continue
+		}
+		n++
+		if r.Mode == "logonly" && logs == 0 {
+			logs = r.ID
+		} else if r.Mode != "logonly" && logs != 0 {
+			t.Errorf("rule %d (%s) stands behind rule %d, which only logs", r.ID, r.Mode, logs)
+		}
+	}
+	if n < 8 {
+		t.Errorf("%d rules on arguments found, want 8 or more", n)
+	}
+}
+
 func TestReadTheShippedFile(t *testing.T) {
 	r, err := Read("../../configs/cfm-waf.rules")
 	if err != nil || len(r.Rules) == 0 {
@@ -130,7 +167,7 @@ func TestReadTheShippedFile(t *testing.T) {
 			want = 17
 		} else if x.ID == 614 { // phase unanswered
 			want = 18
-		} else if slices.Contains([]int{105, 340, 341, 448, 451, 10046, 10047, 10048, 10049}, x.ID) { // the arguments by name, and a body of another method
+		} else if slices.Contains([]int{105, 340, 341, 448, 451, 10046, 10047, 10048, 10049, 10050}, x.ID) { // the arguments by name, and a body of another method
 			want = 23
 		}
 		if x.EngineMin != want {

@@ -228,7 +228,7 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	// blocks since 2026-12-23, edge 403 only.
 	// 613 (a repeated Content-Type header) blocks since 2026-12-22, edge 403
 	// only.
-	for _, id := range []string{"10041", "10042", "10043", "10044", "10049", "333", "419", "418", "420", "613"} {
+	for _, id := range []string{"10041", "10042", "10043", "10044", "10049", "10050", "333", "419", "418", "420", "613"} {
 		if got, ok := wafSecurityRuleOverrides(KV{})[id]; !ok || got != 0 {
 			t.Errorf("RULE_%s should default to the code hold 0, got %d (present=%v)", id, got, ok)
 		}

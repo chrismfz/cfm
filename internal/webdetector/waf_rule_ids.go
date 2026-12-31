@@ -607,6 +607,11 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// (2026-12-31), 403 only: the ban is held per rule. A mistake costs a visitor the popup and,
 	// as every WAF block does, block_ttl_sec (10 s) of 403s for the address on the node.
 	{ID: 10049, Name: "rule_cve_advancedpopupcreator", ReasonFamily: "WAF_CVE"},
+	// 10050: KnowBand's One Page Checkout for PrestaShop (supercheckout,
+	// CVE-2023-44024): the name of a checkout field with a quote or a backslash
+	// in it, which ends the SQL string it goes into. Block since its first day
+	// (2026-12-31), 403 only: the ban is held per rule.
+	{ID: 10050, Name: "rule_cve_supercheckout", ReasonFamily: "WAF_CVE"},
 })
 
 // withWAFModes gives each rule its mode and its held ban (waf_modes_gen.go). 311 has none
