@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"cfm/internal/sslcollector"
+	webdet "cfm/internal/webdetector"
 )
 
 // webdetectorBridgeConfig builds the webdetector → edge-Lua runtime knobs
@@ -87,4 +88,18 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		cfg.OriginKAMaxReqs = 1000
 	}
 	return cfg
+}
+
+// edgeNodeSwitches is what cfm-edge itself has to know of them (internal/webdetector/edge_node.go).
+func edgeNodeSwitches(c sslcollector.WebdetectorBridgeConfig) webdet.EdgeNodeSwitches {
+	return webdet.EdgeNodeSwitches{
+		CookieRefresh:   c.ClearanceRefresh,
+		CookieLifeSec:   c.CookieLifeSec,
+		OriginKeepalive: c.OriginKeepalive,
+		Cadence:         c.PostClearanceCadence,
+		Policies:        c.FPPolicy,
+		SiteCache:       c.SiteCache,
+		MicroCache:      c.MicroCacheEnforce,
+		WAFTestIPs:      c.WAFTestIPs,
+	}
 }

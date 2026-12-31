@@ -27,6 +27,7 @@ func TestMain(m *testing.M) {
 	edgeCacheSpare = filepath.Join(dir, "spare-"+edgeCacheFile)
 	edgeExcludesSpare = filepath.Join(dir, "spare-"+edgeExcludesFile)
 	edgeHTTP3Spare = filepath.Join(dir, "spare-"+edgeHTTP3File)
+	edgeNodeSpare = filepath.Join(dir, "spare-"+edgeNodeFile)
 	ChallengeGroupsPath = dir + "/challenge_groups.json"
 	FormAbusePath = dir + "/form_abuse.json"
 	VhostArmsPath = dir + "/vhost_arms.json"

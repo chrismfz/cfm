@@ -1849,6 +1849,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	go b.runEdgeCache(ctx)
 	go b.runEdgeExcludes(ctx)
 	go b.runEdgeHTTP3(ctx)
+	go b.runEdgeNode(ctx)
 	go b.runEdgeUploads(ctx)
 
 	<-ctx.Done()
