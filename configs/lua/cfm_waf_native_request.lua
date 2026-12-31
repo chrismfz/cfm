@@ -151,11 +151,11 @@ local function start()
   local told, err = pcall(tell_own, symbol("cfm_waf_node_v1"))
   if not told then log(ngx.ERR, "cfm_waf_config.lua: NOT applied: ", (tostring(err):gsub("[^\32-\126]", "?"))) end
   -- from here on this worker's cfm-edge may ask about a request without a body itself (its NATIVE-FLOW.md, step 5.4 b)
-  pcall(ffi.cdef, "void cfm_waf_told_v1(int enabled, uint32_t max_headers, int refuse);")
+  pcall(ffi.cdef, "void cfm_waf_told_v1(int enabled, uint32_t max_headers, uint32_t body_budget);")
   local tell_all = symbol("cfm_waf_told_v1")
   if told and tell_all then
-    local max, limit = util.header_lines()
-    pcall(tell_all, CFG.enabled == true and 1 or 0, max, limit and CFG.max_header_lines_mode == "block" and 1 or 0)
+    -- (the budget of a request that names no type of body: the engine reads the query by it too)
+    pcall(tell_all, CFG.enabled == true and 1 or 0, (util.header_lines()), math.min(util.body_budget({}), 1e9))
   end
 end
 
