@@ -18,6 +18,7 @@ func TestIsChallengeExemptEndpoint(t *testing.T) {
 		"/adyen/notify",
 		"/checkout/webhook",
 		"/payment/callback",
+		"/tbi_status_update_10001.php", // tbi bank
 		"/ws_vtrack/json_v2.php", // v-track plugin endpoint (check_connection)
 	}
 	for _, u := range exempt {
@@ -44,6 +45,8 @@ func TestIsChallengeExemptEndpoint(t *testing.T) {
 		"/wp-json/wc/../../wp-login.php",  // raw dot-segment traversal
 		"/wp-json/wc/%2e%2e/wp-login.php", // percent-encoded traversal
 		"/stripe/webhook/../evil",
+		"/tbi_status_update_1.php/../wp-login.php",
+		"/tbi_status.php",
 	}
 	for _, u := range notExempt {
 		if isChallengeExemptEndpoint(u) {

@@ -1816,7 +1816,6 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/vhost/clear", b.instrument("/nginx/vhost/clear", b.handleVhostClear))
 	mux.HandleFunc("/nginx/ok/touch", b.instrument("/nginx/ok/touch", b.handleOKTouch))
 	mux.HandleFunc("/nginx/observe", b.instrument("/nginx/observe", b.handleObserve))
-	mux.HandleFunc("/nginx/waf/excludes", b.instrument("/nginx/waf/excludes", b.handleWAFExcludes))
 	mux.HandleFunc("/nginx/h3/config", b.instrument("/nginx/h3/config", b.handleHTTP3Config))
 	mux.HandleFunc("/nginx/waf/stats", b.instrument("/nginx/waf/stats", b.handleWAFStats))
 	mux.HandleFunc("/nginx/status", b.instrument("/nginx/status", b.handleStatus))
@@ -3176,47 +3175,6 @@ func (b *NginxBridge) handleObserve(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-}
-
-func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	items := make([]excludeEntry, 0)
-	version := func() uint64 {
-		if b.WAFExcludesVersion == nil {
-			return 0
-		}
-		return b.WAFExcludesVersion()
-	}
-	seq := uint64(0)
-	if b.ListWAFExcludes != nil {
-		is := version()
-		list := b.ListWAFExcludes()
-		if r.URL.Query().Get("client") != "1" {
-			// A Lua that does not know country_in / asn_in would apply such an
-			// entry to every client.
-			list = everyClient(list)
-		} else if is == version() {
-			seq = edgeExcludesSeqOf(is)
-		}
-		for _, e := range list {
-			if strings.TrimSpace(e.Type) == "" || strings.TrimSpace(e.Value) == "" {
-				continue
-			}
-			items = append(items, e)
-		}
-	}
-	// Asked only by an edge that still runs the Lua from before cfm-edge read the list itself (2026-12-31): one whose
-	// reload failed after an upgrade. The route goes in the release after. seq: the content number of the file with
-	// this same list, for that Lua's comparison. 0: not written yet, or not the whole of it.
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"entries": items, "seq": seq})
 }
 
 // handleHTTP3Config returns the per-vhost HTTP/3 opt-in list. Polled by

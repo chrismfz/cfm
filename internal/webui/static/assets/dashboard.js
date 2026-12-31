@@ -544,7 +544,6 @@ const el = {
     const wk = ng.worker || {};
     const conn = ng.connections || {};
     const bk = dec.key_breakdown || {};
-    const wx = dec.waf_excludes || {};
 
 
 const dictSection = `
@@ -580,36 +579,12 @@ const dictSection = `
           cfm_decisions key breakdown
         </div>
         <div class="kpi-grid" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
-          ${miniCard('allow-cache entries', escapeHTML(String(bk.decisions ?? '-')), 'd| keys', null)}
-          ${miniCard('active solved IPs', escapeHTML(String(bk.ok_touches ?? '-')), 'ok_touch| (≈ active sessions)', null)}
-          ${miniCard('POST resumes stashed', escapeHTML(String(bk.post_resumes ?? '-')), 'pr| keys (90s TTL)', null)}
-          ${miniCard('WAF push cooldowns', escapeHTML(String(bk.waf_push_cool ?? '-')), 'wafpush| (≈ recent WAF events)', null)}
+          ${miniCard('decision-cache entries', escapeHTML(String(bk.decision_cache_entries ?? '-')), 'd| and ds| keys', null)}
+          ${miniCard('active solved IPs', escapeHTML(String(bk.solved_ip_touch_entries ?? '-')), 'ok_touch| (≈ active sessions)', null)}
+          ${miniCard('POST resumes stashed', escapeHTML(String(bk.post_resume_entries ?? '-')), 'pr| keys (90s TTL)', null)}
+          ${miniCard('WAF push cooldowns', escapeHTML(String(bk.waf_push_cooldowns ?? '-')), 'wafpush| (≈ recent WAF events)', null)}
         </div>
       </div>`;
-
-    const hostRules = Array.isArray(wx.host_rules) ? wx.host_rules : [];
-    const pathRules = Array.isArray(wx.path_rules) ? wx.path_rules : [];
-    const wxRefresh = wx.refresh_age_s != null ? fmtAge(wx.refresh_age_s) : '-';
-
-    const wafExclSection = (hostRules.length || pathRules.length) ? `
-      <div style="grid-column:1/-1">
-        <div class="muted" style="font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;margin:.6rem 0 .45rem">
-          WAF exclude snapshot
-          <span class="muted" style="font-size:.72rem;text-transform:none;margin-left:.4rem">
-            refreshed ${escapeHTML(wxRefresh)}
-          </span>
-        </div>
-        <div style="display:grid;gap:.5rem;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">
-          ${hostRules.length ? `<div class="mini-card">
-            <div class="muted" style="font-size:.78rem;margin-bottom:.3rem">Host exclusions (${hostRules.length})</div>
-            ${hostRules.map((h) => `<div style="font-size:.82rem">${escapeHTML(h)}</div>`).join('')}
-          </div>` : ''}
-          ${pathRules.length ? `<div class="mini-card">
-            <div class="muted" style="font-size:.78rem;margin-bottom:.3rem">Path exclusions (${pathRules.length})</div>
-            ${pathRules.map((p) => `<div style="font-size:.82rem">${escapeHTML(p)}</div>`).join('')}
-          </div>` : ''}
-        </div>
-      </div>` : '';
 
     const rules = waf.rules || {};
     const ruleKeys = Object.keys(rules).sort();
@@ -674,7 +649,7 @@ const dictSection = `
       </div>`;
 
     el.nginxStatsGrid.innerHTML =
-      nginxSection + dictSection + sslHealthSection + decSection + (wafExclSection || '') + wafRulesSection;
+      nginxSection + dictSection + sslHealthSection + decSection + wafRulesSection;
   }
 
   function dictCard(name, d) {

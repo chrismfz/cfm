@@ -175,7 +175,8 @@ func isChallengeExemptEndpoint(uri string) bool {
 		strings.Contains(u, "/paypal/ipn"),
 		strings.Contains(u, "/adyen/"),
 		strings.Contains(u, "/checkout/webhook"),
-		strings.Contains(u, "/payment/callback"):
+		strings.Contains(u, "/payment/callback"),
+		strings.Contains(u, "/tbi_status_update_"): // tbi bank's loans: /tbi_status_update_<n>.php, no User-Agent
 		return true
 	// Known non-browser plugin integrations (fixed vendor paths). Narrow and
 	// explicit on purpose; add new entries only for verified machine clients.

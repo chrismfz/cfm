@@ -54,9 +54,8 @@ const wafOffText = wafOffMarker + ` (CFM, cfm-edge NATIVE-WAF.md).
 
 func wafDropInText() string {
 	return wafMarker + ` (CFM, cfm-edge NATIVE-WAF.md).
-# cfm-edge's native WAF engine reads CFM's rules and says which of them a request
-# hits; it decides nothing (cfm_waf.lua does). Off: cfm edge waf off, and then no
-# WAF rule runs. A cfm-edge without the engine refuses cfm_waf_rules: the edge's
+# cfm-edge's native WAF engine: CFM's rules, which of them a request hits, and what is
+# done about it. Off: cfm edge waf off, and then no WAF rule runs. A cfm-edge without the engine refuses cfm_waf_rules: the edge's
 # start and the package deploy remove this file then (cfm-edge-waf-guard.sh).
 cfm_waf_rules ` + wafRulesFile + `;
 `

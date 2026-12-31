@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **tbi bank's answer about a loan (`/tbi_status_update_<n>.php`) reaches the shop while the whole site is challenged.** It comes from a server, which
+  can solve nothing, and was lost. The challenge leaves it out, as it does PayPal's and Stripe's; the WAF still reads it. **A node with a WAF exclude for this
+  path needs it no longer**: rule 201 lets such an answer pass since 2026.12.04.
+- **cfm-admin's dashboard shows the edge's `cfm_decisions` counts again** (cached decisions, solved addresses, kept forms, WAF pushes): it asked for them
+  under names that the edge does not have, and showed `-`. Its box with the WAF excludes is gone: the edge's Lua has no list since 2026.12.31
+  (`cfm webtop waf exclude list`, and Excludes in cfm-admin).
+
+### Security
+- **A WAF exclude for a path counts only for a request whose path is as the client sent it** (cfm-edge decides; **needs the next cfm-edge release**). For
+  any other the rules run.
+
+### Removed
+- What nothing asks for since 2026.12.31: the bridge's `/nginx/waf/excludes`, and a key that the panel ports set and nothing read.
 
 ## 2026.12.31
 

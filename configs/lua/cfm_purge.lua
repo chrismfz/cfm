@@ -10,7 +10,6 @@
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
 --   ok_touch|<ip>|<host>|<scope>               solved-IP touch gate
 --   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field)
---   panel_cooldown|<ip>|<host>                 panel challenge issued (cfm_panel; read by nothing)
 --   panel_ok|<ip>|<host>                       panel challenge passed (nothing writes it any more)
 --   panel_loop|<ip>|<host>                     panel challenge loop counter
 -- A throttle's count is cfm-edge's, and ends by itself within 10 s.
@@ -137,7 +136,7 @@ function _M.purge_ip(ip)
       if parts[2] == ip then plane = "decision_cache" end
     elseif prefix == "ok_touch" then
       if parts[2] == ip then plane = "ok_touch" end
-    elseif prefix == "panel_ok" or prefix == "panel_cooldown" or prefix == "panel_loop" then
+    elseif prefix == "panel_ok" or prefix == "panel_loop" then
       -- cfm_panel.lua: panel_*|<ip>|<host>. panel_loop is active
       -- "stuck behind a challenge" state, so it must be cleared on unblock.
       if parts[2] == ip then plane = "panel" end

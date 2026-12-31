@@ -616,6 +616,8 @@ chooses, so two more inputs now count as machine-style:
   Host. A bare-IP Host in any spelling (trailing dot, IPv4-mapped IPv6) or a
   missing Host does not qualify.
 
+(The challenge on a whole site does not read the body: TBI's path is in `isChallengeExemptEndpoint`, `docs/challenge-arming.md`.)
+
 Evidence: a 14-day read of rule 201's score-4 hits on all 8 edge nodes
 (2026-12-04). Every JSON-to-named-host hit (69) was a webhook. The attacks at
 that score were form posts (~620 no-UA comment spam), XML (xmlrpc, EWS
@@ -2673,7 +2675,8 @@ sub-host, not `shop.gr` itself). A scope whose every
 host is none (`shop[a`) takes no host; it does not
 fall back to "every vhost". cfm-edge, which decides (`modules/cfm_waf/src/excludes.rs`, since 2026-12-31; its `NATIVE-WAF-EXCLUDES.md`), and the
 daemon's own matcher (`waf_exclude_match.go`) apply the same rules, and both run `scripts/tests/fixtures/waf_exclude_scope.txt`,
-`waf_exclude_value.txt` and `waf_exclude_client.txt`. The list reaches cfm-edge in a file, within about two seconds of a change
+`waf_exclude_value.txt` and `waf_exclude_client.txt`. An exclude for a path counts only for a request whose path is as the client sent it (for any other the
+rules run; cfm-edge since 2026-12-31). The list reaches cfm-edge in a file, within about two seconds of a change
 (`edge_health` `native-waf-excludes`); while the daemon is away the last one stays in force. Until the release whose
 CHANGELOG says "the in-path WAF honours an exclude's `scope_hosts`", the edge
 ignored them: a scoped path exclude applied on that path of every vhost, and a
