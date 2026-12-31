@@ -4,6 +4,7 @@
 // is in alerts-model.js.
 // Every value from the store is written with textContent, never as HTML: rows
 // carry attacker-controlled text (URIs, user agents, PTRs).
+import { autoRefresh } from "./shared/auto-refresh.js";
 import {
   HOUR_CHOICES, NOT_DELIVERED, GROUP_DIMS, FILTER_FIELDS, groupLabel, normalizeFilters,
   filtersFromHash, filtersToHash, apiQuery, filterChips, withoutFilter, withFilter, withHours,
@@ -21,7 +22,7 @@ const SEG_GROUPS = ['kind', 'ip', 'country', 'asn'];
 // sparkSeq: the newest bars request, so an older answer is dropped.
 // refocusCat: the category chip to focus again once the chips are redrawn.
 const state = {
-  filters: normalizeFilters({}), cursor: '', rows: [], timer: null, live: false,
+  filters: normalizeFilters({}), cursor: '', rows: [], live: false,
   loading: false, pending: false, pendingAppend: false, openRow: null, overview: null,
   sparkSeq: 0, refocusCat: null,
 };
@@ -565,23 +566,24 @@ async function refresh({ append = false, stats = true } = {}) {
   }
 }
 
+// A tick reloads the first page, so it waits while the operator has paged
+// further with "Load more", has an alert open, or has the keyboard inside
+// what it would redraw (the tables, the category chips), rather than moving
+// the rows under them. It never queues behind a running load either: a
+// store slower than the interval would otherwise reload without pause.
+const live = autoRefresh(() => {
+  if (state.loading || state.openRow || state.rows.length > ROWS_PER_PAGE) return;
+  const at = document.activeElement;
+  if (at && ['alertsRowsWrap', 'alertsGroupsWrap', 'alertsCategoryChips'].some((id) => byId(id).contains(at))) return;
+  return refresh({ stats: false });
+}, REFRESH_MS);
+
 function setLive(on) {
   state.live = on;
-  clearInterval(state.timer);
+  if (on) live.start(); else live.stop();
   const btn = byId('alertsLive');
   btn.setAttribute('aria-pressed', String(on));
   btn.textContent = on ? 'Live · 15 s' : 'Live';
-  // A tick reloads the first page, so it waits while the operator has paged
-  // further with "Load more", has an alert open, or has the keyboard inside
-  // what it would redraw (the tables, the category chips), rather than moving
-  // the rows under them. It never queues behind a running load either: a
-  // store slower than the interval would otherwise reload without pause.
-  state.timer = on ? setInterval(() => {
-    if (document.hidden || state.loading || state.openRow || state.rows.length > ROWS_PER_PAGE) return;
-    const at = document.activeElement;
-    if (at && ['alertsRowsWrap', 'alertsGroupsWrap', 'alertsCategoryChips'].some((id) => byId(id).contains(at))) return;
-    refresh({ stats: false });
-  }, REFRESH_MS) : null;
 }
 
 function fromLocation() {

@@ -96,7 +96,12 @@ test('startup with token + /v1/tokens/me 401 uses scoped refresh and skips admin
     }),
   };
 
-  vm.runInNewContext(source, context, { filename: governorPath });
+  // The one import of the page: its timer, never started here.
+  context.autoRefresh = () => ({ start() {}, stop() {} });
+  const script = source.replace(/^import \{ autoRefresh \}.*$/m, '');
+  assert.notEqual(script, source);
+
+  vm.runInNewContext(script, context, { filename: governorPath });
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
 

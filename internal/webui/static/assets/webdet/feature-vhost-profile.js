@@ -15,6 +15,7 @@
 import * as M from "./vhost-profile-model.js";
 import { CLASS_ORDER, CLASS_LABELS, CLASS_COLORS, fmtCount, fmtPct, fmtBytes, fmtSeconds, fmtRate } from "./traffic-model.js";
 import { onThemeChange, currentTheme } from "../shared/chart-theme.js";
+import { autoRefresh } from "../shared/auto-refresh.js";
 
 const PROFILE_REFRESH_MS = 60_000;
 
@@ -181,18 +182,20 @@ export const vhostProfileMixin = {
     // The profile changes slowly: refresh it every minute (the live tab keeps
     // its own 5 s refresh), only while auto-refresh is on and a profile tab
     // is in view.
-    this.vpTimer = setInterval(() => {
+    this.vpTimer = autoRefresh(() => {
       if (this.autoRefresh && this.vpEnabled && this.vpTab !== "live" && this.activeHost && !this.vpLoading) {
-        this.vpLoad(this.activeHost);
+        return this.vpLoad(this.activeHost);
       }
+      return null;
     }, PROFILE_REFRESH_MS);
+    this.vpTimer.start();
     onThemeChange(() => { this.vpTheme = currentTheme(); });
     this.vpResize = () => this.vpMeasureChart();
     window.addEventListener("resize", this.vpResize);
     this.$nextTick(() => this.vpMeasureChart());
   },
   beforeUnmount() {
-    if (this.vpTimer) clearInterval(this.vpTimer);
+    this.vpTimer?.stop();
     if (this.vpResize) window.removeEventListener("resize", this.vpResize);
   },
 };

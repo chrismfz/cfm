@@ -13,6 +13,7 @@
 // daemon redirects one and refuses the report); if one gets here anyway the
 // report is not asked for. Read only: nothing here changes a key or a line.
 
+import { autoRefresh } from "./shared/auto-refresh.js";
 import {
   TABS, pickTab, pickLimit, nextLimit, cleanAccount, reportPath, tiles, notes,
   changeRows, keyRows, cronRows, changesHeadline, flagInfo, hasData, fmtNum,
@@ -26,7 +27,7 @@ import {
   const query = new URLSearchParams(window.location.search);
 
   const st = {
-    auto: true, timer: null, booted: false, modeKnown: false, isScopedMode: false,
+    auto: true, booted: false, modeKnown: false, isScopedMode: false,
     tab: pickTab(query.get("tab")),
     account: cleanAccount(query.get("account")),
     limit: pickLimit(query.get("changes")),
@@ -237,12 +238,12 @@ import {
     reask();
   }
 
+  const auto = autoRefresh(refresh, REFRESH_MS);
   function setAuto(on) {
     st.auto = on;
     el.autoState.textContent = on ? "ON" : "OFF";
     el.toggleAutoBtn.textContent = on ? "Stop" : "Start";
-    window.clearInterval(st.timer);
-    if (on) st.timer = window.setInterval(refresh, REFRESH_MS);
+    if (on) auto.start(); else auto.stop();
   }
 
   async function boot() {
