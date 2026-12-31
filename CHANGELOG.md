@@ -20,7 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Three more WAF rules that only log.** 340: a serialized PHP object in a form's field, a JSON body or a cookie. 341: SQL without `UNION` or a wait, in the query, a form's field or a JSON body. 10049: Advanced
+  Popup Creator for PrestaShop before 1.1.25 (CVE-2023-27032). None refuses or challenges anyone (`docs/waf-rules-ledger.md`). They run on the
+  cfm-edge that is on the nodes already (engine 23).
 
 ## 2026.12.31
 

@@ -3563,6 +3563,21 @@ It changes nothing else: no rule it names acts, a request that is blocked alread
 switched the WAF off. The rules that count (501, 502, 512) and an excluded rule are not named. The rules that read uploads and whole bodies are asked only
 where the edge holds the whole body (under 32 KB). HTTP/2 and HTTP/3 requests without a Content-Length, and chunked ones, are not read.
 
+### An object, or SQL, in a field (340, 341) — `WAF_OBJECT_FIELD`, `WAF_SQLI_SUBQUERY`, `logonly`
+
+Since 2026-12-31. Both read each field of a POSTed form and each value of a JSON body, decoded once as PHP does (cfm-edge `NATIVE-WAF.md`, "Engine 23"); 340 each
+cookie too, 341 each argument of the query. They stand behind most rules that block, so a hit is one that those let by.
+
+| Tag | What |
+|---|---|
+| `WAF_OBJECT_FIELD:BODY`, `COOKIE` | a serialized PHP object (`O:8:"…`, `C:`), alone or inside an array |
+| `WAF_OBJECT_FIELD:COOKIE_B64` | a cookie that is one in base64 |
+| `WAF_SQLI_SUBQUERY:TABLE` | `(select … from …` a table of users, options, customers or settings, or `information_schema` |
+| `WAF_SQLI_SUBQUERY:EXISTS`, `CASE` | `and exists(select …`; `case when … then … end` behind an operator |
+| `WAF_SQLI_SUBQUERY:CHAR` | a string read letter by letter: `ascii(substr(…`, `substr((select …` |
+
+**Will be hits though nobody attacks:** a database plugin or an import that sends SQL or objects of its own; an article about SQL; software that keeps an object in a cookie.
+
 ### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
 
 Since 2026-12-29. A backdoor that came in through a plugin's hole is put where a site keeps its files and is run by its address. Its name

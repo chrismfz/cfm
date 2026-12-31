@@ -166,6 +166,7 @@ Every rule below ships at edge default **`block`**, except the tags that 10032 /
 | 10046 | `rule_cve_wbw_product_filter` | CVE-2026-112866 | Product Filter by WBW (`woo-product-filter`) < 3.4.7 | The attribute (`f_list`) of a filter in the POST field `generalSettings`, as fields or as JSON in one, with a character that the fix refuses (`F_LIST`) | logonly |
 | 10047 | `rule_cve_ppom_file_path` | CVE-2026-104801 | PPOM for WooCommerce < 34.0.11 | `ppom[fields][<field>][<id>][org]`, the name of an uploaded file, with a folder in it: the fix takes a plain file name (`FILE_PATH`) | logonly |
 | 10048 | `rule_cve_wp_batch_guest` | CVE-2026-63030 | WordPress core, as 10011 | A POST to `batch/v1`, by path or by `rest_route`, without a login cookie, a nonce (`X-WP-Nonce`, or `_wpnonce` in the query) or an `Authorization` header (`BATCH_GUEST`). It measures who sends one | logonly |
+| 10049 | `rule_cve_advancedpopupcreator` | CVE-2023-27032 | Advanced Popup Creator (`advancedpopupcreator`) for PrestaShop < 1.1.25 | In a request that names the module or its field `availablePopups`: that field with more than numbers and commas (`POPUPS`), or `referrer` with a double quote (`REFERRER`) | logonly |
 
 Tests: what each matches in cfm-edge's `modules/cfm_waf/tests` (`requests.rs`, `heads.rs`, `cve_cfm.rs`); what
 becomes of a hit in its `judge.rs`, and how a body reaches the engine in
@@ -731,6 +732,8 @@ becomes of a hit in its `judge.rs`, and how a body reaches the engine in
   `modules/cfm_waf/tests/args.rs`.
 - **10048** (2026-12-31): no mark of an exploit, so never armed. WordPress's own editor sends a batch as a logged-in
   user, with a nonce; who else does is what the log is to show. WooCommerce's cart has a batch route of its own, which this is not.
+- **10049** (2026-12-31): from the code of 1.1.21 and what its script sends (`views/js/advancedpopup-front.js`: ids joined by a comma, the
+  referrer encoded twice). The version to have is 1.2.7, which also mends CVE-2025-69633.
 
 ---
 
