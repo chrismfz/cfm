@@ -271,11 +271,11 @@ function _M.decide(ctx, line)
   return v
 end
 
--- cfg: cfm_waf.lua's settings; own_settings: { [<name, or a rule's number as text>] = value }, those that the
--- node sets for itself and the engine acts on; native_silent: cfm_waf.lua's.
 -- cfm_waf.lua's, at a worker's first request, whatever becomes of that: cfm-edge itself waits for it.
 function _M.begin() if not started then start() end end
 
+-- cfg: cfm_waf.lua's settings; own_settings: { [<name, or a rule's number as text>] = value }, those that the
+-- node sets for itself and the engine acts on; native_silent: cfm_waf.lua's.
 function _M.init(cfg, own_settings, native_silent)
   CFG, own, silent = cfg, own_settings, native_silent
 end

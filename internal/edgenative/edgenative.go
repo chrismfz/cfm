@@ -425,6 +425,9 @@ type Flow struct {
 	GetChallenge int64 `json:"get_challenge"`
 	GetRefused   int64 `json:"get_refused"`
 	GetFailed    int64 `json:"get_failed"`
+	GetFailedAt  int64 `json:"get_failed_at"`
+	Lacked       int64 `json:"lacked"` // left to cfm.lua because cfm-edge did not have something, and when last
+	LackedAt     int64 `json:"lacked_at"`
 	// Why the others there were cfm.lua's: what they are, and what cfm-edge does not have.
 	LeftBody     int64 `json:"left_body"`
 	LeftForm     int64 `json:"left_form"`
