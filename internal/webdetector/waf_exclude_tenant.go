@@ -24,6 +24,7 @@ package webdetector
 // alert log (internal/detectors/webdetector_register.go).
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -66,7 +67,7 @@ const (
 	adminWAFExcludeMaxTTL = 366 * 24 * time.Hour
 	excludeByScoped       = "scoped"
 	// scopedWAFRuleExcludeMax caps the live rule excludes the sites of one
-	// account may hold (a reseller's token: times its accounts, scopeAccounts). The edge walks every exclude row for each
+	// account may hold (a reseller's token: times its accounts, ScopeAccounts). The edge walks every exclude row for each
 	// inspected request, and each write notifies the operator, so the number
 	// one account can create is bounded; renewing an existing one (the same
 	// type, value, rule AND scope) stays allowed at the cap.
@@ -133,10 +134,13 @@ func scopedHoldsLiterally(scope map[string]struct{}, host string) bool {
 	return ok
 }
 
-// scopeAccounts is how many cPanel accounts own the hosts of scope: 1 for an
-// account's own token (and off cPanel), more for a reseller's.
-func scopeAccounts(scope map[string]struct{}) int {
-	return max(1, len(panelmap.OwnerSet(scopeMapToHosts(scope))))
+// ScopeAccounts is how many hosting accounts own the hosts of scope: 1 for an
+// account's own token, more for a reseller's. On cPanel by its own files; a
+// panel whose accounts CFM cannot see says it when it issues the token
+// (CtxScopeAccountsKey).
+func ScopeAccounts(ctx context.Context, scope map[string]struct{}) int {
+	said, _ := ctx.Value(CtxScopeAccountsKey{}).(int)
+	return max(1, said, len(panelmap.OwnerSet(scopeMapToHosts(scope))))
 }
 
 // scopedWAFEntryCounts counts the live WAF entries scoped tokens wrote on the
