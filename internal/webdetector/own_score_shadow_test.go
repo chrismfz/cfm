@@ -48,7 +48,7 @@ func TestMiniNoOwnEqualsTheSiteAlone(t *testing.T) {
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return e.snapshotMiniLocked(time.Now(), true)["shop.gr"]
+		return e.snapshotMiniLocked(time.Now(), true, nil)["shop.gr"]
 	}
 	alone := mk(site)
 	both := mk(site, own)
@@ -59,7 +59,7 @@ func TestMiniNoOwnEqualsTheSiteAlone(t *testing.T) {
 			e.ingest(r, "raw")
 		}
 		e.mu.Lock()
-		m := e.snapshotMiniLocked(time.Now(), false)["shop.gr"]
+		m := e.snapshotMiniLocked(time.Now(), false, nil)["shop.gr"]
 		e.mu.Unlock()
 		if m.NoOwn != nil {
 			t.Fatal("NoOwn built without noOwn")

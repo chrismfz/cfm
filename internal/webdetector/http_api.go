@@ -4,8 +4,10 @@ package webdetector
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -143,6 +145,7 @@ func (e *Engine) apiRoutes() []apiRoute {
 		{"/api/v1/site-cache/history", e.handleSiteCacheHistory},
 		{"/api/v1/site-cache/candidates", e.handleSiteCacheCandidates},
 		{"/api/v1/waf/engine/summary", e.handleWAFEngineSummary},
+		{"/api/v1/waf/engine/counts", e.handleWAFEngineCounts}, // the summary's two totals alone, counted in SQL
 		{"/api/v1/waf/rules", e.handleWAFRules},
 		{"/api/v1/waf/hit-rates", e.handleWAFHitRates},
 		{"/api/v1/cpanel/user-info", e.handleCpanelUserInfo},
@@ -277,11 +280,7 @@ func (e *Engine) handleTopShort(w http.ResponseWriter, r *http.Request) {
 	// limit: the caller gets up to limit of its own rows, and the row count
 	// says nothing about where its hosts rank among everyone else's.
 	filter := parseVhostFilter(r)
-	rows := e.TopShort(limitUnlessFiltered(limit, filter))
-	rows = applyShortFilter(rows, filter)
-	if limit > 0 && len(rows) > limit {
-		rows = rows[:limit]
-	}
+	rows := e.topShortOf(limit, filter)
 	rows = decorateDCFracShort(decorateCostShort(decorateFacetShort(decorateShadowShort(decorateSolverFarmShort(rows)))))
 	rows = decorateAnomalyShort(r, rows)
 
@@ -292,6 +291,35 @@ func (e *Engine) handleTopShort(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// ipShortMemo keeps the last IPShort for the handlers. The WebDetector page
+// asks for ip-short and hot-ips together every few seconds, and both are that
+// one walk over every address in the window.
+type ipShortMemo struct {
+	mu    sync.Mutex
+	limit int
+	at    time.Time
+	rows  []IPSignals
+}
+
+const ipShortTTL = 2 * time.Second
+
+// ipShortShared is IPShort, at most ipShortTTL old; callers that come while it
+// is made wait for it. The rows are shared: read only. Admin handlers only
+// (it covers every vhost).
+func (e *Engine) ipShortShared(limit int) []IPSignals {
+	if limit <= 0 || limit > 500 {
+		return e.IPShort(limit) // no page asks for this many, and it is not held in memory
+	}
+	m := &e.ipShortKept
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rows == nil || m.limit != limit || time.Since(m.at) >= ipShortTTL {
+		m.rows = slices.Clone(e.IPShort(limit)) // a copy: the slice it cuts holds every address of the window
+		m.limit, m.at = limit, time.Now()
+	}
+	return m.rows
 }
 
 // handleIPShort: επιστρέφει IPSignals από το short window με optional ?limit=
@@ -305,7 +333,7 @@ func (e *Engine) handleIPShort(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	rowsShort := e.IPShort(limit)
+	rowsShort := e.ipShortShared(limit)
 	rowsLong := e.IPLong(limit)
 	resp := ipShortResponse{
 		WindowSec:      e.cfg.Window.Seconds(),
@@ -448,7 +476,7 @@ func (e *Engine) handleHotIPs(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	rows := e.HotIPs(limit)
+	rows := hotIPRows(e.ipShortShared(limit))
 	writeJSON(w, http.StatusOK, rows)
 }
 

@@ -24,6 +24,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **On a site whose first steps are cfm-edge's (`on` in `/etc/cfm-edge/cfm-flow.conf`) it now says of each request whether it would have sent it where the edge's Lua did** (its `NATIVE-FLOW.md`, step 5.3): the clearance, the WAF's verdict, an armed deny, the daemon's
   decision and the rules, in their order. The Lua decides; nothing changes for a visitor. `edge_health` `native-flow` counts and warns; `example.com off;` in
   `/etc/cfm-edge/cfm-middle.conf` and a reload leave a site out. **Needs the cfm-edge of the same day**: upgrade both together.
+- **An open cfm-admin page costs the daemon far less.** One Dashboard tab kept `cfm` at 26-32 % of a core on a busy node, because its "WAF hits (24h)" card had every WAF event of the
+  day read and parsed every 10 seconds. The card's two numbers are now counted by a request of their own (`/api/v1/waf/engine/counts`), every 30 seconds. Over 120,000 WAF events a day
+  one such request took 2.1 s of CPU and 480 MB of memory traffic; it takes 0.22 s and next to none.
+- **A page in a background tab asks for nothing.** Auto-refresh pauses while the tab is hidden and refreshes at once when it is shown again, on every page that refreshes by itself.
+- **The WAF log and `cfm webtop waf` answer about four times faster, and pages opened together share one answer.** Identical requests within 5 seconds (10 for the Dashboard's counts) get the
+  same one, so the newest hit can be that old. An answer is shared only between users who see the same vhosts. A site owner's request reads only their own vhosts' events: 5 ms where it took
+  1.5 s. Fifteen site owners at once: 0.13 s of CPU, was 32 s.
+- **The WebDetector page of a site owner sums the traffic of its own vhosts, not the node's** (`webdet/top-short`), the list of vhosts (`webdet/vhosts`) sums none, and the operator's page walks the addresses of the window once
+  for its two lists, not twice.
+
+### Fixed
+- **Reading the history no longer holds up its writes.** While a long read ran (the WAF log, the event history, the hit rates), each new event waited for it, and with it a visitor
+  who had just solved a challenge. Reads now have connections of their own; the hourly cleanup waits for them without stopping the writes.
 
 ## 2026.12.31
 

@@ -23,6 +23,7 @@
 // (`available:false`) never blanks the other, and a failed refresh keeps the
 // last read on screen, marked as old.
 
+import { autoRefresh } from "./shared/auto-refresh.js";
 import {
   WINDOWS, SHOWN, tabsFor, pickTab, pickHours, ageBuckets, tablesFor, tableHint, tableView,
   anomalies, tiles, sourceNote, hasData, queueHeadline, trafficHeadline,
@@ -48,7 +49,7 @@ import {
   const query = new URLSearchParams(window.location.search);
 
   const st = {
-    auto: true, timer: null, booted: false, modeKnown: false,
+    auto: true, booted: false, modeKnown: false,
     isScopedMode: false,
     tab: query.get('tab') || '',
     hours: pickHours(query.get('hours')),
@@ -320,19 +321,19 @@ import {
     // basePath '/cfm-admin/api' → the call path omits the leading /api.
     if (!st.isScopedMode) {
       jobs.push(load('queue', '/v1/system/mail-queue', (r) => r.report));
-      // The history is read only while the Alerts tab is shown: it holds
-      // the history store's lock, for nothing the other tabs draw.
+      // The history is read only while the Alerts tab is shown: it is
+      // up to 500 rows, for nothing the other tabs draw.
       if (st.tab === 'alerts') jobs.push(loadAlertHistory());
     }
     await Promise.all(jobs);
   }
 
+  const auto = autoRefresh(refresh, REFRESH_MS);
   function setAuto(on) {
     st.auto = on;
     el.autoState.textContent = on ? 'ON' : 'OFF';
     el.toggleAutoBtn.textContent = on ? 'Stop' : 'Start';
-    window.clearInterval(st.timer);
-    if (on) st.timer = window.setInterval(refresh, REFRESH_MS);
+    if (on) auto.start(); else auto.stop();
   }
 
   // Resolve admin vs scoped (by identity), apply the scoped chrome, then load.

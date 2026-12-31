@@ -179,7 +179,7 @@ func TestUniqIPExemptCount(t *testing.T) {
 		e.ingest(rec("17.166.0.1", "mozilla/5.0 (macintosh)", false), "raw")
 
 		e.mu.Lock()
-		m := e.snapshotMiniLocked(time.Now(), false)["www.trimel.gr"]
+		m := e.snapshotMiniLocked(time.Now(), false, nil)["www.trimel.gr"]
 		e.mu.Unlock()
 		want := 391
 		if on {
@@ -310,7 +310,7 @@ func TestUniqIPExemptInjectObserved(t *testing.T) {
 	e.InjectObserved("79.129.88.110", "shop.gr", "/?x=<script>", "GET", 403, "WAF_XSS", 302, "Mozilla/5.0")
 
 	e.mu.Lock()
-	m := e.snapshotMiniLocked(time.Now(), false)["shop.gr"]
+	m := e.snapshotMiniLocked(time.Now(), false, nil)["shop.gr"]
 	e.mu.Unlock()
 	if m.UniqueIPs != 1 {
 		t.Errorf("UniqueIPs = %d, want 1 (the human; Apple stays exempt through its WAF hit)", m.UniqueIPs)
@@ -376,7 +376,7 @@ func TestUniqIPLeavesOutPolicyHeldClients(t *testing.T) {
 			e.InjectObserved("198.51.100.1", "shop.gr", "/x", "GET", 403, "WAF_TEST", 0, "ua")
 
 			e.mu.Lock()
-			m := e.snapshotMiniLocked(time.Now(), true)["shop.gr"]
+			m := e.snapshotMiniLocked(time.Now(), true, nil)["shop.gr"]
 			e.mu.Unlock()
 			if m.UniqueIPs != c.want {
 				t.Errorf("UniqueIPs = %d, want %d", m.UniqueIPs, c.want)

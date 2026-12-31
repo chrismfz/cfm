@@ -1,3 +1,5 @@
+import { autoRefresh } from "./shared/auto-refresh.js";
+
 (() => {
   const controller = window.CFMControllerBootstrap.initSharedController({
     onDeferredScopedToken: () => {
@@ -68,7 +70,6 @@
 
   const st = {
     auto: true,
-    timer: null,
     refreshFn: null,
     connLabels: [],
     connPctSeries: [],
@@ -820,24 +821,19 @@
     })();
   }
 
+  const auto = autoRefresh(refresh, 5000);
   function startAuto() {
     st.auto = true;
     el.autoState.textContent = 'ON';
     el.toggleAutoBtn.textContent = 'Stop';
-    clearInterval(st.timer);
-    st.timer = setInterval(() => {
-      refresh().catch((err) => {
-        console.error('[cfm-admin governor] auto refresh failed', err);
-      });
-    }, 5000);
+    auto.start();
   }
 
   function stopAuto() {
     st.auto = false;
     el.autoState.textContent = 'OFF';
     el.toggleAutoBtn.textContent = 'Start';
-    clearInterval(st.timer);
-    st.timer = null;
+    auto.stop();
   }
 
   function toggleAuto() {
