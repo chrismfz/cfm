@@ -52,13 +52,19 @@ upstream_block() { # <file> <name>: its directives, one a line, without comments
 # Exactly these directives, whatever their order: another balancer takes cfm_origin's place, a pool of 443 is the 421 again,
 # and what an include brings is not seen here.
 is_block() { # <name> <directives, one a line>
-  local got; got="$(upstream_block "$EDG" "$1" | sed 1d | grep -vxE '|\}' | LC_ALL=C sort || true)"
-  [ "$got" = "$(LC_ALL=C sort <<<"$2")" ] || err "$EDG: upstream $1 is not what this check knows. It has: $(tr '\n' ';' <<<"$got")"
+  local got want
+  want="$(LC_ALL=C sort <<<"$2")"
+  got="$(upstream_block "$EDG" "$1" | sed -E '1s/^upstream [^{]*\{ ?//' | grep -vxE '|\}' | LC_ALL=C sort || true)"
+  [ -n "$want" ] && [ "$got" = "$want" ] || err "$EDG: upstream $1 is not what this check knows (a change is made here too). It has: $(tr '\n' ';' <<<"$got")"
 }
 is_block cfm_origin_https $'server 0.0.0.1\ncfm_origin 443\nkeepalive 0'
 is_block cfm_origin_http $'server 0.0.0.1\ncfm_origin 80\nkeepalive 32\nkeepalive_timeout 3s\nkeepalive_requests 1000'
 n="$(sed 's/#.*//' "$EDG" | grep -cE '(^|[[:space:];{])cfm_origin[[:space:]]' || true)"
 [ "$n" = 2 ] || err "$EDG: cfm_origin stands in $n places, not in the two upstreams alone"
+# Without this word in a server, cfm.lua and cfm-edge go round the upstreams, and nothing else would say so.
+said="$(awk '{ sub(/#.*/, "") } /^[[:space:]]*server[[:space:]]*\{/ { p="" } /^[[:space:]]*listen[[:space:]]+[0-9]+/ { p=$2; sub(/;.*/, "", p) }
+  /cfm_origin_conf/ { print p ($0 ~ /^        set \$cfm_origin_conf "1";[[:space:]]*$/ ? "" : " wrong") }' "$EDG" | paste -sd' ')"
+[ "$said" = "9080 9043" ] || err "$EDG: 'set \$cfm_origin_conf \"1\";' has to stand once in the server of 9080 and once in that of 9043; found: ${said:-nothing}"
 # The pool needs HTTP/1.1 and no `Connection: close` (nginx's own default is both) where $cfm_pass is asked.
 dead="$(awk '
   { sub(/#.*/, "") }
@@ -85,7 +91,8 @@ dead="$(awk '
 for f in "$EDG"; do
   # (a) location-aware completeness (the real regression guard).
   missing=$(awk '
-    { sub(/^[[:space:]]*#.*/, "") }
+    { sub(/#.*/, "") }
+    /^[[:space:]]*location[[:space:]]/ && !/\{/ { print "location@line" NR ": its { is not on its line, this check cannot read it" }
     /^[[:space:]]*server[[:space:]]*\{/          { in_ssl=0 }                 # new server: reset
     /^[[:space:]]*listen[[:space:]].*[[:space:]]ssl([[:space:];]|$)/ { in_ssl=1 }  # ssl listener => HTTPS server
     !loc && /^[[:space:]]*location[[:space:]].*\{/ {
