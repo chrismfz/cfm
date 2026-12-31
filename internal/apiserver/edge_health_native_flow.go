@@ -29,19 +29,33 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 		return sev.add(check, "ok", "cfm.lua takes a request's first steps: this cfm-edge or its config does not have cfm_flow front", map[string]any{"measured": false}, "")
 	}
 	ev := map[string]any{"measured": true, "flow": f}
-	line := fmt.Sprintf("since the edge's start cfm-edge took the first steps of %d requests (to the site %d, refused by a ban %d, by a user agent's rule %d, by a fingerprint's %d, on to cfm.lua %d), "+
+	line := fmt.Sprintf("since the edge's start cfm-edge took the first steps of %d requests (to the site %d, refused by a ban %d, by a user agent's rule %d, by a fingerprint's %d, on to the later steps %d), "+
 		"cfm.lua did with the same result as cfm-edge's for %d", f.Passed+f.Bans+f.UA+f.FP+f.WentOn, f.Passed, f.Bans, f.UA, f.FP, f.WentOn, f.Same)
 	other := f.MiddleDiffer + f.MiddleFact + f.MiddleShort
 	if f.Middle {
 		line += fmt.Sprintf("; of the rest of the way, compared, %d had the same end and %d not", f.MiddleSame, other)
 	}
+	whole := f.GetSite + f.GetChallenge + f.GetRefused
+	missing := f.Lacked
+	if whole+f.GetFailed+missing+f.LeftPolicies > 0 {
+		line += fmt.Sprintf("; from the first step to the last it had %d itself (to the site %d, to the challenge %d, refused %d), and left cfm.lua those with a body (%d), a hit of the WAF (%d) or a site with kept pages (%d)",
+			whole, f.GetSite, f.GetChallenge, f.GetRefused, f.LeftBody, f.LeftHit, f.LeftPages)
+		if f.LeftPolicies > 0 {
+			line += fmt.Sprintf("; and %d while FP_POLICY is 0", f.LeftPolicies)
+		}
+	}
 	switch {
+	case f.GetFailed > 0 && now.Unix()-f.GetFailedAt < 3600:
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests of its own, which passed; ", f.GetFailed)+line, ev, "\"a request's way failed\" in the edge's error log")
 	case f.Differ > 0:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm.lua with %d requests; ", f.Differ)+line, ev, "\"flow_differ\" in the edge's error log; turn no host on in /etc/cfm-edge/cfm-flow.conf")
 	case f.FrontFailed > 0:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests, and cfm.lua had them; ", f.FrontFailed)+line, ev, "\"cfm_flow failed\" in the edge's error log")
 	case f.None > 0 && now.Unix()-f.NoneAt < 3600:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge was asked %d times about bans, user agents' rules or a throttle it did not have, and let the request go on; ", f.None)+line, ev, "cfm edge tables; is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf?")
+	case missing > 100 && now.Unix()-f.LackedAt < 600:
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge left %d requests to cfm.lua because it does not have what it needs (switches %d, lists %d, token %d, the WAF's settings %d, its excludes %d, its verdict %d), or had too many questions at once (%d); ",
+			missing, f.LeftSwitches, f.LeftLists, f.LeftToken, f.LeftSettings, f.LeftExcludes, f.LeftVerdict, f.LeftBusy)+line, ev, "cfm edge tables; the files that cfm_node and cfm_waf_excludes name in cfm-edge.conf")
 	}
 	// another end is one too many, however rare it is among all; a list or a cookie that ends between the two looks at it is no matter
 	if ends := f.MiddleDiffer + f.MiddleShort; ends > 0 && now.Unix()-f.MiddleAt < 3600 || f.MiddleFact >= 5 && f.MiddleFact*1000 > other+f.MiddleSame {

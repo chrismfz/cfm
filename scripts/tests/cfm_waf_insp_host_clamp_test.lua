@@ -36,6 +36,8 @@ _G.SH = {
   incr = function(_, key, _v, _init, _ttl) keys[#keys + 1] = key; return 1 end,
 }
 _G.CFG = { waf_stats_enable = true }
+local counted = false -- cfm-edge counts it (cfm_waf_seen_v1)
+_G.native_ok, _G.native = true, { waf_seen = function(host) return counted and host == host:sub(1, 253) end }
 -- The extracted function reads cfm_shdict through cfm.lua's `shd` local; the
 -- stub SH's incr records the key and returns 1, so shd never goes on to add.
 package.path = "configs/lua/?.lua;" .. package.path
@@ -52,6 +54,16 @@ local function check(cond, msg)
 end
 -- host part of the per-host bucket key (keys[1] is always the per-host incr).
 local function host_of(key) return (key:match("^waf_insp:hr=%d+|host=(.*)$")) end
+
+-- ── cfm-edge counts: one count of an hour, not two ───────────────────────────
+do
+  reset()
+  counted = true
+  waf_insp_incr("example.com")
+  waf_insp_incr(nil)
+  check(#keys == 0, "what cfm-edge counts is not counted here too")
+  counted = false
+end
 
 -- ── Legit host: passes through unchanged (clamp is a no-op) ───────────────────
 do

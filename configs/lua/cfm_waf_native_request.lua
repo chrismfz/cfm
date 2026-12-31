@@ -150,6 +150,13 @@ local function start()
   -- last, and caught: no setting of a node may leave a worker without the WAF
   local told, err = pcall(tell_own, symbol("cfm_waf_node_v1"))
   if not told then log(ngx.ERR, "cfm_waf_config.lua: NOT applied: ", (tostring(err):gsub("[^\32-\126]", "?"))) end
+  -- from here on this worker's cfm-edge may ask about a request without a body itself (its NATIVE-FLOW.md, step 5.4 b)
+  pcall(ffi.cdef, "void cfm_waf_told_v1(int enabled, uint32_t max_headers, uint32_t body_budget);")
+  local tell_all = symbol("cfm_waf_told_v1")
+  if told and tell_all then
+    -- (the budget of a request that names no type of body: the engine reads the query by it too)
+    pcall(tell_all, CFG.enabled == true and 1 or 0, (util.header_lines()), math.min(util.body_budget({}), 1e9))
+  end
 end
 
 -- A string the caller does not have is NULL: the engine's rules on it match nothing.
@@ -263,6 +270,9 @@ function _M.decide(ctx, line)
   end
   return v
 end
+
+-- cfm_waf.lua's, at a worker's first request, whatever becomes of that: cfm-edge itself waits for it.
+function _M.begin() if not started then start() end end
 
 -- cfg: cfm_waf.lua's settings; own_settings: { [<name, or a rule's number as text>] = value }, those that the
 -- node sets for itself and the engine acts on; native_silent: cfm_waf.lua's.

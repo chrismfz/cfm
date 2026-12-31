@@ -169,6 +169,7 @@ local function log_evidence(rule_id, host, ip, value)
 end
 
 function _M.enabled()
+  native_req.begin()
   return CFG.enabled == true
 end
 

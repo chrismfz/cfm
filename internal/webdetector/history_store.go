@@ -710,20 +710,45 @@ ORDER BY cnt DESC`, args...)
 // but Lua's `incr` already accumulates across workers in shared dict, so
 // the pushed `count` is already the union. Go just persists it.
 func (s *HistoryStore) RecordWAFInspected(hourUnix int64, host string, count int) error {
-	if s == nil || s.db == nil {
-		return nil
-	}
-	if hourUnix <= 0 || count < 0 {
+	return s.RecordWAFInspectedRows([]WAFInspected{{HourUnix: hourUnix, Host: host, Count: count}})
+}
+
+// WAFInspected is how many requests of a host the WAF looked at in an hour; Host "" is all of them.
+type WAFInspected struct {
+	HourUnix int64  `json:"hour_unix"`
+	Host     string `json:"host"`
+	Count    int    `json:"count"`
+}
+
+// RecordWAFInspectedRows is the same for a whole push, in one transaction. A row without a sensible hour or count is left out.
+func (s *HistoryStore) RecordWAFInspectedRows(rows []WAFInspected) error {
+	if s == nil || s.db == nil || len(rows) == 0 {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // (nothing after a commit)
+	st, err := tx.Prepare(`
 INSERT INTO waf_inspected (hour_unix, host, count)
 VALUES (?, ?, ?)
-ON CONFLICT(hour_unix, host) DO UPDATE SET count = excluded.count`,
-		hourUnix, strings.TrimSpace(host), count)
-	return err
+ON CONFLICT(hour_unix, host) DO UPDATE SET count = excluded.count`)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for _, r := range rows {
+		if r.HourUnix <= 0 || r.Count < 0 {
+			continue
+		}
+		if _, err := st.Exec(r.HourUnix, strings.TrimSpace(r.Host), r.Count); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // WAFHitsByRuleID returns trigger counts grouped by the waf_rule_id stored in

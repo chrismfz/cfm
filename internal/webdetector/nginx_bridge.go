@@ -144,12 +144,13 @@ type NginxBridge struct {
 	// Set via SetTriggerHook. Called without b.mu held.
 	OnTrigger func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string, siteModes []string)
 
-	// OnWAFStats is called once per row of the snapshot pushed by Lua.
-	// Each call carries an absolute count for the (hour_unix, host) tuple;
-	// the persister must use UPSERT semantics — repeated calls for the same
+	// OnWAFStats is called once per push of the edge's snapshot, with all its rows:
+	// one place in the hook queue, however many hosts there are, so that it never
+	// pushes a WAF hit out of it. Each row carries an absolute count for the (hour_unix,
+	// host) tuple; the persister must use UPSERT semantics — repeated rows for the same
 	// (hour, host) overwrite. Set via SetWAFStatsHook. Called without b.mu
 	// held; dispatched async.
-	OnWAFStats func(hourUnix int64, host string, count int)
+	OnWAFStats func(rows []WAFInspected)
 
 	// OnObserve is called when the edge (or others) reports an observed request outcome.
 	// Typical use: WAF returns 403, but we want webdetector to "see" that 403 and escalate.
@@ -1242,10 +1243,10 @@ func (b *NginxBridge) SetObserveHook(fn func(ip, host, uri, method string, statu
 	b.hooksMu.Unlock()
 }
 
-// SetWAFStatsHook registers a callback that fires once per row of the
-// snapshot pushed by Lua. Rows carry absolute counts per (hour, host); the
+// SetWAFStatsHook registers a callback that fires once per push of the
+// edge's snapshot. Rows carry absolute counts per (hour, host); the
 // consumer should UPSERT into a sparse table.
-func (b *NginxBridge) SetWAFStatsHook(fn func(hourUnix int64, host string, count int)) {
+func (b *NginxBridge) SetWAFStatsHook(fn func(rows []WAFInspected)) {
 	if b == nil {
 		return
 	}
@@ -1327,7 +1328,7 @@ func (b *NginxBridge) observeHook() func(ip, host, uri, method string, status in
 	return b.OnObserve
 }
 
-func (b *NginxBridge) wafStatsHook() func(hourUnix int64, host string, count int) {
+func (b *NginxBridge) wafStatsHook() func(rows []WAFInspected) {
 	b.hooksMu.RLock()
 	defer b.hooksMu.RUnlock()
 	return b.OnWAFStats
@@ -1849,6 +1850,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	go b.runEdgeCache(ctx)
 	go b.runEdgeExcludes(ctx)
 	go b.runEdgeHTTP3(ctx)
+	go b.runEdgeNode(ctx)
 	go b.runEdgeUploads(ctx)
 
 	<-ctx.Done()
@@ -3223,8 +3225,8 @@ func (b *NginxBridge) handleHTTP3Config(w http.ResponseWriter, r *http.Request) 
 }
 
 // maxWAFStatsRows bounds how many (hour,host) rows a single /nginx/waf/stats
-// push may fan out into per-row persistence hooks. The edge flusher snapshots
-// at most get_keys(2000) buckets per push (cfm.lua maybe_flush_waf_insp), so
+// push may persist. cfm-edge says at most 2,000 a minute, in pushes of 16 KB (its
+// modules/cfm_flow/src/seen.rs), the Lua's flusher at most get_keys(2000), so
 // this ceiling sits far above any legitimate batch; excess rows from a
 // compromised/buggy edge are dropped rather than dispatched.
 const maxWAFStatsRows = 8192
@@ -3258,18 +3260,11 @@ func (b *NginxBridge) handleWAFStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if onWAFStats := b.wafStatsHook(); onWAFStats != nil && len(msg.Rows) > 0 {
-		// Copy fields out of the request-scope slice; dispatch one hook per
-		// row so each persistence call is independent. Cap the fan-out at
-		// maxWAFStatsRows (far above the edge's own get_keys(2000) snapshot).
-		for i := range msg.Rows {
-			if i >= maxWAFStatsRows {
-				break
-			}
-			hr, host, cnt := msg.Rows[i].HourUnix, msg.Rows[i].Host, msg.Rows[i].Count
-			b.dispatchHook(func() {
-				onWAFStats(hr, host, cnt)
-			})
+		rows := make([]WAFInspected, 0, min(len(msg.Rows), maxWAFStatsRows))
+		for _, r := range msg.Rows[:min(len(msg.Rows), maxWAFStatsRows)] {
+			rows = append(rows, WAFInspected(r))
 		}
+		b.dispatchHook(func() { onWAFStats(rows) })
 	}
 	w.WriteHeader(http.StatusOK)
 }

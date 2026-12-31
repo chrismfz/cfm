@@ -4,7 +4,7 @@ Section: admin
 Priority: optional
 Architecture: amd64
 Depends: systemd, ca-certificates
-Breaks: cfm-edge (<< 1.31.11-20261231.201200)
+Breaks: cfm-edge (<< 1.31.11-20261231.213600)
 Maintainer: Christos Panagiotakis <chris@nixpal.com>
 Description: CFM daemon and CLI
  A small firewall/blackhole manager (daemon + CLI).

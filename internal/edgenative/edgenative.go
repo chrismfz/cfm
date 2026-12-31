@@ -420,7 +420,35 @@ type Flow struct {
 	MiddleDiffer int64 `json:"middle_differ"` // another end
 	MiddleAt     int64 `json:"middle_at"`     // when there was last one of MiddleDiffer or MiddleShort
 	MiddleFact   int64 `json:"middle_fact"`   // what cfm-edge found out itself (the cookie, its being taken back, an armed deny) is not what cfm.lua found
-	MiddleShort  int64 `json:"middle_short"`  // it would have asked something that cfm.lua never learnt
+	// GETs that were cfm-edge's from the first step to the last (step 5.4), where the host has it on; GetFailed passed, with an alarm.
+	GetSite      int64 `json:"get_site"`
+	GetChallenge int64 `json:"get_challenge"`
+	GetRefused   int64 `json:"get_refused"`
+	GetFailed    int64 `json:"get_failed"`
+	GetFailedAt  int64 `json:"get_failed_at"`
+	Lacked       int64 `json:"lacked"` // left to cfm.lua because cfm-edge did not have something, and when last
+	LackedAt     int64 `json:"lacked_at"`
+	// Why the others there were cfm.lua's: what they are, and what cfm-edge does not have.
+	LeftBody     int64 `json:"left_body"`
+	LeftForm     int64 `json:"left_form"`
+	LeftPages    int64 `json:"left_pages"`
+	LeftPanel    int64 `json:"left_panel"`
+	LeftTest     int64 `json:"left_test"`
+	LeftRevoked  int64 `json:"left_revoked"`
+	LeftDeny     int64 `json:"left_deny"`
+	LeftHit      int64 `json:"left_hit"`
+	LeftSwitches int64 `json:"left_switches"`
+	LeftLists    int64 `json:"left_lists"`
+	LeftToken    int64 `json:"left_token"`
+	LeftSettings int64 `json:"left_waf_settings"`
+	LeftExcludes int64 `json:"left_excludes"`
+	LeftVerdict  int64 `json:"left_verdict"`
+	LeftMemory   int64 `json:"left_no_memory"`
+	LeftHeaders  int64 `json:"left_headers"`  // more header lines than the WAF reads
+	LeftPolicies int64 `json:"left_policies"` // FP_POLICY = 0
+	LeftBusy     int64 `json:"left_busy"`     // no connection was left for a question to the daemon
+
+	MiddleShort int64 `json:"middle_short"` // it would have asked something that cfm.lua never learnt
 }
 
 // Ask is how cfm-edge asks the daemon for its decisions (its NATIVE-FLOW.md, step 3), counted since the edge's start.

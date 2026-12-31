@@ -159,7 +159,12 @@ func TestNginxBridgeWAFStatsRowGuard(t *testing.T) {
 		var fired int
 		// No dispatcher started (unit test) => dispatchHook runs inline on this
 		// goroutine, so a plain counter is race-free.
-		b.OnWAFStats = func(hourUnix int64, host string, count int) { fired++ }
+		b.OnWAFStats = func(rows []WAFInspected) {
+			if fired > 0 {
+				t.Error("more than one place in the hook queue for one push")
+			}
+			fired += len(rows)
+		}
 
 		rr := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/nginx/waf/stats", strings.NewReader(build(nRows)))
@@ -173,10 +178,10 @@ func TestNginxBridgeWAFStatsRowGuard(t *testing.T) {
 
 	// A normal batch is processed in full — the guard must not clip legit rows.
 	if got := run(2000); got != 2000 {
-		t.Fatalf("legit 2000-row batch fanned out %d hooks, want 2000 (row guard clipped a real batch)", got)
+		t.Fatalf("legit 2000-row batch had %d rows, want 2000 (row guard clipped a real batch)", got)
 	}
 	// An over-large batch is capped at exactly maxWAFStatsRows.
 	if got := run(maxWAFStatsRows + 500); got != maxWAFStatsRows {
-		t.Fatalf("over-large batch fanned out %d hooks, want %d (row guard not enforced)", got, maxWAFStatsRows)
+		t.Fatalf("over-large batch had %d rows, want %d (row guard not enforced)", got, maxWAFStatsRows)
 	}
 }

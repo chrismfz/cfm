@@ -1636,11 +1636,11 @@ func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, 
 // Lua's flush snapshot into the persistent store. Each row is an absolute
 // count for the bucket — repeated pushes overwrite, so calling this many
 // times for the same (hour, host) is safe.
-func (e *Engine) RecordWAFInspected(hourUnix int64, host string, count int) {
+func (e *Engine) RecordWAFInspected(rows []WAFInspected) {
 	if e == nil || e.history == nil {
 		return
 	}
-	if err := e.history.RecordWAFInspected(hourUnix, host, count); err != nil {
+	if err := e.history.RecordWAFInspectedRows(rows); err != nil {
 		// Non-fatal: the next flush will retry the same row. Log at debug
 		// only to avoid spamming on transient SQLite locks.
 		_ = err

@@ -477,13 +477,11 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					w.eng.InjectObserved(ip, host, uri, method, status, reason, wafRuleID, ua)
 				})
 
-				// Hit-rate denominator persistence: Lua periodically flushes
+				// Hit-rate denominator persistence: the edge periodically flushes
 				// the per-(hour,host) inspection counter snapshot. Each row is
 				// an absolute count for the bucket; UPSERT-on-conflict is what
 				// makes repeated pushes safe.
-				b.SetWAFStatsHook(func(hourUnix int64, host string, count int) {
-					w.eng.RecordWAFInspected(hourUnix, host, count)
-				})
+				b.SetWAFStatsHook(w.eng.RecordWAFInspected)
 
 			}
 

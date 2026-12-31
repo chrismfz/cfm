@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"cfm/internal/sslcollector"
+	webdet "cfm/internal/webdetector"
 )
 
 // webdetectorBridgeConfig builds the webdetector → edge-Lua runtime knobs
@@ -68,5 +69,18 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// The operator's own WAF test addresses (docs/waf.md "Testing the
 		// WAF from your own address"); empty by default.
 		WAFTestIPs: wafTestIPs(wdKV),
+	}
+}
+
+// edgeNodeSwitches is what cfm-edge itself has to know of them (internal/webdetector/edge_node.go).
+func edgeNodeSwitches(c sslcollector.WebdetectorBridgeConfig) webdet.EdgeNodeSwitches {
+	return webdet.EdgeNodeSwitches{
+		CookieRefresh: c.ClearanceRefresh,
+		CookieLifeSec: c.CookieLifeSec,
+		Cadence:       c.PostClearanceCadence,
+		Policies:      c.FPPolicy,
+		SiteCache:     c.SiteCache,
+		MicroCache:    c.MicroCacheEnforce,
+		WAFTestIPs:    c.WAFTestIPs,
 	}
 }

@@ -58,6 +58,25 @@ local function native_fn()
   return _fn
 end
 
+-- The WAF looked at a request of this host: cfm-edge counts it (cfm_waf_seen_v1), and tells the daemon now and then. false: it has no such count.
+-- One declaration a worker, here in a module: in cfm.lua, which is loaded anew for each request, it would fill LuaJIT's table of C types.
+local _seen
+
+function _M.waf_seen(host)
+  if _seen == nil then
+    _seen = false
+    local ok, ffi = pcall(require, "ffi")
+    if ok then
+      pcall(ffi.cdef, "int cfm_waf_seen_v1(const char *host, size_t len);")
+      local found, fn = pcall(function() return ffi.C.cfm_waf_seen_v1 end)
+      _seen = found and fn or false
+    end
+  end
+  return _seen and _seen(host, #host) == 1
+end
+-- (it may open a connection to the daemon, and close another, whose request's Lua runs then: never from compiled code, as in cfm_ask.lua)
+if jit and jit.off then jit.off(_M.waf_seen, true) end
+
 -- cfm-edge counts them (its status, `flow`); a difference is logged, a line a second and worker, without what the client sent.
 local _compared, _differ_at
 

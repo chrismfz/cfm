@@ -27,6 +27,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the name of a PHP function, also in base64 or hex: a hit means that somebody expects a backdoor on that site. 450: a program uploaded that is no PHP (`.py`,
   `.so`, an ELF file under any name, a script by its first line). 451: such a script saved through a form's field, as a file manager does. None refuses
   or challenges anyone; what becomes of each is decided from its hits (`docs/waf-rules-ledger.md`). They run on the engine that is on the nodes already (23).
+- **A page's request can be answered without the edge's Lua from the first step to the last** (cfm-edge's `NATIVE-FLOW.md`, step 5.4): the clearance, the WAF, an armed deny, the daemon's decision
+  and the traffic rules, by cfm-edge itself. 12 to 16 % less CPU for a page, over 40 % less for one that is refused. **Off**: a site has it with `example.com on;` in
+  `/etc/cfm-edge/cfm-middle.conf` and a reload. `edge_health` `native-flow` counts them, and why others stay with the Lua. The daemon writes the node's switches to
+  `/var/lib/cfm/edge-node.policy` for it. **Needs the cfm-edge of the same day**: upgrade both together.
+
 ### Changed
 - **The Site cache page is one list, with one step for each site.** It opens on what needs a look: copies that end too early, a plugin that opens a session for everyone, a site that is slow by itself. A click on a
   site shows its switches in plain words (Files, Pages, how fresh, empty it when I save) and what they give. Every number and setting of the old page is still there: under "Why not more?", "More numbers" and

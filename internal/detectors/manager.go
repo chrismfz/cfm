@@ -472,6 +472,8 @@ func (m *manager) maybeReload(parent context.Context) {
 			// token so it inherits the same parent dir + permissions.
 			const bridgeConfigPath = "/var/lib/cfm/lua/cfm_bridge_config.lua"
 			bridgeCfg := webdetectorBridgeConfig(secs.Global, wdKV)
+			// the same for cfm-edge itself, whatever becomes of the Lua's file
+			webdet.PublishEdgeNodeSwitches(edgeNodeSwitches(bridgeCfg))
 			if err := sslcollector.WriteWebdetectorBridgeConfig(bridgeConfigPath, bridgeCfg, cfmGID); err != nil {
 				logging.Logf("[detectors] cfm_bridge_config.lua write failed path=%s err=%v", bridgeConfigPath, err)
 			} else {
