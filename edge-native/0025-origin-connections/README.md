@@ -42,16 +42,18 @@ cfm-edge: `modules/ngx_cfm/src/origin.rs`, the directive `cfm_origin <port>;` in
 **Changed:**
 - **The three settings are gone** and port 80 is always kept. What a `detectors.conf` still says of them means nothing. To stop it: `keepalive 0;` in the upstream and a reload (`docs/proxy-performance.md`).
 - An origin that is down is asked once, not twice: only a kept connection that turned out closed gets another try.
+- 32 connections are kept in each worker for all addresses together, the oldest goes first; the Lua had no limit.
 - `edge_health` lost `origin-ka-tier` (the module's log lines) and `origin_keepalive_knob` / `origin_keepalive_source`: there is nothing left to be degraded or switched. The daemon's `cfm_bridge_config.lua` lost its three fields;
   an edge that has not reloaded yet reads that as "off" and goes to the address directly.
-- A live `cfm-edge.conf` from before this, with the new Lua (its deploy failed): its own fallback, above, names the right peer, without a pool and with a line in the error log for each request.
+- The configuration says that it has these upstreams with `$cfm_origin_conf`; it was `$cfm_origin_ka_conf`. So a live configuration from before this, with the new Lua (its deploy was refused), goes to the address directly, never to the
+  old upstreams, whose module is gone.
 
 ## Rollback
 
 **First choice: install the CFM package before this change.** It runs on the newer cfm-edge as it is.
 
 **To bring the Lua back in a new release:** `original/cfm_origin_ka.lua` into `configs/lua/`, its name into the manifest of `scripts/install-edge.sh` and the list in `internal/apiserver/edge_health_reload.go`; the upstreams above
-in place of the `cfm_origin` ones; the three settings (`git show 7348f1ce:internal/detectors/webdetector_bridge_config.go`, `internal/sslcollector/token.go`, `configs/lua/cfm_bridge_cfg.lua`, `cfm.lua`'s `origin_keepalive`), and
+in place of the `cfm_origin` ones, with `$cfm_origin_conf` as it is; the three settings (`git show 7348f1ce:internal/detectors/webdetector_bridge_config.go`, `internal/sslcollector/token.go`, `configs/lua/cfm_bridge_cfg.lua`, `cfm.lua`'s `origin_keepalive`), and
 `scripts/tests/check_origin_ka_config.sh` as it was. After the reload: `grep '\[cfm_origin_ka\]' /var/log/cfm-edge/error.log` has a line for each worker and port.
 
 ## Tests

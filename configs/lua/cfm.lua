@@ -1161,14 +1161,14 @@ local function origin_pass_for(s_in)
   -- came to, as the URL below would; on port 80 nginx keeps the connection for the next request, on 443 never
   -- (docs/proxy-performance.md, the 421 of 2026-08).
   --
-  -- $cfm_origin_ka_conf is set ONLY by a conf that has those upstreams: with an older live one the
-  -- request goes to the address directly, not to an upstream that is not there (502).
+  -- $cfm_origin_conf is set ONLY by a conf with those upstreams. With an older live one (its successor was refused) the
+  -- request goes to the address directly: that one's upstreams want a Lua module that is gone (edge-native/0025).
   --
   -- Never a WebSocket: a kept connection that turned out closed is tried
   -- again, and $cfm_ws_accepted knows a single 101, not "502, 101"; and a
   -- connection that may have become a tunnel must not go back to a pool the
   -- vhosts share.
-  if ngx.var.cfm_origin_ka_conf == "1"
+  if ngx.var.cfm_origin_conf == "1"
      and ngx.var.cfm_ws_upgrade ~= "websocket" then
     return (s_in == "https") and "https://cfm_origin_https" or "http://cfm_origin_http"
   end

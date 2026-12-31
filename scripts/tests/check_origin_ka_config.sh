@@ -9,9 +9,9 @@
 # asserts, purely by static inspection of the reference confs:
 #
 #   configs/cfm-edge.conf
-#     * cfm_origin_https is `cfm_origin 443;` with `keepalive 0;` and no other keepalive;
+#     * cfm_origin_https is `cfm_origin 443;` with `keepalive 0;`, and nothing else;
 #     * cfm_origin_http is `cfm_origin 80;`, keeps connections, and lets one go
-#       before Apache does (KeepAliveTimeout 5 with cPanel): keepalive_timeout 1s to 4s.
+#       before Apache does (KeepAliveTimeout 5 with cPanel): 3 s.
 #   and
 #     * every HTTPS-origin location — a location INSIDE an `ssl` server block
 #       that proxies over HTTPS to the origin, i.e. `proxy_pass $cfm_pass` or
@@ -49,15 +49,25 @@ upstream_block() { # <file> <name>: its directives, one a line, without comments
     inb { a=$0; sub(/#.*/, "", a); print a; t=a; o=gsub(/\{/,"",t); u=a; c=gsub(/\}/,"",u); d+=o-c; if (d<=0) exit }
   ' "$1" | tr ';' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g'
 }
-https="$(upstream_block "$EDG" cfm_origin_https)"
-http="$(upstream_block "$EDG" cfm_origin_http)"
-[ -n "$https" ] && [ -n "$http" ] || err "$EDG: an upstream cfm_origin_http / cfm_origin_https is not there"
-grep -qx 'cfm_origin 443' <<<"$https" || err "$EDG: cfm_origin_https is not 'cfm_origin 443;'"
-grep -qx 'keepalive 0' <<<"$https" || err "$EDG: cfm_origin_https has no 'keepalive 0;': nginx >= 1.29.7 keeps connections by default and is SNI-blind; 443 reuse can return."
-if grep -E '^keepalive' <<<"$https" | grep -qvx 'keepalive 0'; then err "$EDG: cfm_origin_https keeps connections: one of a site would serve another (421)"; fi
-grep -qx 'cfm_origin 80' <<<"$http" || err "$EDG: cfm_origin_http is not 'cfm_origin 80;'"
-grep -qxE 'keepalive [1-9][0-9]*' <<<"$http" || err "$EDG: cfm_origin_http keeps no connection"
-grep -qxE 'keepalive_timeout [1-4]s' <<<"$http" || err "$EDG: cfm_origin_http: keepalive_timeout has to be 1s to 4s, below Apache's KeepAliveTimeout (5)"
+# Exactly these directives, whatever their order: another balancer takes cfm_origin's place, a pool of 443 is the 421 again,
+# and what an include brings is not seen here.
+is_block() { # <name> <directives, one a line>
+  local got; got="$(upstream_block "$EDG" "$1" | sed 1d | grep -vxE '|\}' | LC_ALL=C sort || true)"
+  [ "$got" = "$(LC_ALL=C sort <<<"$2")" ] || err "$EDG: upstream $1 is not what this check knows. It has: $(tr '\n' ';' <<<"$got")"
+}
+is_block cfm_origin_https $'server 0.0.0.1\ncfm_origin 443\nkeepalive 0'
+is_block cfm_origin_http $'server 0.0.0.1\ncfm_origin 80\nkeepalive 32\nkeepalive_timeout 3s\nkeepalive_requests 1000'
+n="$(sed 's/#.*//' "$EDG" | grep -cE '(^|[[:space:];{])cfm_origin[[:space:]]' || true)"
+[ "$n" = 2 ] || err "$EDG: cfm_origin stands in $n places, not in the two upstreams alone"
+# The pool needs HTTP/1.1 and no `Connection: close` (nginx's own default is both) where $cfm_pass is asked.
+dead="$(awk '
+  { sub(/#.*/, "") }
+  !loc && /^[[:space:]]*location[[:space:]].*\{/ { loc=1; body=""; at=NR; d=0 }
+  loc { body=body $0 "\n"; t=$0; o=gsub(/\{/,"",t); u=$0; c=gsub(/\}/,"",u); d+=o-c
+    if (d<=0) { n1=(body ~ /proxy_http_version[[:space:]]+1\.1[[:space:]]*;/); n2=(body ~ /proxy_set_header[[:space:]]+Connection[[:space:]]+(""|\$cfm_ws_connection)[[:space:]]*;/)
+      if (body ~ /proxy_pass[[:space:]]+\$cfm_pass/ && !(n1 && n2)) print at; loc=0 } }
+' "$EDG")"
+[ -z "$dead" ] || err "$EDG: location@line $(tr '\n' ' ' <<<"$dead"): proxy_http_version 1.1 and an empty Connection (or \$cfm_ws_connection) keep port 80's connections"
 
 # ── Every HTTPS-origin location carries the full SNI-safe trio ────
 # A pure count/adjacency check has a blind spot: deleting BOTH the
@@ -75,6 +85,7 @@ grep -qxE 'keepalive_timeout [1-4]s' <<<"$http" || err "$EDG: cfm_origin_http: k
 for f in "$EDG"; do
   # (a) location-aware completeness (the real regression guard).
   missing=$(awk '
+    { sub(/^[[:space:]]*#.*/, "") }
     /^[[:space:]]*server[[:space:]]*\{/          { in_ssl=0 }                 # new server: reset
     /^[[:space:]]*listen[[:space:]].*[[:space:]]ssl([[:space:];]|$)/ { in_ssl=1 }  # ssl listener => HTTPS server
     !loc && /^[[:space:]]*location[[:space:]].*\{/ {

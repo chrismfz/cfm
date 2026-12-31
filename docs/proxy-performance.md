@@ -104,14 +104,15 @@ makes that address its one peer (first in the cfm-edge built after 1.31.11-20261
 | `cfm_origin_http` | `$server_addr:80` | **kept** by nginx for 3 s, up to 1000 requests, for any site of the same address: HTTP/1.1 says the site in each request |
 | `cfm_origin_https` | `$server_addr:443` | **a new one for each request**, SNI from `proxy_ssl_name $host`; never kept (the box below) |
 
-- A WebSocket goes to the address directly: its connection becomes a tunnel, and must not go back to a pool. So do the static-file and streaming locations that skip `cfm.lua`.
-- A kept connection that Apache closed in the meantime is found out when the request is sent; nginx then opens a new one for it, and the visitor sees nothing. A
+- A WebSocket goes to the address directly: its connection becomes a tunnel, and must not go back to a pool. So do the static-file locations, which skip `cfm.lua`.
+- A kept connection that Apache closed in the meantime is found out when the request is sent; nginx then takes another, and in the end a new one; the visitor sees nothing. So a page that kills the Apache process
+  that serves it is sent again as often as there are kept connections (at most 32, and never a POST), as it was with the Lua. A
   POST that was sent already is never sent twice, so that one gets a 502 (as with the Lua); 3 s against Apache's 5 s keeps it from happening. An origin that is down is asked once.
 - An origin with `KeepAlive Off` works: it says so in each answer, and nothing is kept.
 
 **There is no setting** (until 2026-12-31: `ORIGIN_KEEPALIVE`, `ORIGIN_KEEPALIVE_IDLE_SEC`, `ORIGIN_KEEPALIVE_MAX_REQS`; what a `detectors.conf` still says of them means nothing). The one number that could have to follow a node is
 `keepalive_timeout 3s`: it **must stay below Apache's `KeepAliveTimeout`** (5 s with cPanel, and on every node on 2026-12-31). To stop keeping connections in an emergency, write `keepalive 0;` in `cfm_origin_http` of
-`/etc/cfm-edge/nginx.conf`, then `cfm-edge -t` and `systemctl reload cfm-edge`; the next CFM package puts the shipped file back.
+`/etc/cfm-edge/nginx.conf`, then `cfm-edge -t` and `systemctl reload cfm-edge`; **the next CFM package puts the shipped file back**, so that has to be done again after each upgrade; the same for a lower `keepalive_timeout`.
 
 **Why 3 s and 1000** (measured 2026-12-31 from the access logs of two nodes): port 80 is 2 to 10 % of what goes to the origin, for sites on HTTPS go to 443. Of those requests a kept connection serves
 

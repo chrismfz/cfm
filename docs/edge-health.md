@@ -51,9 +51,8 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 
 | Letter | `check` id | Reads |
 |---|---|---|
-| A | `engine-version-trap` | engine + version, the D knob, B's live warm 421s |
+| A | `engine-version-trap` | engine + version, B's live warm 421s |
 | B | `origin-421-fingerprint` | edge access log |
-| D | — (input to A) | `/var/lib/cfm/lua/cfm_bridge_config.lua` |
 | E | `origin-premature-close` | edge access log (same pass as B) |
 | F | `cdn-cached-challenge` | the challenge server's in-memory counts |
 | G | `origin-real-ip` | the origin's configuration |

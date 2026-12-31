@@ -54,7 +54,11 @@ check(origin_pass_for("https"), "https://127.0.0.1:443", "no server_addr falls b
 
 -- A conf with the upstreams (sentinel present): their names, whatever the
 -- address family (cfm-edge's cfm_origin takes the address; tests/t/cfm_origin.t there).
+-- A conf from before cfm_origin: its upstreams want cfm_origin_ka.lua, which is gone.
 env.ngx.var.cfm_origin_ka_conf = "1"
+check(origin_pass_for("https"), "https://127.0.0.1:443", "an older conf: the address, not its upstreams")
+env.ngx.var.cfm_origin_ka_conf = nil
+env.ngx.var.cfm_origin_conf = "1"
 env.ngx.var.server_addr = "2001:db8::1"
 check(origin_pass_for("https"), "https://cfm_origin_https", "the upstreams: named https upstream")
 check(origin_pass_for("http"), "http://cfm_origin_http", "the upstreams: named http upstream")
