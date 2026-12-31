@@ -554,6 +554,16 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   alert carries a real address (`Extra["ip"]`), which the sink's checks read
   and `firewall.ExtendClientBlock` widens itself; the kernel nft meters stay
   per address (spoofable sources).
+- **What a page polls must be cheap, and is asked through one timer.** Auto-refresh is
+  `shared/auto-refresh.js` (`autoRefresh`: paused while the tab is hidden, never two at
+  once); `auto-refresh.test.js` fails on a page with a `setInterval` of its own. A card
+  that shows a count asks for a count: one Dashboard tab once cost a third of a core for
+  two numbers. An answer over the history that many pages ask for is shared for seconds
+  (`sharedAnswers`), and its key MUST hold the caller's vhost scope (`answerKey`). A
+  scoped caller's read is narrowed before the work, not after. Before and after:
+  `BenchmarkWAFEngineSummary`, `BenchmarkPolledEndpoints`.
+- **`HistoryStore` reads never take `mu`:** they use `read()` (`scan()` for a walk over a
+  whole window), on read-only connections; a deletion uses `maintain()`. Never nest reads.
 - **A successful login is reported once, by the reader that already parses its
   log** (`internal/logins.Report`: `ssh_auth`, `ftpd`, `mailtraffic`, and the
   webdetector for WordPress); a

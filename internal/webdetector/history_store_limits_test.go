@@ -42,9 +42,7 @@ func TestHistoryPrune_RowCap(t *testing.T) {
 	}
 
 	// The newest rows survive: the remaining events are the last five.
-	hs.mu.Lock()
-	got, err := hs.readWAFEventsSinceLocked(0)
-	hs.mu.Unlock()
+	got, err := readWAFRows(hs, 0)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}

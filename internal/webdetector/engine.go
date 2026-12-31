@@ -905,6 +905,8 @@ type Engine struct {
 	siteCache         *siteCacheStore
 	siteCacheStats    *siteCacheStatsStore
 	history           *HistoryStore
+	wafAnswers        sharedAnswers // the WAF summary and counts, shared by identical requests
+	ipShortKept       ipShortMemo   // IPShort for the pages that poll it
 
 	// uaEmergency holds box-wide emergency rules keyed by normalized UA.
 	// Populated even when no rules are active; the API and Lua reader
@@ -3002,10 +3004,10 @@ func (e *Engine) pruneEmitMaps(now time.Time) {
 // noOwn builds MiniMetrics.NoOwn (score_no_own, own_score_shadow.go): only
 // the long-window feed reads it, and a snapshot built without it must never
 // feed the long window (a nil NoOwn with own requests reads "only own").
-func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMetrics {
-	out := make(map[string]MiniMetrics, len(e.hosts))
+func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool, only map[string]struct{}) map[string]MiniMetrics {
+	out := make(map[string]MiniMetrics)
 	for host, hs := range e.hosts {
-		if len(hs.buckets) == 0 {
+		if len(hs.buckets) == 0 || !vhostAllowed(host, only) {
 			continue
 		}
 
@@ -3208,7 +3210,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 func (e *Engine) snapshotMini(now time.Time) map[string]MiniMetrics {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.snapshotMiniLocked(now, true)
+	return e.snapshotMiniLocked(now, true, nil)
 }
 
 // updateIPLong ανανεώνει το EMA-based long window για IPs,
@@ -3311,13 +3313,18 @@ func (e *Engine) updateIPLong(now time.Time) {
 }
 
 // TopShort returns short-window stats + score for all hosts, sorted by RPS.
-func (e *Engine) TopShort(limit int) []ShortRow {
+func (e *Engine) TopShort(limit int) []ShortRow { return e.topShortOf(limit, nil) }
+
+// topShortOf is TopShort for the hosts `only` allows (vhostAllowed; nil: every
+// host). The rest are not summed at all: a cPanel user's page, polled every few
+// seconds, costs its own vhosts and not the node's.
+func (e *Engine) topShortOf(limit int, only map[string]struct{}) []ShortRow {
 
 	now := time.Now()
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	snap := e.snapshotMiniLocked(now, false)
+	snap := e.snapshotMiniLocked(now, false, only)
 
 	rows := make([]ShortRow, 0, len(snap))
 	for host, m := range snap {
@@ -4124,10 +4131,9 @@ func (e *Engine) IPShort(limit int) []IPSignals {
 
 }
 
-// HotIPs υπολογίζει global "ζεστά" IPs από το short-window state.
+// hotIPRows υπολογίζει global "ζεστά" IPs από το short-window state.
 // Τώρα βασίζεται πάνω στο IPShort και επιστρέφει μόνο το "παλιό" view για συμβατότητα.
-func (e *Engine) HotIPs(limit int) []HotIPRow {
-	sigs := e.IPShort(limit)
+func hotIPRows(sigs []IPSignals) []HotIPRow {
 	rows := make([]HotIPRow, 0, len(sigs))
 	for _, s := range sigs {
 		rows = append(rows, HotIPRow{

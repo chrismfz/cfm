@@ -1,3 +1,5 @@
+import { autoRefresh } from "./shared/auto-refresh.js";
+
 (() => {
   const controller = window.CFMControllerBootstrap.initSharedController({
     onDeferredScopedToken: () => {
@@ -15,6 +17,8 @@
     healthError: null,
     lua: null,
     scoped: false,
+    waf: null,          // the WAF totals of the last 24 h, and when they were read
+    wafAt: 0,
   };
 
 const el = {
@@ -694,7 +698,20 @@ async function refreshLuaStats() {
   // Security at a glance: blocked IPs, active challenges, WAF activity,
   // suspicious vhosts — each card deep-links into its page. Admin-only
   // endpoints; the whole card row hides for scoped tokens.
-  async function refreshSecurityOverview() {
+  //
+  // The WAF hits are counted over 24 h of history, so the timer reads them
+  // every WAF_COUNTS_MS and shows what it has in between.
+  // The age counts from the question, and a tick may come a little early:
+  // hence the slack, without which the third tick would skip as well.
+  const WAF_COUNTS_MS = 30000;
+  async function wafCounts(byTimer) {
+    if (byTimer && state.waf && performance.now() - state.wafAt < WAF_COUNTS_MS - 5000) return state.waf;
+    state.wafAt = performance.now();
+    state.waf = await api('/v1/waf/engine/counts?hours=24').catch(() => null);
+    return state.waf;
+  }
+
+  async function refreshSecurityOverview(byTimer) {
     if (!el.securityGrid) return;
     if (state.scoped) {
       if (el.securityCard) el.securityCard.style.display = 'none';
@@ -704,7 +721,7 @@ async function refreshLuaStats() {
     const [fw, ch, waf, susp, clam] = await Promise.all([
       safe('/v1/firewall/list'),
       safe('/v1/challenge/vhosts?status=active&mode=all&limit=500'),
-      safe('/v1/waf/engine/summary?hours=24&limit=1&top=1'),
+      wafCounts(byTimer),
       safe('/v1/webdet/suspicious?limit=100'),
       safe('/v1/clam/health'),
     ]);
@@ -784,7 +801,10 @@ async function refreshLuaStats() {
     ].join('');
   }
 
-  async function refreshAll() {
+  // A tick of the timer says { auto: true }; a click, or a change just made,
+  // reads everything anew.
+  async function refreshAll(opts) {
+    const byTimer = opts?.auto === true;
     setLoading(true);
     showMsg('');
     try {
@@ -804,9 +824,7 @@ async function refreshLuaStats() {
     } finally {
       setLoading(false);
     }
-    refreshLuaStats();
-    refreshHealthSnapshot();
-    refreshSecurityOverview();
+    await Promise.all([refreshLuaStats(), refreshHealthSnapshot(), refreshSecurityOverview(byTimer)]);
   }
 
   async function blockIP() {
@@ -873,14 +891,13 @@ async function refreshLuaStats() {
   el.unblockBtn.addEventListener('click', unblockIP);
   el.sslRescanBtn?.addEventListener('click', rescanSSL);
 
-  let autoTimer = null;
+  const auto = autoRefresh(() => (state.loading ? null : refreshAll({ auto: true })), 10000);
   function setAuto(on) {
     if (el.autoState) el.autoState.textContent = on ? 'ON' : 'OFF';
     if (el.toggleAutoBtn) el.toggleAutoBtn.textContent = on ? 'Stop' : 'Start';
-    if (autoTimer) { window.clearInterval(autoTimer); autoTimer = null; }
-    if (on) autoTimer = window.setInterval(() => { if (!state.loading) refreshAll(); }, 10000);
+    if (on) auto.start(); else auto.stop();
   }
-  el.toggleAutoBtn?.addEventListener('click', () => setAuto(!autoTimer));
+  el.toggleAutoBtn?.addEventListener('click', () => setAuto(!auto.on));
   setAuto(true);
 
   loadViewerContext({ resolveInitialMode: true }).then((ctx) => {

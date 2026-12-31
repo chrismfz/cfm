@@ -31,6 +31,10 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 	ev := map[string]any{"measured": true, "flow": f}
 	line := fmt.Sprintf("since the edge's start cfm-edge took the first steps of %d requests (to the site %d, refused by a ban %d, by a user agent's rule %d, by a fingerprint's %d, on to cfm.lua %d), "+
 		"cfm.lua did with the same result as cfm-edge's for %d", f.Passed+f.Bans+f.UA+f.FP+f.WentOn, f.Passed, f.Bans, f.UA, f.FP, f.WentOn, f.Same)
+	other := f.MiddleDiffer + f.MiddleFact + f.MiddleShort
+	if f.Middle {
+		line += fmt.Sprintf("; of the rest of the way, compared, %d had the same end and %d not", f.MiddleSame, other)
+	}
 	switch {
 	case f.Differ > 0:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm.lua with %d requests; ", f.Differ)+line, ev, "\"flow_differ\" in the edge's error log; turn no host on in /etc/cfm-edge/cfm-flow.conf")
@@ -38,6 +42,11 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests, and cfm.lua had them; ", f.FrontFailed)+line, ev, "\"cfm_flow failed\" in the edge's error log")
 	case f.None > 0 && now.Unix()-f.NoneAt < 3600:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge was asked %d times about bans, user agents' rules or a throttle it did not have, and let the request go on; ", f.None)+line, ev, "cfm edge tables; is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf?")
+	}
+	// another end is one too many, however rare it is among all; a list or a cookie that ends between the two looks at it is no matter
+	if ends := f.MiddleDiffer + f.MiddleShort; ends > 0 && now.Unix()-f.MiddleAt < 3600 || f.MiddleFact >= 5 && f.MiddleFact*1000 > other+f.MiddleSame {
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have sent %d requests elsewhere than cfm.lua did (another end %d, another fact %d, another question %d); ", other, f.MiddleDiffer, f.MiddleFact, f.MiddleShort)+line, ev,
+			"\"middle_differ\" in the edge's error log has what was known and both ends; nobody is sent anywhere by it")
 	}
 	return sev.add(check, "ok", line, ev, "")
 }

@@ -220,6 +220,11 @@ func TestWAFEngineSummaryRejectsNonPositiveRuleID(t *testing.T) {
 	}
 }
 
+func readWAFRows(hs *HistoryStore, from int64) (out []wafRow, err error) {
+	err = hs.scanWAFEvents(from, time.Now().Unix(), nil, func(r *wafRow) { out = append(out, *r) })
+	return out, err
+}
+
 // TestWAFEngineSummary_WindowedTypeFilteredRead is the regression guard for
 // the dashboard-pinned-CPU incident: the summary used to read the WHOLE
 // history table (every event type, unbounded time) and filter in Go — ~1.4GB
@@ -239,11 +244,9 @@ func TestWAFEngineSummary_WindowedTypeFilteredRead(t *testing.T) {
 	hs.Append(HistoryEvent{TsUnix: now - 30, Type: "challenge_decision", Host: "a.com", IP: "3.3.3.3", Reason: "WEB/RPS"})
 	hs.Append(HistoryEvent{TsUnix: now - 48*3600, Type: "waf_trigger", Host: "old.com", IP: "4.4.4.4", Mode: "block", Reason: "WAF_RCE:1"})
 
-	hs.mu.Lock()
-	got, err := hs.readWAFEventsSinceLocked(now - 24*3600)
-	hs.mu.Unlock()
+	got, err := readWAFRows(hs, now-24*3600)
 	if err != nil {
-		t.Fatalf("readWAFEventsSinceLocked: %v", err)
+		t.Fatalf("scanWAFEvents: %v", err)
 	}
 	if len(got) != 2 {
 		t.Fatalf("rows=%d want=2 (non-WAF and out-of-window rows must be excluded in SQL)", len(got))

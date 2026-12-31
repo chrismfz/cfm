@@ -241,9 +241,9 @@ func (s *HistoryStore) ChallengeReasons(host string, fromUnix int64, limit int) 
 		}
 	}
 	args = append(args, limit)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(`
+	db, done := s.read()
+	defer done()
+	rows, err := db.Query(`
 SELECT COALESCE(NULLIF(reason, ''), '(none)') AS r, COUNT(*) AS n, COUNT(DISTINCT ip) AS ips
 FROM history_events
 WHERE `+strings.Join(clauses, " AND ")+`

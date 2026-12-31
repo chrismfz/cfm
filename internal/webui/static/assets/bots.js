@@ -18,6 +18,8 @@
 // Server-side enforces TTL cap (60m), normalizes the UA, and refuses to
 // touch verified Google crawlers unless { confirm: true } is in the body.
 
+import { autoRefresh } from "./shared/auto-refresh.js";
+
 (() => {
   const controller = window.CFMControllerBootstrap.initSharedController({});
   const api = controller.createApiClient({
@@ -44,7 +46,6 @@
 
   const st = {
     auto: true,
-    timer: null,
     topRows: [],
     rulesByUA: Object.create(null),
     drillUA: null,      // normalized UA whose drilldown panel is open
@@ -435,16 +436,10 @@
     st.auto = !st.auto;
     el.autoState.textContent = st.auto ? 'ON' : 'OFF';
     el.toggleAutoBtn.textContent = st.auto ? 'Stop' : 'Start';
-    if (st.auto) startTimer(); else stopTimer();
+    if (st.auto) auto.start(); else auto.stop();
   });
 
-  function startTimer() {
-    stopTimer();
-    st.timer = window.setInterval(loadAll, 2500);
-  }
-  function stopTimer() {
-    if (st.timer) { window.clearInterval(st.timer); st.timer = null; }
-  }
+  const auto = autoRefresh(loadAll, 2500);
 
   // ── bootstrap ─────────────────────────────────────────────────────────────
 
@@ -457,6 +452,6 @@
       }
     } catch (_) {}
     await loadAll();
-    if (st.auto) startTimer();
+    if (st.auto) auto.start();
   })();
 })();

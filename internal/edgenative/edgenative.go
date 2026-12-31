@@ -413,6 +413,14 @@ type Flow struct {
 	// Where cfm.lua takes them and cfm-edge's answer is compared.
 	Same   int64 `json:"same"`
 	Differ int64 `json:"differ"`
+
+	// The rest of the way (cfm_middle; step 5.3): where cfm.lua sent a request next to where cfm-edge would have.
+	Middle       bool  `json:"middle"`
+	MiddleSame   int64 `json:"middle_same"`
+	MiddleDiffer int64 `json:"middle_differ"` // another end
+	MiddleAt     int64 `json:"middle_at"`     // when there was last one of MiddleDiffer or MiddleShort
+	MiddleFact   int64 `json:"middle_fact"`   // what cfm-edge found out itself (the cookie, its being taken back, an armed deny) is not what cfm.lua found
+	MiddleShort  int64 `json:"middle_short"`  // it would have asked something that cfm.lua never learnt
 }
 
 // Ask is how cfm-edge asks the daemon for its decisions (its NATIVE-FLOW.md, step 3), counted since the edge's start.

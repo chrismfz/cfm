@@ -23,7 +23,7 @@ func TestOwnFracShortWindow(t *testing.T) {
 	e.ingest(rec("79.129.88.3", "get", "/__cfm_challenge", 200), "raw")
 
 	e.mu.Lock()
-	m := e.snapshotMiniLocked(time.Now(), false)["shop.gr"]
+	m := e.snapshotMiniLocked(time.Now(), false, nil)["shop.gr"]
 	e.mu.Unlock()
 	if want := 3.0 / 10; m.OwnFrac != want {
 		t.Fatalf("OwnFrac = %.3f, want %.3f", m.OwnFrac, want)
