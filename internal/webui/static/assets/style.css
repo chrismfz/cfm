@@ -1046,6 +1046,7 @@ td, th { font-variant-numeric: tabular-nums; }
 .pt-r { text-align: right; font-variant-numeric: tabular-nums; }
 .pt-nowrap { white-space: nowrap; }
 .pt-sub { font-size: .76rem; }
+.ex-rules { list-style: none; margin: .4rem 0 0; padding: 0; }
 .pt-uri { max-width: 26rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pt-uri-narrow { max-width: 13rem; }
 .pt-panel .pill { white-space: nowrap; }

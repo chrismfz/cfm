@@ -29,6 +29,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   whole WAF only log there. Each such hit says in `cfm.waf.log` what the rule would have done (`site_modes`), so an exclude that may no longer be needed can be tried without stopping
   anybody. A rule that refuses only on one site bans nobody, one that blocks everywhere bans there too; who solves a challenge set for one site is through. The operator's only. It needs the
   cfm-edge that comes with this release (engine 24), which the package asks for.
+- **cfm-admin says which WAF rule is which.** Next to a rule's number stand its name and what it looks for: in the WAF log, in each exception, and under the
+  form as the number is typed. A new tab, Exceptions > WAF rules, lists them all, to search by number, word or CVE. `cfm webtop waf rules 701` (or a word) says the
+  same. A site owner sees the names alone.
 
 ### Changed
 - **A visitor waits less for what the edge only tells the daemon** (cfm-edge's `NATIVE-FLOW.md`, step 5.2): a WAF hit that is logged or refused, and a cleared client's sign of life,

@@ -29,6 +29,7 @@ const (
 type wafModeOf struct {
 	ID    int               `json:"id"`
 	Name  string            `json:"name"`
+	What  string            `json:"description"`
 	Mode  string            `json:"mode"`
 	Modes map[string]string `json:"modes"`
 	Hold  bool              `json:"hold"`
@@ -71,7 +72,7 @@ func TestWAFModesAreTheRulesFiles(t *testing.T) {
 			fmt.Fprintf(&lua, ", modes = { %s }", strings.Join(tags, ", "))
 		}
 		lua.WriteString(" },\n")
-		fmt.Fprintf(&src, "\t%d: {mode: %q", r.ID, r.Mode)
+		fmt.Fprintf(&src, "\t%d: {what: %q, mode: %q", r.ID, r.What, r.Mode)
 		if r.Hold {
 			src.WriteString(", hold: true")
 		}

@@ -22,13 +22,14 @@
 import * as M from "./protection-model.js";
 import { siteModeWould } from "./excludes-model.js";
 import { analyzeMixin } from "./feature-forensics.js";
+import { wafRulesMixin } from "./feature-waf-rules.js";
 import { fmtCount, fmtPct, outcomeSummary, outcomeLine, OUTCOMES } from "./traffic-model.js";
 import * as CH from "./challenges-model.js";
 
 export const protectionMixin = {
   // The analyze-ip / analyze-host tools (the Tools tab) keep their own mixin:
   // the WebDetector page uses the same one.
-  mixins: [analyzeMixin],
+  mixins: [analyzeMixin, wafRulesMixin],
   data() {
     let t = M.DEFAULT_TAB, host = "", ip = "", linked = "";
     try {
@@ -180,6 +181,7 @@ export const protectionMixin = {
       if (this.ptTab === "events") return this.ptLoadEvents();
       if (this.ptTab === "tools") return this.ptLoadStore();
       if (this.ptTab === "challenges") return this.ptLoadChallenges();
+      this.loadWAFRules(); // its words come when they come: the log does not wait for them
       await this.ptLoadSummary();
       if (this.ptTab === "overview") await this.ptLoadMix();
     },

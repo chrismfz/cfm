@@ -374,3 +374,47 @@ func TestSiteMode_VhostRow(t *testing.T) {
 		t.Error("a path's entry is not the host's")
 	}
 }
+
+// An entry of before 2026-12-30 may name every site of an account. It stays as it is, next
+// to one for its host alone, and is changed where it is.
+func TestSiteMode_AnOlderEntrysScope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ex.json")
+	old := `[{"type":"host","value":"a.gr","scope_hosts":["a.gr","b.gr"],"rule_ids":[402],"created_at":"2026-12-01T10:00:00Z"},
+		{"type":"host","value":"a.gr","scope_hosts":["a.gr"],"rule_ids":[402],"by":"scoped","expires_unix":4000000000,"created_at":"2026-12-05T10:00:00Z"}]`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	both, one := map[string]struct{}{"a.gr": {}, "b.gr": {}}, map[string]struct{}{"a.gr": {}}
+	s := newWAFExcludeStore(path)
+	if n := len(s.List()); n != 2 {
+		t.Fatalf("%d entries, both are loaded", n)
+	}
+	for _, e := range s.List() {
+		if !s.there(e) {
+			t.Errorf("listed, so it is there: %+v", e)
+		}
+	}
+	if !s.AddEntry("host", "a.gr", both, []int{402}, excludeOpts{Mode: "logonly", Change: true}) {
+		t.Fatal("the operator's own entry takes a mode")
+	}
+	wide, ok := s.Get("host", "a.gr", both, []int{402})
+	if !ok || wide.Mode != "logonly" || len(wide.ScopeHosts) != 2 || wide.CreatedAt.Day() != 1 {
+		t.Errorf("changed where it is: %+v", wide)
+	}
+	if owners, ok := s.Get("host", "a.gr", one, []int{402}); !ok || owners.By != excludeByScoped || owners.Mode != "" || len(s.List()) != 2 {
+		t.Errorf("the site owner's stays: %+v", s.List())
+	}
+	// a plain add does not go around the mode, and a renewal finds an entry that was stored narrower
+	if s.AddEntry("host", "a.gr", both, []int{402}, excludeOpts{}) {
+		t.Error("a plain exclude over a mode")
+	}
+	if !s.AddEntry("host", "c.gr", map[string]struct{}{"c.gr": {}, "d.gr": {}}, []int{402}, excludeOpts{By: excludeByScoped, ExpiresUnix: 4000000000}) {
+		t.Fatal("add")
+	}
+	if _, ok := s.Get("host", "c.gr", map[string]struct{}{"c.gr": {}, "d.gr": {}}, []int{402}); !ok {
+		t.Error("the owner's own entry, asked for with the scope of the token")
+	}
+	if again := newWAFExcludeStore(path); len(again.List()) != 3 {
+		t.Errorf("saved: %+v", again.List())
+	}
+}
