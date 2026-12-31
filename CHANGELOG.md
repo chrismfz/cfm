@@ -39,6 +39,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The WebDetector page of a site owner sums the traffic of its own vhosts, not the node's** (`webdet/top-short`), the list of vhosts (`webdet/vhosts`) sums none, and the operator's page walks the addresses of the window once
   for its two lists, not twice.
 - **The edge's connections to the sites' own web server are cfm-edge's and nginx's, no Lua, and each serves one request**, on port 80 as on 443 before. Needs the cfm-edge released with this version; the packages ask for it.
+- **The web detector takes the node's own addresses from the list the rest of the daemon uses.** A machine of yours that no node should ban or challenge on its
+  own belongs in `cfm.ignore` or on the fleet's ignore list (`docs/ignore-list.md`); check that yours are there, with their IPv6 addresses, before you upgrade.
 
 ### Fixed
 - **Reading the history no longer holds up its writes.** While a long read ran (the WAF log, the event history, the hit rates), each new event waited for it, and with it a visitor
