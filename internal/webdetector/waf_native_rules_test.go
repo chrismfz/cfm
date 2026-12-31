@@ -746,7 +746,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, reads, bodyMax, engine int
 // waf_body_max_len.
 const nativeReadsHead = 2048
 
-var nativeReads = map[int]int{401: 0, 403: 8192, 405: 8192, 412: 64, 414: 0, 415: 16384, 417: 0, 444: 0, 446: 0}
+var nativeReads = map[int]int{401: 0, 403: 8192, 405: 8192, 412: 64, 414: 0, 415: 16384, 417: 0, 444: 0, 446: 0, 450: 0}
 
 var nativeBodyMaxRE = regexp.MustCompile(`(?m)^\s*waf_body_max_len\s*=\s*tonumber\(os\.getenv\("CFM_WAF_BODY_MAX_LEN"\) or "(\d+)"\)`)
 
@@ -890,6 +890,24 @@ func TestNativeWAFRules_Place(t *testing.T) {
 		if got := strings.Join(nativePlaceProblems(r, map[int]string{5: "1"}), "; "); got != c.want {
 			t.Errorf("%s: %q, want %q", c.cfm, got, c.want)
 		}
+	}
+}
+
+// The rules on arguments share a budget that the engine spends in the file's order: one that only logs, in front of one
+// that blocks, can leave that unread, and rule 614 then challenges. 451 has two patterns for every field of a form.
+func TestNativeWAFRules_ScriptFieldIsLast(t *testing.T) {
+	_, rules := readNativeRules(t)
+	at, block := -1, -1
+	for i, r := range rules {
+		onArgs := bytes.Contains(r["where"], []byte(`"args`)) || bytes.Contains(r["legs"], []byte(`"args`)) || bytes.Contains(r["all_of"], []byte(`"args`))
+		if string(r["id"]) == "451" {
+			at = i
+		} else if onArgs && string(r["mode"]) != `"logonly"` {
+			block = i
+		}
+	}
+	if at < 0 || block < 0 || at < block {
+		t.Errorf("451 is rule #%d of the file, the last one on arguments that acts #%d: 451 goes behind it", at, block)
 	}
 }
 
@@ -1596,7 +1614,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		"329", "333", "338", "440", "530", "10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009", "10010", "10011", "10013",
 		"10014", "10016", "10017", "10018", "10019", "10020", "10021", "10022", "10024", "10025", "10026", "10027", "10028", "10029", "10030", "10031",
 		"10033", "10034", "10036", "10037", "10038", "10039", "10040", "10041", "10042", "10043", "10044", "10045",
-		"105", "340", "341", "448", "10046", "10047", "10048", "10049"}
+		"105", "340", "341", "448", "449", "450", "451", "10046", "10047", "10048", "10049"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

@@ -346,6 +346,15 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// (2026-12-31). The reason names the method and the rules it would meet
 	// (WAF_BODY_METHOD:DELETE:301,404); it decides nothing for them.
 	{ID: 448, Name: "rule_body_other_method", ReasonFamily: "WAF_BODY_METHOD"},
+	// 449: a cookie that commands a backdoor (2026-12-31): PHP or a shell's words as its value, plain, in base64
+	// (twice, too) or hex, or a PHP function's name or a piece of one. Its shell is on the site already, so a hit is
+	// a site to look at, whatever becomes of the request.
+	{ID: 449, Name: "rule_cookie_command", ReasonFamily: "WAF_COOKIE_COMMAND"},
+	// 450: a program uploaded that is no PHP (2026-12-31): Python, a shared library, an ELF file, by its name or its
+	// first bytes. 401 blocks PHP's names and .sh, .pl, .cgi, .exe. A family of its own: WAF_UPLOAD_FNAME is armed.
+	{ID: 450, Name: "rule_upload_program", ReasonFamily: "WAF_UPLOAD_PROGRAM"},
+	// 451: such a script saved through a field, as a file manager's editor does (2026-12-31).
+	{ID: 451, Name: "rule_script_field", ReasonFamily: "WAF_SCRIPT_FIELD"},
 
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},

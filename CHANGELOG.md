@@ -20,6 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Three new WAF rules that only log** (`docs/waf.md`, "A backdoor's cookie, a program uploaded"). 449: a cookie that carries PHP, a shell's command or
+  the name of a PHP function, also in base64 or hex: a hit means that somebody expects a backdoor on that site. 450: a program uploaded that is no PHP (`.py`,
+  `.so`, an ELF file under any name, a script by its first line). 451: such a script saved through a form's field, as a file manager does. None refuses
+  or challenges anyone; what becomes of each is decided from its hits (`docs/waf-rules-ledger.md`). They run on the engine that is on the nodes already (23).
 ### Changed
 - **On a site whose first steps are cfm-edge's (`on` in `/etc/cfm-edge/cfm-flow.conf`) it now says of each request whether it would have sent it where the edge's Lua did** (its `NATIVE-FLOW.md`, step 5.3): the clearance, the WAF's verdict, an armed deny, the daemon's
   decision and the rules, in their order. The Lua decides; nothing changes for a visitor. `edge_health` `native-flow` counts and warns; `example.com off;` in
