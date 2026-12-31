@@ -23,6 +23,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Added
 - **Attacks on the checkout module `supercheckout` for PrestaShop up to 8.0.3 are refused** (WAF rule 10050, CVE-2023-44024): a 403, no ban. The checkout's own requests pass. Rule 341
   also logs SQL that puts a statement of its own behind a `;` (`PREPARE`). Both run on the cfm-edge that is on the nodes already (engine 23 and later).
+- **Two new WAF rules that only log visitors who ask for an administrator's role** (`docs/waf.md`, "A visitor who makes himself an administrator"): 452 in the registration and form plugins of
+  WordPress, 453 for capabilities and the site's registration options. Who is logged in to WordPress is not asked about. They run on the engine that is on the nodes already (23).
 - **Three new WAF rules that only log** (`docs/waf.md`, "A backdoor's cookie, a program uploaded"). 449: a cookie that carries PHP, a shell's command or
   the name of a PHP function, also in base64 or hex: a hit means that somebody expects a backdoor on that site. 450: a program uploaded that is no PHP (`.py`,
   `.so`, an ELF file under any name, a script by its first line). 451: such a script saved through a form's field, as a file manager does. None refuses
