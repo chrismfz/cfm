@@ -10,8 +10,8 @@
 #
 #   configs/cfm-edge.conf
 #     * cfm_origin_https is `cfm_origin 443;` with `keepalive 0;`, and nothing else;
-#     * cfm_origin_http is `cfm_origin 80;`, keeps connections, and lets one go
-#       before Apache does (KeepAliveTimeout 5 with cPanel): 3 s.
+#     * cfm_origin_http is `cfm_origin 80;` with `keepalive 0;`, and nothing else: the sites of an address belong
+#       to different people, and nginx keeps connections by address ([decided 2026-12-31]).
 #   and
 #     * every HTTPS-origin location — a location INSIDE an `ssl` server block
 #       that proxies over HTTPS to the origin, i.e. `proxy_pass $cfm_pass` or
@@ -29,8 +29,7 @@
 #
 #   and (IPv6)
 #     * no `proxy_pass http(s)://$server_addr…` (must be $cfm_origin_addr), the
-#       $cfm_origin_addr map exists, and no balancer fallback hands a bare
-#       ngx.var.server_addr to set_current_peer.
+#       $cfm_origin_addr map exists.
 #
 # It does NOT replace the live two-vhost integration test (which needs the
 # deployed engine) — it just stops the trivial "someone deleted a line" regress.
@@ -49,7 +48,7 @@ upstream_block() { # <file> <name>: its directives, one a line, without comments
     inb { a=$0; sub(/#.*/, "", a); print a; t=a; o=gsub(/\{/,"",t); u=a; c=gsub(/\}/,"",u); d+=o-c; if (d<=0) exit }
   ' "$1" | tr ';' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g'
 }
-# Exactly these directives, whatever their order: another balancer takes cfm_origin's place, a pool of 443 is the 421 again,
+# Exactly these directives, whatever their order: another balancer takes cfm_origin's place, a pool lends one site's connection to another,
 # and what an include brings is not seen here.
 is_block() { # <name> <directives, one a line>
   local got want
@@ -58,14 +57,14 @@ is_block() { # <name> <directives, one a line>
   [ -n "$want" ] && [ "$got" = "$want" ] || err "$EDG: upstream $1 is not what this check knows (a change is made here too). It has: $(tr '\n' ';' <<<"$got")"
 }
 is_block cfm_origin_https $'server 0.0.0.1\ncfm_origin 443\nkeepalive 0'
-is_block cfm_origin_http $'server 0.0.0.1\ncfm_origin 80\nkeepalive 32\nkeepalive_timeout 3s\nkeepalive_requests 1000'
+is_block cfm_origin_http $'server 0.0.0.1\ncfm_origin 80\nkeepalive 0'
 n="$(sed 's/#.*//' "$EDG" | grep -cE '(^|[[:space:];{])cfm_origin[[:space:]]' || true)"
 [ "$n" = 2 ] || err "$EDG: cfm_origin stands in $n places, not in the two upstreams alone"
 # Without this word in a server, cfm.lua and cfm-edge go round the upstreams, and nothing else would say so.
 said="$(awk '{ sub(/#.*/, "") } /^[[:space:]]*server[[:space:]]*\{/ { p="" } /^[[:space:]]*listen[[:space:]]+[0-9]+/ { p=$2; sub(/;.*/, "", p) }
   /cfm_origin_conf/ { print p ($0 ~ /^        set \$cfm_origin_conf "1";[[:space:]]*$/ ? "" : " wrong") }' "$EDG" | paste -sd' ')"
 [ "$said" = "9080 9043" ] || err "$EDG: 'set \$cfm_origin_conf \"1\";' has to stand once in the server of 9080 and once in that of 9043; found: ${said:-nothing}"
-# The pool needs HTTP/1.1 and no `Connection: close` (nginx's own default is both) where $cfm_pass is asked.
+# HTTP/1.1 and no `Connection: close` (or a WebSocket's) where $cfm_pass is asked.
 dead="$(awk '
   { sub(/#.*/, "") }
   !loc && /^[[:space:]]*location[[:space:]].*\{/ { loc=1; body=""; at=NR; d=0 }
@@ -73,7 +72,7 @@ dead="$(awk '
     if (d<=0) { n1=(body ~ /proxy_http_version[[:space:]]+1\.1[[:space:]]*;/); n2=(body ~ /proxy_set_header[[:space:]]+Connection[[:space:]]+(""|\$cfm_ws_connection)[[:space:]]*;/)
       if (body ~ /proxy_pass[[:space:]]+\$cfm_pass/ && !(n1 && n2)) print at; loc=0 } }
 ' "$EDG")"
-[ -z "$dead" ] || err "$EDG: location@line $(tr '\n' ' ' <<<"$dead"): proxy_http_version 1.1 and an empty Connection (or \$cfm_ws_connection) keep port 80's connections"
+[ -z "$dead" ] || err "$EDG: location@line $(tr '\n' ' ' <<<"$dead"): proxy_http_version 1.1 and an empty Connection (or \$cfm_ws_connection) belong here"
 
 # ── Every HTTPS-origin location carries the full SNI-safe trio ────
 # A pure count/adjacency check has a blind spot: deleting BOTH the
@@ -257,4 +256,4 @@ if [ "$fail" -ne 0 ]; then
   echo "[origin-ka-config] FAILED — see errors above (invariant: 443 origin reuse blocked at every layer)." >&2
   exit 1
 fi
-echo "[origin-ka-config] OK: port 80 keeps connections for less than Apache does, port 443 keeps none; every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."
+echo "[origin-ka-config] OK: no connection to the origin is kept, on 80 and on 443; every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."

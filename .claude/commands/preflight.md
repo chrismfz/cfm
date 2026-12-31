@@ -24,8 +24,8 @@ relevant output and stop (don't keep going past a hard failure).
 11. `./scripts/tests/check_bypass_list.sh`
 12. `./scripts/tests/check_logrotate_coverage.sh`
 13. `./scripts/tests/check_origin_ka_config.sh` (the origin's connections in
-   cfm-edge.conf: 443 never kept, `keepalive 0` and `proxy_ssl_session_reuse off` on
-   every 443 origin location; 80 kept for less than Apache does)
+   cfm-edge.conf: never kept, `keepalive 0` on 80 and 443,
+   `proxy_ssl_session_reuse off` on every 443 origin location)
 14. `./scripts/tests/check_edge_peer_header.sh` (every edge `proxy_pass`
    block sets `X-CFM-Peer $realip_remote_addr`, so a client's own is never
    passed through to the origin)

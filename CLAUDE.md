@@ -292,7 +292,7 @@ make test-js                                     # node --test on internal/webui
 ./scripts/tests/check_cfm_clearance_require.sh   # Lua clearance module load check
 ./scripts/tests/check_bypass_list.sh             # challenge_waf_bypass.conf + trusted_proxies.conf bounds + generator tests
 ./scripts/tests/check_logrotate_coverage.sh      # every CFM log path is rotated (see §5)
-./scripts/tests/check_origin_ka_config.sh        # the origin's connections: 443 never kept (keepalive 0, proxy_ssl_session_reuse off), 80 kept for less than Apache does
+./scripts/tests/check_origin_ka_config.sh        # the origin's connections: never kept, on 80 and 443 (keepalive 0, proxy_ssl_session_reuse off)
 ./scripts/tests/check_edge_peer_header.sh        # every edge proxy_pass block sets X-CFM-Peer $realip_remote_addr (a client's is never passed through)
 ./scripts/tests/check_nginx_cfm_realip.sh        # nginx-cfm.conf's TSV log takes X-Real-IP only from the edge on loopback (real nginx)
 ./scripts/tests/check_shared_lua_layout.sh       # installer CFM_LUA_MANIFEST == configs/lua/*.lua (see §5)

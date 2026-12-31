@@ -112,7 +112,7 @@ Recency: an edge reload empties the upstream pool, so only warm 421s inside a
 ### E. Origin premature-close / gateway 5xx (`origin-premature-close`)
 
 A gateway status (502/503/504) where **every** upstream attempt logged no
-response header (`uht="-"`, or `"-, -"` where a kept port-80 connection turned out closed and nginx tried a new one) and
+response header (`uht="-"`, or `"-, -"` where nginx tried again) and
 `uaddr=` names a real peer: the edge chose an origin and never got a header
 back (a dropped connection, or a connect/TLS failure). An application 500
 always carries a header, and a response the edge produced itself (a block, a

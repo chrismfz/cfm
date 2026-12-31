@@ -318,7 +318,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		}
 		findings = append(findings, sev.add("origin-421-fingerprint", "critical",
 			itoa(warm421)+" warm-reuse 421s (uct≈0 via cfm_origin_https) in the last "+itoa(accScanned)+" access lines — the cross-SNI 443-reuse signature; "+itoa(recentWarm421)+" in the last "+itoa(int(edgeHealth421FreshWindowSec/60))+"m"+note,
-			warmEv(), "check that the live edge conf has `keepalive 0` in cfm_origin_https and `proxy_ssl_session_reuse off` on the 443 origin locations, then reload the edge (edge_error_tail for the 421 lines; check_origin_ka_config.sh checks the reference conf)"))
+			warmEv(), "check that the live edge conf has `keepalive 0` in both cfm_origin_* upstreams and `proxy_ssl_session_reuse off` on the 443 origin locations, then reload the edge (edge_error_tail for the 421 lines; check_origin_ka_config.sh checks the reference conf)"))
 	case warm421 > 0:
 		// Warm-reuse 421s exist but ALL are older than the freshness window: the
 		// incident is in the file tail but has stopped (fix/restart took hold).
@@ -441,7 +441,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	case trap && warm421Live:
 		findings = append(findings, sev.add("engine-version-trap", "critical",
 			engineLabel(engine, version)+": native upstream keepalive is ON by default and SNI-blind, and LIVE warm-reuse 421s are present — classic 443 cross-SNI reuse",
-			aEv, "ensure `keepalive 0` on cfm_origin_https + proxy_ssl_session_reuse off; deploy + edge reload"))
+			aEv, "ensure `keepalive 0` on both cfm_origin_* upstreams + proxy_ssl_session_reuse off; deploy + edge reload"))
 	case trap:
 		// No LIVE warm-reuse 421s (either none at all, or only a resolved
 		// storm still in the file tail — Check B reports that separately). The
@@ -765,9 +765,8 @@ func lineStatus(line string) string {
 
 // noResponseHeader reports whether NO upstream attempt returned a response
 // header. nginx logs one uht value per attempt, comma-joined, and
-// nginx tries once more where a KEPT port-80 connection to the origin turned out closed
-// — so `uht="-, -"` is the normal shape of a failed request on that path, not
-// an exotic one. Matching only the single-valued `uht="-"` would miss it
+// `uht="-, -"` is a request that was tried twice and failed both times (a log from
+// before 2026-12-31, when port 80 kept its connections, has many). Matching only the single-valued `uht="-"` would miss it
 // entirely and report `ok` through exactly the outage this check exists to
 // catch. A retry that DID get a header (`uht="-, 0.412"`) is not a drop: the
 // client was served, so every element must be "-".

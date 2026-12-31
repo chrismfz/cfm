@@ -14,7 +14,7 @@ measure the split on any box, and which knobs shave them.
 |---|---|---|
 | Client TLS handshake | Full handshake against the edge (cfm-edge) on a cold connection. A shared `ssl_session_cache` (now on by default) lets *reconnecting* clients resume abbreviated handshakes. | 1 RTT + crypto |
 | Access-phase Lua (`cfm.lua`) | Clearance validation, WAF regex battery, shdict lookups. Bridge RPC + GeoIP are cached (90 s / 5 min); the former per-request `loadfile()` churn (self-ips, ignore-nets, bridge token/config, clamav config) is now cached in `cfm_filecache.lua`. | ≲ 1–2 ms warm |
-| Backend hop to Apache | `proxy_pass http(s)://$server_addr` (IPv6 bracketed: `$cfm_origin_addr` in the confs, `origin_pass_for` in cfm.lua; bound to `::1` instead of `127.0.0.1` via `$cfm_pass_bind` / `$cfm_origin_bind`) through the upstreams `cfm_origin_http` / `cfm_origin_https`. On 80 a connection is kept for the next request; on 443 each request has a **fresh connection with a full TLS handshake** ("The connections to the origin" below). | ~0.1 ms on 80, ~2.5 ms on 443 |
+| Backend hop to Apache | `proxy_pass http(s)://$server_addr` (IPv6 bracketed: `$cfm_origin_addr` in the confs, `origin_pass_for` in cfm.lua; bound to `::1` instead of `127.0.0.1` via `$cfm_pass_bind` / `$cfm_origin_bind`) through the upstreams `cfm_origin_http` / `cfm_origin_https`, with a **fresh connection for each request**, on 443 with a full TLS handshake ("The connections to the origin" below). | ~0.1 ms on 80, ~2.5 ms on 443 |
 | Response relay | Buffered proxying, loopback. | negligible |
 
 ## Measuring the split (do this before and after tuning)
@@ -27,9 +27,8 @@ rt=0.081 urt="0.041" uct="0.012" uht="0.040" sslr="." luams=1.4
 
 * `uct` (`$upstream_connect_time`) — TCP connect **+ upstream TLS
   handshake** to Apache. On 443 every request pays it, by design ("The
-  connections to the origin" below). On port 80 `0.000` does not say that the
-  connection was kept: a fresh one on this machine takes ~0.1 ms, which rounds to
-  the same.
+  connections to the origin" below). On port 80 a connection
+  to this machine takes ~0.1 ms, which reads `0.000`.
 * `uht` (`$upstream_header_time`) — `uct` + request send + Apache TTFB.
   `uht - uct` ≈ genuine application time (PHP etc.), not CFM's fault.
 * `luams` (`$cfm_lua_ms`) — wall-clock ms from request start to the end of
@@ -101,27 +100,16 @@ makes that address its one peer (first in the cfm-edge built after 1.31.11-20261
 
 | Upstream | Goes to | Connection |
 |---|---|---|
-| `cfm_origin_http` | `$server_addr:80` | **kept** by nginx for 3 s, up to 1000 requests, for any site of the same address: HTTP/1.1 says the site in each request |
-| `cfm_origin_https` | `$server_addr:443` | **a new one for each request**, SNI from `proxy_ssl_name $host`; never kept (the box below) |
+| `cfm_origin_http` | `$server_addr:80` | a new one for each request |
+| `cfm_origin_https` | `$server_addr:443` | a new one for each request, SNI from `proxy_ssl_name $host` |
 
-- A WebSocket goes to the address directly: its connection becomes a tunnel, and must not go back to a pool. So do the static-file locations, which skip `cfm.lua`.
-- A kept connection that Apache closed in the meantime is found out when the request is sent; nginx then takes another, and in the end a new one; the visitor sees nothing. So a page that kills the Apache process
-  that serves it is sent again as often as there are kept connections (at most 32, and never a POST), as it was with the Lua. A
-  POST that was sent already is never sent twice, so that one gets a 502 (as with the Lua); 3 s against Apache's 5 s keeps it from happening. An origin that is down is asked once.
-- An origin with `KeepAlive Off` works: it says so in each answer, and nothing is kept.
+- A WebSocket goes to the address directly: its connection becomes a tunnel. So do the static-file locations, which skip `cfm.lua`.
+- An origin that is down is asked once, and nothing is ever sent twice.
+- On a live node: `pass=http://cfm_origin_http` / `pass=https://cfm_origin_https` in the edge's access log, and `ss -tn state established '( dport = :80 )'` shows no connection that stays.
 
-**There is no setting** (until 2026-12-31: `ORIGIN_KEEPALIVE`, `ORIGIN_KEEPALIVE_IDLE_SEC`, `ORIGIN_KEEPALIVE_MAX_REQS`; what a `detectors.conf` still says of them means nothing). The one number that could have to follow a node is
-`keepalive_timeout 3s`: it **must stay below Apache's `KeepAliveTimeout`** (5 s with cPanel, and on every node on 2026-12-31). To stop keeping connections in an emergency, write `keepalive 0;` in `cfm_origin_http` of
-`/etc/cfm-edge/nginx.conf`, then `cfm-edge -t` and `systemctl reload cfm-edge`; **the next CFM package puts the shipped file back**, so that has to be done again after each upgrade; the same for a lower `keepalive_timeout`.
-
-**Why 3 s and 1000** (measured 2026-12-31 from the access logs of two nodes): port 80 is 2 to 10 % of what goes to the origin, for sites on HTTPS go to 443. Of those requests a kept connection serves
-
-| Kept for | 1 s | 2 s | **3 s** | 4 s | 5 s |
-|---|---:|---:|---:|---:|---:|
-| node 1 | 22 % | 32 % | **38 %** | 42 % | 46 % |
-| node 2 | 42 % | 57 % | **65 %** | 72 % | 76 % |
-
-and each saves ~0.1 ms. One second more is worth nothing that anyone would notice, and is one second nearer to the moment when Apache closes the connection itself.
+**[decided 2026-12-31] No connection is kept, on port 80 neither.** nginx keeps connections by address, and the sites of an address belong to different people: what one of them does with a connection must not reach the next one's visitor.
+Until then port 80 was kept where `ORIGIN_KEEPALIVE = 1` stood in `detectors.conf`. That setting is gone, with `ORIGIN_KEEPALIVE_IDLE_SEC` and `ORIGIN_KEEPALIVE_MAX_REQS`; what a file still says of them means nothing. **On a CFM from before this it
+has to be `0`.** What it cost to give up, measured that day: port 80 is 2 to 10 % of what goes to the origin, 38 to 65 % of that found a kept connection, and a new one takes ~0.1 ms.
 
 > ### Why HTTPS origin connections are not pooled (the 421 incident, 2026-08)
 >
@@ -149,7 +137,7 @@ and each saves ~0.1 ms. One second more is worth nothing that anyone would notic
 >    separates pools only by *location*, **not** by `$host`, so every vhost
 >    routed through one origin `location` shares the pool. This is the most
 >    likely layer behind the incident. `configs/cfm-edge.conf` disables it
->    explicitly with **`keepalive 0`** on `cfm_origin_https`
+>    explicitly with **`keepalive 0`** on both upstreams
 >    (`check_origin_ka_config.sh` pins it). (Angie, an edge before 2026-12-13,
 >    kept it off by engine default and rejected `keepalive 0`: `angie -t` →
 >    `invalid value "0"` on Angie 1.12.1.)

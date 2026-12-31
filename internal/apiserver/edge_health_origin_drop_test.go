@@ -335,8 +335,7 @@ func TestOriginDrop_ConnectFailureStillCounts(t *testing.T) {
 }
 
 // TestOriginDrop_RetriedRequestShapes covers the comma-joined per-attempt uht
-// list. nginx tries again where a KEPT port-80 connection to the origin turned out closed,
-// so `uht="-, -"` is the NORMAL failure shape there — matching only the
+// list: a request that nginx tried more than once — matching only the
 // single-valued `uht="-"` reported `ok` straight through an outage.
 func TestOriginDrop_RetriedRequestShapes(t *testing.T) {
 	// Both attempts failed ⇒ a drop.
