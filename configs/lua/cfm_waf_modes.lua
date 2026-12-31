@@ -151,5 +151,5 @@ return {
   [10046] = { name = "rule_cve_wbw_product_filter", family = "WAF_CVE", mode = "logonly" },
   [10047] = { name = "rule_cve_ppom_file_path", family = "WAF_CVE", mode = "logonly" },
   [10048] = { name = "rule_cve_wp_batch_guest", family = "WAF_CVE", mode = "logonly" },
-  [10049] = { name = "rule_cve_advancedpopupcreator", family = "WAF_CVE", mode = "logonly" },
+  [10049] = { name = "rule_cve_advancedpopupcreator", family = "WAF_CVE", mode = "block", hold = true },
 }

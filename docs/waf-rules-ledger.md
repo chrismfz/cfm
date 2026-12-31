@@ -87,10 +87,10 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
 - **10046, 10047, 10048:** new and logonly, same release. 10046 and 10047 match what the vendors' own fixes refuse, so a
   visitor among the hits is a mistake of the rule: a week without one, with a sample that shows they fire, and they go to `block`, ban
   held. 10048 is a question: which visitors, apps and plugins send a batch without a login. It blocks only if nobody does.
-- **340, 341, 10049:** new and logonly, with the release after 105's. Read them a week after they are on the nodes, by tag. 340: a cookie or a field of
+- **340, 341 (logonly) and 10049 (block, ban held):** new, with the release after 105's. Read them a week after they are on the nodes, by tag. 340: a cookie or a field of
   somebody's own software that holds an object gets an exclude, the rest goes to `block` with the ban held. 341: who sends SQL in a field, a database
-  plugin or an attacker; its tags one by one. 10049 matches what the module's own script does not send; look for a broken script (`undefined`) among its
-  hits, and if there is none, the first attacks are enough for `block`, ban held.
+  plugin or an attacker; its tags one by one. 10049 refuses what the module's own script does not send: look for a visitor among
+  its hits (a broken script's `undefined`, a referrer with a quote in it); if there is none, arm the ban or leave it.
 - **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 447 on 2027-01-03 (above),
   418 on form fields on 2027-01-04.
 
@@ -329,7 +329,7 @@ who met a challenge and left.
 | 10046 | `cve_wbw_product_filter` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the vendor's fix. No hit yet. | wait |
 | 10047 | `cve_ppom_file_path` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the vendor's fix. No hit yet. | wait |
 | 10048 | `cve_wp_batch_guest` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): who sends WordPress's batch route a POST without a login. 199 such requests in 13 days on one node before it; who sent them was not read. 10011 and 10042 block the exploit. | wait |
-| 10049 | `cve_advancedpopupcreator` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the module's own code and script. No hit yet. | wait |
+| 10049 | `cve_advancedpopupcreator` | block, ban held | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the module's own code and script. Block at once, the operator's decision of that day: the hole was being tried, and a mistake costs a visitor one popup. No hit yet. | wait |
 
 ## Retired
 

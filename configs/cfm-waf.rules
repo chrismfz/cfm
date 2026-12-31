@@ -1392,7 +1392,7 @@
   "legs": [
    {"where": [{"t": "uri"}], "tf": ["lowercase"], "match": [{"op": "suffix", "v": ["/batch/v1", "/batch/v1/"]}]},
    {"where": [{"t": "args", "key": ["rest_route"]}], "tf": ["lowercase"], "match": [{"op": "pm", "v": ["batch/v1"]}, {"op": "rx", "v": "^/*batch/v1/*$"}]}]},
- {"id": 10049, "name": "rule_cve_advancedpopupcreator", "mode": "logonly",
+ {"id": 10049, "name": "rule_cve_advancedpopupcreator", "mode": "block", "hold": true,
   "description": "Advanced Popup Creator (PrestaShop): a field that goes into its SQL as it is, with more in it than the module's own script sends (CVE-2023-27032)",
   "cfm": {"pos": 5180, "say": "WAF_CVE:CVE_2023_27032:ADVANCEDPOPUPCREATOR:{tag}"},
   "rev": 1, "tags": ["WAF_CVE", "CVE-2023-27032"], "engine_min": 23, "phase": "request", "all_of": [{"where": [{"t": "uri"}, {"t": "args", "key": ["module"]}, {"t": "args", "part": "name"}], "tf": ["lowercase"], "match": [{"op": "pm", "v": ["advancedpopupcreator", "availablepopups"]}]}],

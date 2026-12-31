@@ -21,9 +21,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
-- **Three more WAF rules that only log.** 340: a serialized PHP object in a form's field, a JSON body or a cookie. 341: SQL without `UNION` or a wait, in the query, a form's field or a JSON body. 10049: Advanced
-  Popup Creator for PrestaShop before 1.1.25 (CVE-2023-27032). None refuses or challenges anyone (`docs/waf-rules-ledger.md`). They run on the
-  cfm-edge that is on the nodes already (engine 23).
+- **Attacks on Advanced Popup Creator for PrestaShop before 1.1.25 are refused** (WAF rule 10049, CVE-2023-27032): a 403, no ban. The module's own requests pass.
+- **Two more WAF rules that only log.** 340: a serialized PHP object in a form's field, a JSON body or a cookie. 341: SQL without `UNION` or a wait, in the query, a form's field or
+  a JSON body. Neither refuses or challenges anyone (`docs/waf-rules-ledger.md`). All three run on the cfm-edge that is on the nodes already (engine 23).
 
 ### Changed
 - **Keeping a POST that meets a challenge, and putting it back when it is solved, moves into cfm-edge** (its `NATIVE-FLOW.md`, step 4), in memory of its own:

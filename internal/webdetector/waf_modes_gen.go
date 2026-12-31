@@ -152,5 +152,5 @@ var wafModes = map[int]wafMode{
 	10046: {mode: "logonly"},
 	10047: {mode: "logonly"},
 	10048: {mode: "logonly"},
-	10049: {mode: "logonly"},
+	10049: {mode: "block", hold: true},
 }
