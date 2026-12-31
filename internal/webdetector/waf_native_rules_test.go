@@ -3,6 +3,7 @@ package webdetector
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -63,7 +64,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 18
+const nativeEngineReleased = 23
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -84,7 +85,8 @@ var nativeVocab = map[string]map[string]int{
 		"raw_uri": 7, "method": 8, "content_type": 8, "request": 8,
 		"query": 9, "scan_query": 9, "scan_query_nodata": 9, "scan_query_plus": 9, "scan_args": 9, "scan_args_wide": 9,
 		"body": 10, "scan_args_all": 10, "scan_body": 10, "scan_all": 10, "scan_post": 10, "scan_marks": 10,
-		"sql_query": 10, "sql_query_ws": 10, "sql_post": 10, "sql_post_ws": 10},
+		"sql_query": 10, "sql_query_ws": 10, "sql_post": 10, "sql_post_ws": 10,
+		"cookie": 7, "args": 23, "args_get": 23, "args_post": 23, "cookies": 23},
 	"transform": {"php": 1, "lowercase": 1, "base64": 17, "lua_normalize": 2, "json_unescape_ascii": 2,
 		"json_doc_unescape_ascii": 5, "plus_to_space": 5,
 		"cut_query": 7, "basename": 7, "trim_tilde": 7},
@@ -114,7 +116,7 @@ var nativeVocab = map[string]map[string]int{
 		"b64_nested": 13, "query_shell_redirect": 13, "yootheme_customizer": 13,
 		"login_sent": 14, "wp_login_probe": 14, "xmlrpc_multicall": 14, "xmlrpc_pingback": 14, "xmlrpc_post": 14, "wishlist_crawl": 14,
 		"proxy_no_client": 14, "facts_past": 14, "facts_disguise": 14, "facts_glued": 14,
-		"ssrf_address": 15},
+		"ssrf_address": 15, "other_method": 23},
 	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5, "header_absent": 7, "header_present": 8},
 	// how a file target picks its parts
 	"file filter": {"ct": 5, "ext": 5},
@@ -127,7 +129,39 @@ var nativeRequestTargets = map[string]bool{
 	"uri": true, "header": true, "raw_uri": true, "method": true, "content_type": true, "request": true,
 	"query": true, "scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true,
 	"body": true, "scan_args_all": true, "scan_body": true, "scan_all": true, "scan_post": true, "scan_marks": true,
-	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true}
+	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true,
+	"cookie": true, "args": true, "args_get": true, "args_post": true, "cookies": true}
+
+// nativeArgTargets: the arguments, or the cookies, one by one, as PHP decodes them (engine 23): each
+// with `key` and `not` (a name, or a pattern behind `re:`, or a list of them) and `part` (value, name).
+var nativeArgTargets = map[string]bool{"args": true, "args_get": true, "args_post": true, "cookies": true}
+
+// nativeArgNames checks a target's `key` or `not`.
+func nativeArgNames(v json.RawMessage) error {
+	var l []string
+	if err := json.Unmarshal(v, &l); err != nil {
+		var one string
+		if err := json.Unmarshal(v, &one); err != nil {
+			return errors.New("a name, or a list of names")
+		}
+		l = []string{one}
+	}
+	if len(l) == 0 || len(l) > 64 {
+		return errors.New("1 to 64 names")
+	}
+	for _, n := range l {
+		p, isRE := strings.CutPrefix(n, "re:")
+		if p == "" || len(n) > 1024 {
+			return fmt.Errorf("%q: 1 to 1024 bytes", n)
+		}
+		if isRE {
+			if _, err := regexp.Compile(p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // nativeTextTargets: the texts the engine makes of a path, a query and a body as the Lua
 // does: decoded twice (but scan_marks's body), in lower case, the sql_ ones without comments.
@@ -151,7 +185,7 @@ var nativeRequestChecks = map[string]bool{
 	"magento_cart_file": true, "magento_cart_unseen": true, "fpm_smuggled": true, "multipart_unread": true, "magento_nested_xml": true, "magento_session_kept": true, "magento_session_elsewhere": true, "magento_session_object": true, "tatsu_font": true,
 	"b64_nested": true, "yootheme_customizer": true,
 	"login_sent": true, "wp_login_probe": true, "xmlrpc_multicall": true, "xmlrpc_pingback": true, "xmlrpc_post": true, "wishlist_crawl": true,
-	"proxy_no_client": true, "facts_past": true, "facts_disguise": true, "facts_glued": true}
+	"proxy_no_client": true, "facts_past": true, "facts_disguise": true, "facts_glued": true, "other_method": true}
 
 // nativeHeadChecks: the others that only a rule of phase `request` may ask.
 var nativeHeadChecks = map[string]bool{
@@ -402,6 +436,19 @@ func nativeRuleProblems(r map[string]json.RawMessage, reads, bodyMax, engine int
 			_ = json.Unmarshal(w["key"], &key)
 			if target == "header" && !nativeHeaderRE.MatchString(key) {
 				add("%starget header, key %s: the header's name in lower case", at, w["key"])
+			} else if nativeArgTargets[target] {
+				for _, k := range []string{"key", "not"} {
+					if w[k] == nil {
+						continue
+					}
+					if err := nativeArgNames(w[k]); err != nil {
+						add("%starget %s, %s: %v", at, target, k, err)
+					}
+				}
+				var part string
+				if _ = json.Unmarshal(w["part"], &part); w["part"] != nil && part != "value" && part != "name" {
+					add("%starget %s, part %s: value or name", at, target, w["part"])
+				}
 			} else if target != "header" && w["key"] != nil {
 				add("%starget %q takes no key", at, target)
 			}
@@ -418,7 +465,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, reads, bodyMax, engine int
 					if err := json.Unmarshal(v, &l); err != nil || len(l) == 0 || slices.Contains(l, "") {
 						add("%swhere %s %s: a list of strings", at, k, v)
 					}
-				} else if k != "t" && k != "key" {
+				} else if k != "t" && k != "key" && !(nativeArgTargets[target] && (k == "not" || k == "part")) {
 					add("%swhere: unknown field %q", at, k)
 				}
 			}
@@ -1061,6 +1108,11 @@ func TestNativeWAFRules_Request(t *testing.T) {
 		{`"key": "x"}]`, `"key": ""}]`, `leg #1: target header, key "": the header's name`},
 		{`{"t": "header", "key": "x"}`, `{"t": "header"}`, "leg #1: target header, key : the header's name"},
 		{`{"t": "header", "key": "x"}`, `{"t": "uri", "key": "x"}`, `leg #1: target "uri" takes no key`},
+		{`{"t": "header", "key": "x"}`, `{"t": "args", "key": "x"}`, `target "args" needs engine_min 23`},
+		{`{"t": "header", "key": "x"}`, `{"t": "args", "key": "re:("}`, `leg #1: target args, key: error parsing regexp`},
+		{`{"t": "header", "key": "x"}`, `{"t": "cookies", "not": []}`, `leg #1: target cookies, not: 1 to 64 names`},
+		{`{"t": "header", "key": "x"}`, `{"t": "args_get", "part": "both"}`, `leg #1: target args_get, part "both": value or name`},
+		{`{"t": "header", "key": "x"}`, `{"t": "uri", "not": "x"}`, `leg #1: where: unknown field "not"`},
 		{`["x-a"]`, `["` + strings.Repeat(`a", "`, 32) + `a"]`, "a list of header names, at most 32"},
 		{`"negate": true`, `"negate": 1`, "all_of #0: pm: negate 1: true or false"},
 		{`"v": ["a"]`, `"v": ["` + strings.Repeat("a", 1025) + `"]`, "1 to 1024 strings of 1 to 1024 bytes"},
@@ -1543,7 +1595,8 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		"301", "303", "304", "305", "307", "309", "318", "319", "322", "323", "324", "325", "326", "327", "328", "330", "331", "334", "601", "605", "606", "701", "702",
 		"329", "333", "338", "440", "530", "10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009", "10010", "10011", "10013",
 		"10014", "10016", "10017", "10018", "10019", "10020", "10021", "10022", "10024", "10025", "10026", "10027", "10028", "10029", "10030", "10031",
-		"10033", "10034", "10036", "10037", "10038", "10039", "10040", "10041", "10042", "10043", "10044", "10045"}
+		"10033", "10034", "10036", "10037", "10038", "10039", "10040", "10041", "10042", "10043", "10044", "10045",
+		"105", "448", "10046", "10047", "10048"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

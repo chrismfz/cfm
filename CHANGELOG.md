@@ -20,6 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Five new WAF rules, all of them only log.** 105: a path that climbs out of its folder, in a form's field, a JSON body or a cookie. 448: a body sent
+  with another method than POST, and which rules it would meet. 10046: Product Filter by WBW before 3.4.7 (CVE-2026-112866). 10047: PPOM for
+  WooCommerce before 34.0.11 (CVE-2026-104801). 10048: a POST to WordPress's batch route from nobody who is logged in. None refuses or challenges anyone; what
+  becomes of each is decided from its hits (`docs/waf-rules-ledger.md`). They need the cfm-edge that comes with this release (engine 23), which the package asks for.
+
 ### Changed
 - **CFM in WHM for resellers comes with the cPanel plugin**, as the page in cPanel does: this upgrade adds it where it is missing. There is
   nothing to turn on or off any more (`reseller.sh` is gone).

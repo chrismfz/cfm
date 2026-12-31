@@ -7,6 +7,7 @@ var wafModes = map[int]wafMode{
 	102:   {mode: "challenge_v2"},
 	103:   {mode: "block"},
 	104:   {mode: "block", hold: true},
+	105:   {mode: "logonly"},
 	201:   {mode: "challenge_v2"},
 	202:   {mode: "block", hold: true},
 	301:   {mode: "block"},
@@ -80,6 +81,7 @@ var wafModes = map[int]wafMode{
 	445:   {mode: "logonly"},
 	446:   {mode: "logonly"},
 	447:   {mode: "logonly"},
+	448:   {mode: "logonly"},
 	501:   {mode: "challenge_v2"},
 	502:   {mode: "challenge_v2"},
 	510:   {mode: "block"},
@@ -145,4 +147,7 @@ var wafModes = map[int]wafMode{
 	10043: {mode: "block", hold: true},
 	10044: {mode: "block", hold: true},
 	10045: {mode: "block"},
+	10046: {mode: "logonly"},
+	10047: {mode: "logonly"},
+	10048: {mode: "logonly"},
 }

@@ -85,6 +85,10 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// WAF_SECRET_FILE (key SECRET_FILE), armed by this block rule, from
 	// banning: RULE_104 = 1 arms it.
 	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE"},
+	// 105: a path that climbs, or one to a file that no site gives, as the whole value of a field of a form or
+	// of a JSON body, or of a cookie (2026-12-31). A family of its own: WAF_TRAVERSAL blocks on the path and the
+	// query, where no visitor sends one; an editor or a file manager may send one in a field.
+	{ID: 105, Name: "rule_traversal_field", ReasonFamily: "WAF_TRAVERSAL_FIELD"},
 
 	// 2xx client identity
 	// Mixed-mode: challenge is the parent default; the Lua blocks a score >= 99, and since
@@ -328,6 +332,10 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// (2026-12-29): a dropped shell runs from there, whatever it is called. A family of its own:
 	// WAF_WEBSHELL is armed, and this one says where a file is, not what it is.
 	{ID: 447, Name: "rule_php_in_data_dir", ReasonFamily: "WAF_PHP_DIR"},
+	// 448: a body that no POST sent (PUT, PATCH, DELETE, GET, …), asked about as if one had
+	// (2026-12-31). The reason names the method and the rules it would meet
+	// (WAF_BODY_METHOD:DELETE:301,404); it decides nothing for them.
+	{ID: 448, Name: "rule_body_other_method", ReasonFamily: "WAF_BODY_METHOD"},
 
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},
@@ -567,6 +575,14 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// asking for the token) is challenge_v2 at most, logonly after clearance,
 	// so it bans only where CFM_WAF_AFTER_CLEARANCE_CHALLENGE = block.
 	{ID: 10045, Name: "rule_cve_yootheme_customizer", ReasonFamily: "WAF_CVE"},
+	// 10046 to 10048 (2026-12-31), all logonly, the first that are data alone (cfm-edge's
+	// targets `args*`). 10046: Product Filter by WBW (CVE-2026-112866), a filter's attribute with a character
+	// that the vendor's own fix refuses. 10047: PPOM for WooCommerce (CVE-2026-104801), a file's name with a
+	// folder in it, as the fix has it. 10048: a POST to WordPress core's batch route without a login cookie,
+	// a nonce or an Authorization header; 10011 and 10042 block the exploit itself.
+	{ID: 10046, Name: "rule_cve_wbw_product_filter", ReasonFamily: "WAF_CVE"},
+	{ID: 10047, Name: "rule_cve_ppom_file_path", ReasonFamily: "WAF_CVE"},
+	{ID: 10048, Name: "rule_cve_wp_batch_guest", ReasonFamily: "WAF_CVE"},
 })
 
 // withWAFModes gives each rule its mode and its held ban (waf_modes_gen.go). 311 has none

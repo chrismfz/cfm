@@ -3108,6 +3108,8 @@ Key invariants:
   shops. A challenged body over the replay limit (512 KB) is lost, as on any other path.
   The way back to the burn-in (`body_buffered_enforce = false`, a second pass of the WAF) was
   used on no node and was removed on 2026-12-29; the key, left in a file, does nothing.
+- **Any other method** (DELETE, GET, … since 2026-12-31): read as a PUT's, only with a Content-Length above 0. No rule is asked about it
+  but 448 ("A body that no POST sent"). As with a POST, whoever announces a body and does not send it waits for it (`client_body_timeout`) before CFM answers.
 - A body the module cannot read (an HTTP/3 POST without Content-Length, and HTTP/2 on older
   lua-nginx-module builds) is left unread and logged as `waf_body_unread` (one a minute per
   IP); the request goes on through the other checks. Under `CFM_FAIL_OPEN=0` it gets a 500
@@ -3535,6 +3537,34 @@ no other rule's headline (445 and 446 both). Tests: cfm-edge's `modules/cfm_waf/
 
 **605 reads the path too** since then, tag `CRLF_PATH`, `logonly` at any mode and recorded last as well: a line end and a
 response's header in the path. No match in the same logs.
+
+### A path in a field (105) — `WAF_TRAVERSAL_FIELD`, `logonly`
+
+Since 2026-12-31. 101 reads the path and the query. `rule_traversal_field` reads each field of a POSTed form, each value of a JSON body, and each
+cookie, decoded once as PHP does. The whole value has to be a path: no space, quote, bracket, comma or markup in it, so a text or a
+stylesheet that names `../../a.png` is none.
+
+| `WAF_TRAVERSAL_FIELD:` | The value |
+|---|---|
+| `FILE`, `COOKIE_FILE` | climbs at least once, and names a file of settings or of the system (`wp-config`, `configuration.php`, `.env`, `/etc/passwd`, …) |
+| `ABS` | the absolute path of `/etc/passwd`, `/etc/shadow`, `/proc/self/…` or a `wp-config.php` |
+| `CLIMB`, `COOKIE_CLIMB` | climbs twice or more in a row, to a name that begins with a letter (`../../x`; an empty date such as `../../2026` is none), and is no `http(s):` URL |
+
+The first of `FILE`, `ABS`, `CLIMB`, then the cookies'. It stands behind every other rule, so its hits are those that nothing else blocked.
+**Will be hits though nobody attacks:** a file manager, a page builder or a backup plugin that sends relative paths of its own (`../../../assets/x.png` alone in a field).
+
+### A body that no POST sent (448) — `WAF_BODY_METHOD`, `logonly`
+
+Since 2026-12-31. Many rules on a body are for a POST's. `rule_body_other_method` measures what a step to other methods would mean: where a PUT, PATCH,
+DELETE, GET or any other request has a body, cfm-edge asks the rules once more as if a POST had sent it, and logs which would have hit
+and had not:
+
+- `WAF_BODY_METHOD:<method>:<ids>`, at most eight ids; the method is `PUT`, `PATCH`, `DELETE`, `GET`, `HEAD`, `OPTIONS` or `OTHER`;
+- an evidence line `rule=448 method=… as_post=<id>:<tag>,… len=<bytes>`.
+
+It changes nothing else: no rule it names acts, a request that is blocked already is not asked about, nor is one where the site's owner
+switched the WAF off. The rules that count (501, 502, 512) and an excluded rule are not named. The rules that read uploads and whole bodies are asked only
+where the edge holds the whole body (under 32 KB). HTTP/2 and HTTP/3 requests without a Content-Length, and chunked ones, are not read.
 
 ### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
 

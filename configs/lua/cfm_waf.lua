@@ -361,6 +361,9 @@ local PUSH_KEY_KEEPS_TAG = {
   -- Rule 447's tag is the folder, nine of them, and its burn-in is read by folder: a sweep of one
   -- client goes through them all. Logonly.
   WAF_PHP_DIR = true,
+  -- Rules 105 and 448, both logonly: five tags (what the path is, and where it stood), and the request's method, seven.
+  WAF_TRAVERSAL_FIELD = true,
+  WAF_BODY_METHOD = true,
 }
 
 -- Families whose push window is longer than push_cooldown_sec. Rule 530's

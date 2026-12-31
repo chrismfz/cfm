@@ -94,6 +94,10 @@ check(sh4._store["wafpush|WAF_FETCH_METADATA|logonly|203.0.113.8"] ~= nil, "612:
 check(push(sh4, IP, "WAF_PHP_DIR:SITE_DIR", "logonly") == true, "447: a folder pushes")
 check(push(sh4, IP, "WAF_PHP_DIR:UPLOADS", "logonly") == true, "447: another folder pushes too")
 check(push(sh4, IP, "WAF_PHP_DIR:UPLOADS", "logonly") == false, "447: the same one again does not")
+-- 105 and 448: by what the path is, and by the method
+check(push(sh4, IP, "WAF_TRAVERSAL_FIELD:FILE", "logonly") and push(sh4, IP, "WAF_TRAVERSAL_FIELD:CLIMB", "logonly"), "105: each tag pushes")
+check(push(sh4, IP, "WAF_BODY_METHOD:PUT:301", "logonly") and push(sh4, IP, "WAF_BODY_METHOD:DELETE:301,404", "logonly"), "448: each method pushes")
+check(push(sh4, IP, "WAF_BODY_METHOD:PUT:404", "logonly") == false, "448: the same method again does not, whatever it would meet")
 -- Other families are unaffected: the score/tag suffix is still dropped.
 check(push(sh4, IP, "WAF_BAD_UA:emptyua:score=6", "logonly") == true, "other family: first hit pushes")
 check(push(sh4, IP, "WAF_BAD_UA:othertag:score=4", "logonly") == false, "other family: tag/score still collapsed")
