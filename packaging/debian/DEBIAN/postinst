@@ -203,7 +203,7 @@ rm -f /var/lib/cfm/lua/.packaged/*.sha256 2>/dev/null || true
 rmdir /var/lib/cfm/lua/.packaged 2>/dev/null || true
 
 # cPanel/WHM plugin: refresh the live plugin CODE on upgrade (non-disruptive;
-# no register_appconfig / install_plugin / cpsrvd restart). Acts only when cPanel
+# no install_plugin / cpsrvd restart). Acts only when cPanel
 # is present and the plugin is already installed. Shared with the rpm %post via
 # scripts/cpanel-plugin-refresh.sh so the two packaging scripts can't drift.
 if [ -x /usr/share/cfm/scripts/cpanel-plugin-refresh.sh ]; then

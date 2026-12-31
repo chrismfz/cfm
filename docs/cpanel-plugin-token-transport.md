@@ -26,28 +26,24 @@ Production deployments must keep URL token transport disabled because query para
 ## A reseller in WHM
 
 A WHM reseller can open the same page over all their accounts at once
-(WHM > Plugins > CFM Security). It is **off by default**, per node:
+(WHM > Plugins > CFM Security). It is part of the plugin: `install.sh` installs
+it, and an upgrade adds it to a plugin that is older than the page
+(`cpanel-plugin-refresh.sh`). It is one CGI (`cfm_whm_reseller.cgi`, run as
+`nobody`) and one AppConfig entry (`/var/cpanel/apps/cfm_whm_reseller.conf`,
+`acls=list-accts`); no feature list.
 
-```bash
-bash /usr/share/cfm/plugins/cfm-plugin-cpanel/reseller.sh on    # or: off
-```
+**What the server must not do**, for either would hand the reseller's token, over
+all their customers, to someone else on it:
 
-It installs one CGI (`cfm_whm_reseller.cgi`, run as `nobody`) and one AppConfig
-entry (`/var/cpanel/apps/cfm_whm_reseller.conf`, `acls=list-accts`), and touches
-no feature list. That file is the switch: without it the broker refuses the
-panel (`reseller_off`), whoever asks. An upgrade refreshes the CGI where it is
-on and never adds it where it is off.
-
-**Before you turn it on**, two things that would hand the reseller's token, over
-all their customers, to someone else on the server:
-
-- `https://<server name>/~ACCOUNT/` must not serve an account's files. The page
-  runs on that same name, so a script a customer puts there could use the CFM
-  the reseller has open (and root's cfm-admin, reseller page or not). In WHM:
-  Security Center > Apache mod_userdir Tweak, protection on, `DefaultHost` not
-  excluded. Then fetch a file of an account that way and expect a 404.
-- No customer's PHP may run as `nobody` (DSO without suEXEC): that user runs the
-  CGI and may ask the broker.
+- Serve an account's files at `https://<server name>/~ACCOUNT/`. The page runs on
+  that same name, so a script a customer puts there could use the CFM that the
+  reseller, or root, has open. cPanel leaves it open by default. Closed on every
+  cPanel node on 2026-12-31; on a new one, in WHM: Security Center > Apache
+  mod_userdir Tweak, protection on, `DefaultHost` not excluded, then fetch a file
+  of an account that way and expect a 403 or 404. Never with
+  `userdata_update --reset`: that resets the settings of every account.
+- Run a customer's PHP as `nobody` (DSO without suEXEC): that user runs the CGI
+  and may ask the broker.
 
 For the first reason the broker gives the token only where WHM was opened at the
 server's own host name (`reseller_host` otherwise; the page says which address).
@@ -78,5 +74,5 @@ The transport is the one above. What differs is who gets which token:
   filled in, a path exclude must name its sites (`400` otherwise), and the WAF
   excludes limit is per account. A customer's own limit counts what is on their
   sites, whoever wrote it.
-- `reseller.sh off` takes the page away; tokens already out end by themselves
+- Tokens already out end by themselves
   (or: cfm-admin > API tokens).

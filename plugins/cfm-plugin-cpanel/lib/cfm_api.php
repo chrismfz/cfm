@@ -567,8 +567,6 @@ function cfm_get_user_info(string $user, string $panel = 'cpanel'): array
                     : 'cPanel session not found or expired; open CFM from cPanel again to refresh session context';
             } elseif ($reason === 'panel_unsupported') {
                 $hints[] = 'The CFM daemon is older than this plugin; upgrade cfm and restart it';
-            } elseif ($reason === 'reseller_off') {
-                $hints[] = 'CFM for resellers is not on for this server';
             } elseif ($reason === 'reseller_host') {
                 $hints[] = 'Open WHM at the server\'s own name: https://' . (string)gethostname() . ':2087';
             } elseif ($reason === 'secret_missing') {

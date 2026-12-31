@@ -48,7 +48,7 @@ domains from `/etc/userdatadomains` plus the names their sites answer on:
 account's own domains, and wildcards are dropped. Before, the set held only
 the bare names, while traffic is logged under the requested Host (nearly
 always `www.`), so scope checks matched almost none of the account's traffic.
-A **WHM reseller's** token (off by default, `docs/cpanel-plugin-token-transport.md`
+A **WHM reseller's** token (`docs/cpanel-plugin-token-transport.md`
 "A reseller in WHM") holds the same for every account they own. No handler
 tells the two apart: scope is the vhost set, whoever holds it.
 

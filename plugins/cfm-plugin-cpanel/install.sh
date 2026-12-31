@@ -38,6 +38,7 @@ install -d -m 0755 "$WHM_ICON_DIR"
 
 # CGI entry points
 install -m 0755 lib/cfm_whm.cgi    "$WHM_CGI_DIR/cfm_whm.cgi"
+install -m 0755 lib/cfm_whm_reseller.cgi "$WHM_CGI_DIR/cfm_whm_reseller.cgi"
 install -m 0755 lib/cfm_cpanel.cgi "$CPANEL_CGI_DIR/cfm_cpanel.cgi"
 
 # Shared PHP library
@@ -103,6 +104,15 @@ echo "[+] Installing Jupiter plugin icon/link..."
 if command -v /usr/local/cpanel/bin/sprite_generator >/dev/null 2>&1; then
     /usr/local/cpanel/bin/sprite_generator --theme "$CPANEL_THEME" || true
 fi
+
+# The resellers' page in WHM, last: a failure here must not cost the pages above.
+install -m 0644 appconfig/cfm_whm_reseller.conf "$APP_DIR/cfm_whm_reseller.conf"
+if ! /usr/local/cpanel/bin/register_appconfig "$APP_DIR/cfm_whm_reseller.conf"; then
+    rm -f "$APP_DIR/cfm_whm_reseller.conf" # the next upgrade tries again
+    echo "WARNING: CFM for resellers (WHM > Plugins) could not be registered"
+fi
+echo "[!] https://<this server>/~account/ must not serve the accounts' files: a page there could use an open"
+echo "    cfm-admin. WHM > Security Center > Apache mod_userdir Tweak, DefaultHost not excluded."
 
 echo "[+] Reloading cpsrvd..."
 /usr/local/cpanel/etc/init/startcpsrvd

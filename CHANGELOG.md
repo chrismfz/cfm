@@ -24,6 +24,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **What is excluded from the WAF is cfm-edge's to say, alone** (`edge-native/0023-waf-excludes`). The edge's Lua no longer asks the daemon for the list every 10
   seconds: a change is in force within about two seconds, and the excludes stay while the daemon is away (they ended after 15 seconds, and the WAF ran on sites that
   have it off). Which requests an exclude covers is as before. `edge_health` `native-waf-excludes` is critical now where cfm-edge has no list or is behind.
+- **CFM in WHM for resellers comes with the cPanel plugin**, as the page in cPanel does: this upgrade adds it where it is missing. There is
+  nothing to turn on or off any more (`reseller.sh` is gone).
+- **On a new cPanel server, close `https://<server>/~account/`** (WHM > Security Center > Apache mod_userdir Tweak, `DefaultHost` not
+  excluded): cPanel leaves it open, and a customer's page there could use the cfm-admin that you, or a reseller, have open. It is closed on
+  every node of the fleet (`docs/node-setup.md`).
 
 ### Fixed
 - **`cfm edge check` said OK over all while cfm-edge had none of its tables (bans, denies) or sent the daemon no line of its requests.** The two checks had their line, but
