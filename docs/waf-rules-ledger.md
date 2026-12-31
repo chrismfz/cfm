@@ -25,7 +25,7 @@ State of 2026-12-31.
 | `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
 | `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (27) | burn-in still running | 105, 330, 338, 339, 340, 341, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 448, 614, 701, 10046, 10047, 10048, 10049, 10050 |
+| `wait` (30) | burn-in still running | 105, 330, 338, 339, 340, 341, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 446, 447, 448, 449, 450, 451, 614, 701, 10046, 10047, 10048, 10049, 10050 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (101) | right where it is | the rest |
 
@@ -94,8 +94,22 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
 - **10050 (block, ban held) and 341's tag `PREPARE` (logonly):** new, a release after 341's. 10050: any hit from a customer in a checkout is a mistake to mend the
   same day. `PREPARE` (a statement stacked behind a `;`, the form public examples against PrestaShop modules use): judge it apart from 341's other tags. An article about
   SQL hits it.
+- **449, 450, 451 (a cookie that commands a backdoor, a program uploaded, a script saved through a field):** new and logonly, with the
+  first CFM release after 2026-12-31 (the engine is on the nodes). Read them by tag, and
+  those behind another rule (`also_rule_ids`, no tag there) by the time and address in `body_facts.log`:
+  - **449:** its shell is on the site already, so look at the file the request asked for first (`account_forensics`), whatever becomes of
+    the rule. Attackers also send such cookies to files that are not there: a 404 is a probe, a 200 is a hacked site. `COUNT`, `FUNC` and
+    the `PHP` tags without a visitor go to `block`, ban held; `SHELL` and `B64_SHELL` last, for a cookie may keep the page or the words someone looked for
+    (`sbjs_first_add`, WooCommerce's, has the address someone came to). `B64_FUNC`, a bare `mode=eval` and a
+    layout called `array3` may be a site's own: look at which site and page before `COUNT` or `FUNC` goes up.
+  - **450:** none in a week before it (24,596 files on 8 nodes), so every hit is worth a look. A developer who uploads their own `.py` through a
+    file manager is the false positive,
+    or a Korean `messages.ko` and a Node or Gradle script in a project's folder. Without one, `ELF`, `NAME_SO` and `NAME_ELF` block first, then the rest.
+  - **451:** who saves a script in a page: a file manager is an attacker's or the owner's, a snippet, a ticket or a forum is a visitor's.
 - **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 447 on 2027-01-03 (above),
-  418 on form fields on 2027-01-04.
+  418 on form fields on 2027-01-04. **On 2027-01-07, together** (the operator, 2026-12-31): the new rules of 2026-12-31, 105, 340, 341, 448, 449, 450, 451 and
+  10046 to 10049: hits, false positives, and what comes next for each. One that has been on the nodes for less than about 5 days by then
+  is read a week after its release instead.
 
 ## Reading the numbers
 
@@ -244,6 +258,9 @@ who met a challenge and left.
 | 446 | `template_injection_body` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): 445 in a POST body. Bodies are not logged, so its hits are the first to say who sends one: editors of templates and of code may. | wait |
 | 447 | `php_in_data_dir` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): a PHP file asked for in a folder of data, or of code that others include (`docs/waf.md`, "A PHP file in a folder of data"). Access logs of 3.5 to 7 days on 8 nodes before it: about 349 000 such requests, 86 % of them refused by other rules or bans, up to 25 000 at the origin. Scripts that visitors do run there, in a month of logs: Autoptimize's and WebP Converter's, which are let through (WordPress's `repair.php` and `wp-tinymce.php` too), and on two sites images with a name in `.php`, which are not. | wait |
 | 448 | `body_other_method` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): a body that no POST sent, asked about as if one had (`docs/waf.md`, "A body that no POST sent"). It decides nothing for the rules it names. Rare: about 60 PUT, PATCH and DELETE requests in half a day on one node. | wait |
+| 449 | `cookie_command` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): what published backdoors take from a cookie (`docs/waf.md`, "A backdoor's cookie, a program uploaded"). Cookies are not logged, so nothing could be measured before it. Before the merge its tests and a second review found false positives, all fixed: a shop's page `/bin/shoes`, `medieval(art)`, an address with `shell_exec` in it. BlazeHTTP: one attack more, no benign request. | wait |
+| 450 | `upload_program` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): 401 does not know `.py` or `.so`, and no rule looked for an ELF file. A week of `body_facts.log` on 8 nodes before it: 24,596 uploaded files, none of these names and no ELF file. | wait |
+| 451 | `script_field` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): 450's script, typed or pasted into a file manager instead of uploaded. Bodies are not logged: its hits are the first to say who sends one. BlazeHTTP: one benign request, a control panel that sends a script to its servers. | wait |
 | 501 | `auth_burst` | challenge_v2 | 2026-05-05 / 2026-09-23 | 2,371 | 802 | 19 | 19 | 2026-12-27 | Real people logging in meet it by design and solve it. Never block. One site's own mobile login path meets it each time: an exclude of the rule for that path, on its node. | keep |
 | 502 | `auth_wp_checks` | challenge_v2 | 2026-05-05 / 2026-09-23 | 100 | 72 | 1 | 23 | 2026-12-27 | A third of the addresses solve the challenge; most of the rest are hosting networks with a tool User-Agent. The challenge does the job. | keep |
 | 510 | `xmlrpc_multicall` | block | 2026-05-05 / 2026-08-23 | 23,480 | 23,040 | 0 | 0 | 2026-12-27 | No FP known. Jetpack's own networks are exempt. | keep |
