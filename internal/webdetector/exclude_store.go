@@ -97,7 +97,7 @@ type excludeStore struct {
 
 var excludeVersions atomic.Uint64
 
-// excludeSaver is held for a write of a store's file, and the store's mu never is: the edge's Lua decides by a list
+// excludeSaver is held for a write of a store's file, and the store's mu never is: an older edge's Lua decides by a list
 // it asks for under mu, and forgets it after some seconds without an answer. The next engine's store of the file takes
 // it over (owner), so that a write of the last one that still waits for the disk does not undo a newer one.
 type excludeSaver struct {

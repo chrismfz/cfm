@@ -265,6 +265,13 @@ fi
 # init_worker_by_lua run.
 if command -v systemctl >/dev/null 2>&1; then
     sleep 2
+    # cfm-edge excludes nothing from the WAF until it has the daemon's list, which a node from before 2026-12-31
+    # does not have yet: the daemon writes it within seconds of its start.
+    for _ in $(seq 20); do
+        [ -s /var/lib/cfm/waf-excludes.policy ] && break
+        systemctl is-active --quiet cfm.service 2>/dev/null && systemctl is-active --quiet cfm-edge.service 2>/dev/null || break
+        sleep 1
+    done
     for svc in cfm-edge.service; do
         if systemctl is-active --quiet "$svc" 2>/dev/null; then
             echo "CFM: reloading $svc to apply updated config..."

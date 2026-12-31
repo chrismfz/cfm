@@ -41,21 +41,21 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 		return sev.add(check, "unknown", "cannot ask the edge about its tables: "+err.Error(), map[string]any{"error": err.Error()}, "")
 	}
 	if st.Native == nil || st.Native.Tables == nil {
-		return sev.add(check, "crit", "this cfm-edge cannot read the edge tables: "+tablesLost, map[string]any{"measured": false}, "upgrade cfm-edge")
+		return sev.add(check, "critical", "this cfm-edge cannot read the edge tables: "+tablesLost, map[string]any{"measured": false}, "upgrade cfm-edge")
 	}
 	n := st.Native.Tables
 	ev := map[string]any{"native": n, "measured": true}
 	switch {
 	case n.State == "off":
-		return sev.add(check, "crit", "the edge's config does not have cfm_tables: "+tablesLost, ev, "deploy CFM's edge config (scripts/package-proxy-config-deploy.sh) and reload cfm-edge")
+		return sev.add(check, "critical", "the edge's config does not have cfm_tables: "+tablesLost, ev, "deploy CFM's edge config (scripts/package-proxy-config-deploy.sh) and reload cfm-edge")
 	case n.State != "on":
-		return sev.add(check, "crit", "cfm-edge's part of the edge tables did not start (state "+n.State+"): "+tablesLost, ev, "\"cfm_tables\" in the edge's error log")
+		return sev.add(check, "critical", "cfm-edge's part of the edge tables did not start (state "+n.State+"): "+tablesLost, ev, "\"cfm_tables\" in the edge's error log")
 	case n.Loaded == nil:
 		why := "no reason given"
 		if n.Trouble != nil {
 			why = *n.Trouble
 		}
-		return sev.add(check, "crit", "cfm-edge has none of the edge tables loaded ("+why+"): "+tablesLost, ev, "cfm edge tables")
+		return sev.add(check, "critical", "cfm-edge has none of the edge tables loaded ("+why+"): "+tablesLost, ev, "cfm edge tables")
 	}
 	s := st.TablesSeen
 	if s == nil || s.Native == nil {
@@ -63,10 +63,10 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 	}
 	ev["seen"] = s
 	if !*s.Native {
-		return sev.add(check, "crit", "this cfm-edge does not answer for all of the edge tables: "+tablesLost, ev, "upgrade cfm-edge")
+		return sev.add(check, "critical", "this cfm-edge does not answer for all of the edge tables: "+tablesLost, ev, "upgrade cfm-edge")
 	}
 	if !s.Addr {
-		return sev.add(check, "crit", "this cfm-edge does not know the clients left alone: the server's own requests and those of IGNORE_IPS / IGNORE_NETS are checked like a visitor's", ev, "upgrade cfm-edge")
+		return sev.add(check, "critical", "this cfm-edge does not know the clients left alone: the server's own requests and those of IGNORE_IPS / IGNORE_NETS are checked like a visitor's", ev, "upgrade cfm-edge")
 	}
 	file, spare, err := edgeHealthTables()
 	if err != nil {
@@ -77,7 +77,7 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 		return sev.add(check, "warn", fmt.Sprintf("the daemon last wrote the edge tables %s ago, and it does so every minute: an unban or a new ban does not reach the edge", age.Round(time.Second)), ev, "\"[edge-tables]\" in the daemon's log")
 	}
 	if file.Alone == nil {
-		return sev.add(check, "crit", "the daemon's file does not have the clients left alone: the server's own requests and those of IGNORE_IPS / IGNORE_NETS are checked like a visitor's", ev, "cfm edge tables; \"self sets\" and \"global ignore\" in the daemon's log")
+		return sev.add(check, "critical", "the daemon's file does not have the clients left alone: the server's own requests and those of IGNORE_IPS / IGNORE_NETS are checked like a visitor's", ev, "cfm edge tables; \"self sets\" and \"global ignore\" in the daemon's log")
 	}
 	// (a file of this moment: the edge was asked before it, or has not looked yet)
 	if late := time.Duration(file.Written-n.Loaded.Written) * time.Second; late > 0 && now.Sub(time.Unix(file.Written, 0)) > tablesBehind {

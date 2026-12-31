@@ -792,7 +792,7 @@ cfm-edge decides what is excluded for a request, by a file that the daemon write
   them out, `file.left_out`, its log names them, or this cfm-edge cannot read them); requests of the last hour for which cfm-edge did not say what is excluded
   (`kind=waf_excludes_unknown` in the edge's error log, one line per 5 minutes).
 - `ok` with counts since the edge's start: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`).
-- After an upgrade, until the edge is reloaded, its older Lua still decides by the list it asks the bridge for; the lines say so, and none is `critical`.
+- After an upgrade, until the edge is reloaded, its older Lua still decides by the list it asks the bridge for; the lines about cfm-edge say so, and are `warn` then.
 
 ### V. The uploads for ClamAV (`native-uploads`)
 

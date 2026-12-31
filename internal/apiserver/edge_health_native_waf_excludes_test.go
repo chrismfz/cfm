@@ -22,9 +22,10 @@ func TestNativeWAFExcludesFinding(t *testing.T) {
 		file    webdet.EdgeWAFExcludes
 		st      edgenative.Stats
 	)
-	oldTrouble, oldFile, oldAsk := edgeHealthExcludesTrouble, edgeHealthExcludesFile, edgeHealthGeoAsk
+	oldTrouble, oldFile, oldAsk, oldStart := edgeHealthExcludesTrouble, edgeHealthExcludesFile, edgeHealthGeoAsk, edgeHealthDaemonStart
+	edgeHealthDaemonStart = now.Add(-time.Hour)
 	t.Cleanup(func() {
-		edgeHealthExcludesTrouble, edgeHealthExcludesFile, edgeHealthGeoAsk = oldTrouble, oldFile, oldAsk
+		edgeHealthExcludesTrouble, edgeHealthExcludesFile, edgeHealthGeoAsk, edgeHealthDaemonStart = oldTrouble, oldFile, oldAsk, oldStart
 	})
 	edgeHealthExcludesTrouble = func() (bool, error) { return unread, trouble }
 	edgeHealthExcludesFile = func() (webdet.EdgeWAFExcludes, error) { return file, fileErr }
@@ -52,10 +53,10 @@ func TestNativeWAFExcludesFinding(t *testing.T) {
 	want("as it should be", "ok", "6 WAF excludes: 7 requests with something excluded, 640 with nothing")
 	set(on + `{"by":"native"}}`)
 	want("nobody came yet", "ok", "0 requests with something excluded, 0 with nothing")
-	set(on + `{"by":"native","none":101,"none_at":1799999990}}`)
-	want("no answers", "warn", "did not say what is excluded for 101 requests")
+	set(on + `{"by":"native","neither":64,"none":101,"none_at":1799999990}}`)
+	want("no answer now and then", "warn", "did not say what is excluded for 101 requests")
 	set(on + `{"by":"native","none":1,"failed":100,"none_at":1799999990}}`)
-	want("a question that raises", "warn", "for 101 requests")
+	want("never an answer", "critical", "answered none of 101 requests: every WAF rule runs")
 	set(on + `{"by":"native","none":101,"none_at":1799990000}}`)
 	want("no answers, hours ago", "ok", "6 WAF excludes")
 	for _, seen := range []string{`{"since":1,"neither":640,"all":3,"rules":4,"differ":9}}`, `null}`} {
@@ -69,6 +70,14 @@ func TestNativeWAFExcludesFinding(t *testing.T) {
 	want("one that did not arrive", "critical", "cfm-edge has the WAF excludes 7 and the daemon wrote 8: a change did not reach it: what was changed since then does not count")
 	file = webdet.EdgeWAFExcludes{Seq: 7, Written: at(600)}
 	want("nothing written any more", "critical", "for 10 minutes")
+	edgeHealthDaemonStart = now.Add(-5 * time.Second)
+	want("a daemon that was away and has just come", "ok", "6 WAF excludes")
+	file.Written = at(1)
+	set(strings.Replace(good, fmt.Sprint(at(30)), fmt.Sprint(at(600)), 1))
+	want("and wrote it before the edge looked", "ok", "6 WAF excludes")
+	edgeHealthDaemonStart = now.Add(-time.Hour)
+	want("and an hour later", "critical", "has not read the daemon's WAF excludes for 9 minutes")
+	set(good)
 	file.Written = at(-3600)
 	want("a clock that went back", "warn", "time in the future")
 	file = webdet.EdgeWAFExcludes{Seq: 7, Written: at(1), Left: 4}

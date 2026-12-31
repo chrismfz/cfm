@@ -292,7 +292,7 @@ Prerequisites & rollout:
   scheme, uri-prefix); static assets coalesce to one entry per
   (ip, host, scope). ~95 % of requests never touch the Go socket.
 * GeoIP country: 5 min shdict cache per IP.
-* WAF excludes: shdict snapshot every 10 s + per-worker decoded cache.
+* WAF excludes: cfm-edge's own copy per worker, from the daemon's file (under 0.2 µs a request).
 * Small config files (bridge token/config, self-ips, ignore-nets, clamav
   toggle): per-worker TTL cache in `cfm_filecache.lua` (this was the
   per-request `loadfile()` bug fixed in 2026-07).

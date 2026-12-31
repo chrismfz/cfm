@@ -25,6 +25,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   seconds: a change is in force within about two seconds, and the excludes stay while the daemon is away (they ended after 15 seconds, and the WAF ran on sites that
   have it off). Which requests an exclude covers is as before. `edge_health` `native-waf-excludes` is critical now where cfm-edge has no list or is behind.
 
+### Fixed
+- **`cfm edge check` said OK over all while cfm-edge had none of its tables (bans, denies) or sent the daemon no line of its requests.** The two checks had their line, but
+  with a severity that nothing knew, so neither the summary nor `whats_wrong` showed them.
+
 ## 2026.12.30
 
 ### Added

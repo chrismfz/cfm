@@ -2737,9 +2737,8 @@ command means the entry on every client.
 `client-path` (add and remove): an older daemon refuses that, where it would
 ignore the two lists and mean every client. On disk its type is `client-host` /
 `client-path`, which an older cfm drops (after a downgrade the entry is gone at
-that cfm's next save: add it again). The daemon gives it to the edge only when
-the Lua asks with `/nginx/waf/excludes?client=1`, and the Lua keeps its
-snapshot under keys an older worker does not read (`wxsnap4_ts`).
+that cfm's next save: add it again). cfm-edge leaves out an entry
+with a line it does not know, so it never applies one to every client either.
 
 ### Worked example — desktop-client false positive
 
@@ -2841,24 +2840,17 @@ of the scoped-written entries on that path and rule.
 `wafTenantKeptFamilies`, Lua `cfm_waf.WAF_TENANT_KEPT_REASONS`, the page
 model's `TENANT_KEPT_FAMILIES` — kept equal by
 `TestWAFTenantKeptFamilies_LuaParity`. At the edge a `keep_critical` whole-WAF
-entry does not skip the WAF: `skip_for` returns `critical_only`, the WAF runs,
+entry does not skip the WAF: cfm-edge answers `critical`, the WAF runs,
 and the verdict has only the hits of those families
 (`cfm_waf_tenant_switch_test.lua`). An operator's whole-WAF exclude on the
-same host still switches everything off. An edge Lua older than the field
-treats the entry as a plain whole-WAF exclude (the old behaviour), so a node
-gets the new guarantee once its edge runs the new Lua. Whole-WAF entries a
+same host still switches everything off. Whole-WAF entries a
 scoped token wrote before this release have no `keep_critical` and stay plain
 until the owner switches the WAF back on and off.
 
 ### Lua wiring
 
-cfm.lua's `waf_skip_for(host, path, client)` returns one of:
-
-```
-nil                      -- no exclusion
-{whole = true}           -- skip whole WAF
-{rule_ids = {[101]=true, [320]=true, …}}  -- skip these specific rules
-```
+cfm.lua asks `cfm_waf_excluded.skip_for(host, uri, ours)`, which asks cfm-edge and returns three values: the whole WAF is off (`true`: it is skipped); a set
+`{ [101] = true, … }` of the rules that do not count, or nil; and whether only the kept families count (a site owner's switch). No answer is `false, nil, false`.
 
 `cfm_waf.lua` hands `ctx.skip_rule_ids` (a set keyed by integer rule_id) to cfm-edge with the request, whose judge drops a hit of such a rule: it is no part of the verdict, of the hits, or of the log.
 
