@@ -288,6 +288,7 @@ end
 -- for the pure ct_is_inspectable() classifier used by the body-read gate (F07).
 -- If it fails to load, the F07 Content-Type branch fails closed (skips the read).
 local wutil_ok, wutil = pcall(require, "cfm_waf_util")
+local post_ok, post_native = pcall(require, "cfm_post") -- a challenged POST, kept by cfm-edge
 
 local SH = ngx.shared.cfm_decisions
 -- Dedicated bounded dict for the post-clearance cadence shadow (B2). May be nil
@@ -672,10 +673,14 @@ local function store_post_resume(ip, host, uri, method)
   ngx.req.read_body()
   local body = ngx.req.get_body_data()
   if not body or #body == 0 or #body > CFG.post_resume_max_len then return nil, "body_size" end
+  -- NATIVE: cfm-edge keeps it (cfm_post, its NATIVE-FLOW.md step 4), by host; compared by default, and this decides
+  local mode, ours = post_ok and post_native.mode()
+  if mode then ours = post_native.keep() end
+  if mode == "on" and ours then return ours, nil end
   local token = build_resume_token()
   local value = cjson.encode({
     ip = ip, host = host, uri = uri, path = ngx.var.uri, method = "POST",
-    ctype = ctype, body_b64 = ngx.encode_base64(body), ts = ngx.time(),
+    ctype = ctype, body_b64 = ngx.encode_base64(body), ts = ngx.time(), nt = ours or nil,
   })
   if #body <= CFG.post_resume_small_len then
     SH:set("pr|" .. token, value, CFG.post_resume_ttl_sec)
@@ -729,6 +734,18 @@ local function try_apply_post_resume(ip, host)
   -- and return false anyway; a raw non-empty value can only mean a present arg,
   -- so this never skips a real resume token (exact value extraction stays below).
   if (ngx.var.arg_cfm_rt or "") == "" then return false end
+  -- NATIVE: one that cfm-edge kept, it puts back
+  if post_ok then
+    local body, target = post_native.back()
+    if body then
+      ngx.ctx.cfm_resumed_post = true
+      ngx.ctx.cfm_resumed_body = body
+      ngx.ctx.cfm_resumed_uri = target -- $request_uri may have been read before: it is the GET's then
+      log_route(ngx.INFO, "post_resume_applied ip=" .. tostring(ip) ..
+        " host=" .. tostring(host) .. " uri=" .. target .. " by=cfm-edge")
+      return true
+    end
+  end
   local args = ngx.req.get_uri_args()
   local tok = args and args["cfm_rt"]
   if type(tok) == "table" then tok = tok[1] end
@@ -784,6 +801,7 @@ local function try_apply_post_resume(ip, host)
     -- 2026-10-09; `/wp-admin/post.php` saves on rigel and orion).
     ngx.req.set_uri_args({})
   end
+  if post_ok and obj.nt then post_native.same(obj.nt, target_uri, path, obj.ctype, body) end
   ngx.ctx.cfm_resumed_post = true
   ngx.ctx.cfm_resumed_body = body -- for the native WAF, once
   log_route(ngx.INFO, "post_resume_applied ip=" .. tostring(ip) ..
@@ -1633,7 +1651,7 @@ if waf_runs then
     local self_origin = is_self_origin(ip)
     local waf_ctx = {
       uri = uri, args = ngx.var.args or "", method = method,
-      raw_uri = ngx.var.request_uri,
+      raw_uri = ngx.ctx.cfm_resumed_uri or ngx.var.request_uri,
       host = host, ip = ip, cookie = ngx.var.http_cookie or "",
       peer = peer_ip, cf_ip = cf_ip, shdict = SH,
       headers = req_headers, body = req_body, self_origin = self_origin,
@@ -1702,7 +1720,7 @@ if waf_runs then
     if hit then
       waf_action = waf_action or "challenge"
       local p_host = ngx.var.host or host
-      local p_uri  = ngx.var.request_uri or uri
+      local p_uri  = ngx.ctx.cfm_resumed_uri or ngx.var.request_uri or uri
       local p_meth = method
 
       -- Post-clearance challenge-loop prevention: if the request already
