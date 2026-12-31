@@ -289,13 +289,6 @@ end
 -- If it fails to load, the F07 Content-Type branch fails closed (skips the read).
 local wutil_ok, wutil = pcall(require, "cfm_waf_util")
 
--- HTTP/3 Alt-Svc emission is intentionally NOT hooked here. It lives in a
--- server-level header_filter_by_lua_block (see cfm-edge.conf)
--- so every served response is covered regardless of which allow path fires
--- (Step 4, clearance-cookie fast-path, panel/self-IP bypass, ...). Wiring
--- it into the access phase would silently miss the clearance-cookie path
--- — which is the bulk of real production traffic on logged-in vhosts.
-
 local SH = ngx.shared.cfm_decisions
 -- Dedicated bounded dict for the post-clearance cadence shadow (B2). May be nil
 -- on an edge conf that predates the `lua_shared_dict cfm_pcw` declaration — the

@@ -327,6 +327,8 @@ type Stats struct {
 		Uploads *Uploads `json:"uploads"`
 		Flow    *Flow    `json:"flow"` // nil: a cfm-edge without it
 		Ask     *Ask     `json:"ask"`  // nil: a cfm-edge without it
+		// HTTP3 is the list of the sites that offer HTTP/3; nil: a cfm-edge without it.
+		HTTP3 *HTTP3 `json:"http3"`
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
@@ -355,6 +357,22 @@ type Excludes struct {
 	} `json:"loaded"`
 	Trouble *string `json:"trouble"` // why the last file was not taken
 	Panics  int64   `json:"panics"`
+}
+
+// HTTP3 is cfm-edge's list of the sites that offer HTTP/3 (cfm_http3), in the worker that answered.
+type HTTP3 struct {
+	State  string `json:"state"`   // on, off, failed
+	AltSvc bool   `json:"alt_svc"` // the config has cfm_alt_svc on somewhere
+	Loaded *struct {
+		Seq     uint64 `json:"seq"`
+		Written int64  `json:"written"`
+		At      int64  `json:"at"`
+		Spare   bool   `json:"spare"`
+		Hosts   int    `json:"hosts"`
+		Wild    int    `json:"wild"`     // "*.example.com"
+		LeftOut int    `json:"left_out"` // lines this cfm-edge cannot read
+	} `json:"loaded"`
+	Trouble *string `json:"trouble"` // why the last file was not taken
 }
 
 // ExcludesSeen is what the edge's Lua was told of its requests (cfm_waf_excluded.lua), since the edge's start. Neither:

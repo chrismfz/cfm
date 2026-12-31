@@ -195,9 +195,9 @@ func (e *Engine) vhostControlRow(in vhostControlInputs, host string) webdetVhost
 	}
 	// HTTP/3 does NOT use the exclude matcher: its suffix expansion (treat
 	// "cdn.example.com" as matching every "*.cdn.example.com") would lie
-	// about the runtime behaviour — cfm_h3_config.lua matches only exact
+	// about the runtime behaviour — cfm-edge matches only exact
 	// hosts and explicit "*.suffix" wildcards. The store's MatchInfo mirrors
-	// the Lua matcher exactly. Presence in the store = host is enabled.
+	// it exactly. Presence in the store = host is enabled.
 	http3Matched, http3Pattern, http3Exact := e.HTTP3OverrideMatchInfo(host)
 
 	// Normalize the lookup key: collectKnownVhosts seeds some hosts
