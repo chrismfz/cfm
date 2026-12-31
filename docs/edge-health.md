@@ -73,6 +73,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | U | `native-waf-excludes` | the daemon's list of WAF excludes, `/var/lib/cfm/waf-excludes.policy`, `/run/cfm/waf-excludes.policy`, the edge's `/cfm-admin/native-stats` |
 | V | `native-uploads` | `/var/lib/cfm/nginx/uploads.conf`, the edge's `/cfm-admin/native-stats` |
 | W | `native-flow` | the edge's `/cfm-admin/native-stats` |
+| X | `native-ask` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -815,6 +816,17 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
 - `ok` with counts: what cfm-edge did (`passed`, `bans`, `ua`, `fp`, `went_on`), what was compared (`same`), what it leaves to `cfm.lua` (`left`: a URL with
   `cfm_nc`, a crawler of a site with the page cache).
 
+### X. Asking this daemon (`native-ask`)
+
+For its decision on a request the edge asks this daemon over `/run/cfm/cfm_nginx.sock`: `cfm_decision.lua` did, and cfm-edge takes it over (its
+`NATIVE-FLOW.md`, step 3), with the copies of the answers (90 s) and the breaker. By host, `$cfm_ask_mode` in `cfm-edge.conf`: `compare` (the default: the
+Lua asks, and cfm-edge says whether it would have asked the same), `on` (`/etc/cfm-edge/cfm-ask.conf`, a line `example.com on;`, then a reload) or `off`.
+
+- `warn`: cfm-edge would have asked something else (`differ`; `ask_differ in=…` in the edge's error log names the parameters, never their values); a
+  fault of its own (`failed`); it has no token; or it leaves the daemon alone just now, which did not answer 3 times in a row (`open`).
+- `ok` with counts: `asked`, `copies`, what was not answered (`timeout`, `connect`, `broken`, `http`), `left_alone`, `again` (the daemon had closed the
+  connection, and was asked on a new one), `same`.
+
 ## Output
 
 ```jsonc
@@ -834,7 +846,7 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–W, most severe first
+    // one finding per check A–C, E–X, most severe first
   ]
 }
 ```

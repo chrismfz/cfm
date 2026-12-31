@@ -54,7 +54,7 @@ import (
 // edgePackagedLuaModules is the Lua the package installs in /var/lib/cfm/lua:
 // configs/lua/*.lua (TestEdgePackagedLuaModulesMatchConfigsLua pins it).
 var edgePackagedLuaModules = []string{
-	"cfm.lua", "cfm_bridge_cfg.lua", "cfm_cache.lua",
+	"cfm.lua", "cfm_ask.lua", "cfm_bridge_cfg.lua", "cfm_cache.lua",
 	"cfm_certs.lua", "cfm_cfg.lua", "cfm_clamav.lua", "cfm_clearance.lua",
 	"cfm_decision.lua", "cfm_edgeban.lua", "cfm_filecache.lua", "cfm_fppolicy.lua",
 	"cfm_h3_config.lua", "cfm_hostmatch.lua",

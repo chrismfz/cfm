@@ -326,6 +326,7 @@ type Stats struct {
 		// Uploads counts what was not handed over for its scan; nil: a cfm-edge that does not say.
 		Uploads *Uploads `json:"uploads"`
 		Flow    *Flow    `json:"flow"` // nil: a cfm-edge without it
+		Ask     *Ask     `json:"ask"`  // nil: a cfm-edge without it
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
@@ -389,6 +390,29 @@ type Flow struct {
 	FrontFailed int64 `json:"front_failed"` // cfm.lua had the request instead
 	Left        int64 `json:"left"`         // to cfm.lua whole
 	// Where cfm.lua takes them and cfm-edge's answer is compared.
+	Same   int64 `json:"same"`
+	Differ int64 `json:"differ"`
+}
+
+// Ask is how cfm-edge asks the daemon for its decisions (its NATIVE-FLOW.md, step 3), counted since the edge's start.
+type Ask struct {
+	State     string `json:"state"`     // on, off
+	Token     bool   `json:"token"`     // it has the daemon's token
+	Open      bool   `json:"open"`      // the daemon is left alone just now
+	SilentAt  int64  `json:"silent_at"` // when it last did not answer
+	Asked     int64  `json:"asked"`
+	Copies    int64  `json:"copies"` // answered from what is kept
+	Timeout   int64  `json:"timeout"`
+	Connect   int64  `json:"connect"`
+	Broken    int64  `json:"broken"` // what came was no answer
+	HTTP      int64  `json:"http"`   // not a 200
+	LeftAlone int64  `json:"left_alone"`
+	NoToken   int64  `json:"no_token"`
+	TooLong   int64  `json:"too_long"` // answers too long to be kept
+	Again     int64  `json:"again"`    // asked again, for the daemon had closed the connection
+	Failed    int64  `json:"failed"`   // a fault of cfm-edge's own
+	Full      int64  `json:"full"`     // a worker had no connection to spare, and the Lua asked
+	// Where cfm_decision.lua asks and cfm-edge is compared.
 	Same   int64 `json:"same"`
 	Differ int64 `json:"differ"`
 }

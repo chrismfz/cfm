@@ -20,7 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **Asking the daemon for its decision on a request moves into cfm-edge** (its `NATIVE-FLOW.md`, step 3), with the copies of the answers and the breaker.
+  Nothing changes yet: the edge's Lua asks, cfm-edge says whether it would have asked the same, and `edge_health` `native-ask` warns of a difference. For
+  one site cfm-edge asks with `example.com on;` in `/etc/cfm-edge/cfm-ask.conf` and a reload; a connection that the daemon had just closed then costs no answer any
+  more. The panel ports stay with the Lua. **Needs the cfm-edge of the same day**: upgrade both together.
 
 ## 2026.12.31
 
