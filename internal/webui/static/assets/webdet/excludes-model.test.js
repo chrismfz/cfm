@@ -171,7 +171,7 @@ test("a listed entry is changed in place, by all it is known by", () => {
   const row = { type: "path", value: "/a b/", rule_ids: [402, 701], scope_hosts: ["a.gr", "b.gr"], country_in: ["GR"] };
   assert.equal(M.excludeEntryURL(row, "logonly"),
     "v1/waf/exclude/add?type=mode-client-path&value=%2Fa%20b%2F&rule_ids=402%2C701&scope_hosts=a.gr%2Cb.gr&country_in=GR&mode=logonly");
-  assert.equal(M.excludeEntryURL({ type: "host", value: "a.gr", mode: "logonly" }, ""), "v1/waf/exclude/add?type=host&value=a.gr");
+  assert.equal(M.excludeEntryURL({ type: "host", value: "a.gr", mode: "logonly" }, ""), "v1/waf/exclude/add?type=host&value=a.gr&mode=off");
   assert.equal(M.siteModeChoices(row).length, 5);
   assert.deepEqual(M.siteModeChoices({ type: "host", value: "a.gr" }).map((m) => m.key), ["", "logonly"]);
   assert.deepEqual(M.siteModeChoices({ ...row, by: "scoped" }), []);

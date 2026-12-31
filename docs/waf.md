@@ -2757,8 +2757,9 @@ cfm webtop waf exclude add shop.gr --rule 612 --mode challenge           # or ch
 cfm webtop waf exclude add shop.gr --rule 701 --mode off                 # an exclude again
 ```
 
-An add on an entry that is there changes its mode and nothing else (its expiry stays, unless the add has one); on the page (Exceptions) the
-same is a choice in the entry's own row. `remove` needs no mode, and the rule does again what it does everywhere.
+An add with `--mode` on an entry that is there changes its mode and nothing else (its expiry stays, unless the add has one); on the page (Exceptions) the
+same is a choice in the entry's own row. An add without a mode (the vhost controls' WAF switch, for one) is refused where an entry
+has one: that switch shows "Only logs". `remove` needs no mode, and the rule does again what it does everywhere.
 
 | Mode | On that site |
 |---|---|
@@ -2779,10 +2780,10 @@ change it back.
 all rules says nothing of a rule that is named, unless it alone is on the path. The whole WAF off is before everything. A site owner's exclude
 of a rule on their site therefore wins over an operator's `block` there.
 
-**To make a rule do more, set it on the host.** One on a path counts only where the path is as the client sent it (as an exclude does): fine for letting go, but
-whoever writes the address another way meets the rule as it is everywhere.
+**To make a rule do more, set it on the host.** An entry on a path is for letting go.
 
-**Rules that look at each other:** set for 329 it is for 333 too (the same, with a login's cookie), unless 333 is named itself. 511 at `logonly` leaves WordPress's own pingbacks
+**Rules that look at each other:** set for 329 it is for 333 too (the same, with a login's cookie), unless 333 is named itself, and set for 604 for 613. With 420 at `logonly`, 614 lets a body go that only 420 would refuse, as with an exclude; and
+where 530 only logs, 531 is not asked about the same request. 511 at `logonly` leaves WordPress's own pingbacks
 to 512, which counts them and bans, as an exclude of 511 does: set both. Of 312 to 317 the first that matches is the one that is reported: set them together (`--rule 312-317`).
 
 **What it does not do:** switch on a rule that the rules file (or this node's `cfm_waf_config.lua`) has `disabled`; make a tag that a rule only

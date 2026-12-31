@@ -114,7 +114,7 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 	var rules []string           // collected raw specifiers; sent verbatim to API for parsing
 	var scopes []string          // waf / challenge: host(s) to scope the entry to
 	var countries, asns []string // waf: for these clients only
-	mode := ""                   // waf: what the rules do there; "" = an exclude
+	mode, moded := "", false     // waf: what the rules do there; "" = an exclude
 	for i := 2; i < len(args); i++ {
 		switch {
 		case args[i] == "--type" && i+1 < len(args):
@@ -147,7 +147,7 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 			if err != nil || strings.TrimSpace(v) == "" {
 				return fmt.Errorf("--mode %q: off, logonly, challenge, challenge_click or block", v)
 			}
-			mode = m
+			mode, moded = m, true
 		case prefix == "waf" && args[i] == "--asn" && i+1 < len(args):
 			asns = append(asns, args[i+1])
 			i++
@@ -214,6 +214,8 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 		// likewise: an older daemon would switch the rules off
 		q.Set("type", modeExcludePrefix+q.Get("type"))
 		q.Set("mode", mode)
+	} else if moded && endpoint == "add" {
+		q.Set("mode", "off") // it may change an entry that has a mode
 	}
 	u := fmt.Sprintf("%s/api/v1/%s/%s/%s?%s",
 		strings.TrimRight(baseURL, "/"), prefix, resource, endpoint, q.Encode())

@@ -65,6 +65,9 @@ type excludeOpts struct {
 	CountryIn    []string
 	ASNIn        []uint32
 	Mode         string
+	// Change: the add says what the rules do (mode=, also "off"), so it may
+	// change an entry that has another mode.
+	Change bool
 }
 
 type excludeStore struct {
@@ -316,7 +319,9 @@ func (s *excludeStore) AddWithRuleIDs(t, v string, scope map[string]struct{}, ru
 // for another 24 h" works without a remove. A permanent entry is never turned
 // into an expiring one, nor the reverse, by an add. The operator's add with
 // another mode changes the mode of the operator's entry that is there, and only
-// that: it keeps its age, and its expiry unless the add brings one.
+// that: it keeps its age, and its expiry unless the add brings one. Only an add
+// that names a mode does (Change): a plain one, as the vhost controls' switch sends,
+// is refused, or it would drop what the operator set there without a word.
 func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs []int, opt excludeOpts) bool {
 	t, v, ok := s.normalize(t, v)
 	if !ok {
@@ -338,7 +343,7 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 		return false
 	}
 	changed := false
-	if s.waf && s.modeEndProblem(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, CountryIn: countries, ASNIn: asns, Mode: opt.Mode, ExpiresUnix: opt.ExpiresUnix}) != nil {
+	if s.waf && s.modeProblem(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, By: opt.By, CountryIn: countries, ASNIn: asns, Mode: opt.Mode, ExpiresUnix: opt.ExpiresUnix}, opt.Change) != nil {
 		return false
 	}
 	s.mu.Lock()
@@ -352,8 +357,8 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 		return false
 	}
 	if old, exists := s.entries[k]; exists && !old.expired(now.Unix()) {
-		renew := old.ExpiresUnix > 0 && opt.ExpiresUnix > 0 && old.By == opt.By && old.KeepCritical == opt.KeepCritical
-		if !renew && (old.Mode == opt.Mode || old.By != opt.By) {
+		renew := old.Mode == opt.Mode && old.ExpiresUnix > 0 && opt.ExpiresUnix > 0 && old.By == opt.By && old.KeepCritical == opt.KeepCritical
+		if !renew && (old.Mode == opt.Mode || old.By != opt.By || !opt.Change) {
 			changed = s.unsaved != nil // asked again because it could not be saved: this tries it
 			return changed
 		}
@@ -615,19 +620,24 @@ func (s *excludeStore) Get(t, v string, scope map[string]struct{}, ruleIDs []int
 	return e, true
 }
 
-// modeEndProblem: this add would change the mode of an entry without an end, and give
-// it one. When it ends the entry is gone, and with it what it was before.
-func (s *excludeStore) modeEndProblem(e excludeEntry) error {
-	if e.ExpiresUnix <= 0 {
-		return nil
-	}
+// modeProblem says why this add cannot change the mode of the entry that is there. It
+// would have to name one; and an entry without an end gets none with it: when it ends the
+// entry is gone, and with it what it was before.
+func (s *excludeStore) modeProblem(e excludeEntry, change bool) error {
 	if e.Type == "host" {
 		e.ScopeHosts = scopeHostsForValue(e.Value, e.ScopeHosts)
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	old, there := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]
-	if there && old.Mode != e.Mode && old.ExpiresUnix == 0 {
+	switch {
+	case !there || old.Mode == e.Mode || old.expired(time.Now().Unix()):
+		return nil
+	case e.By != "" || old.By != "":
+		return errSiteModeAdmin
+	case !change:
+		return fmt.Errorf("the rules are set to %q there already, not switched off: change or remove that entry (Exceptions; --mode off)", old.Mode)
+	case old.ExpiresUnix == 0 && e.ExpiresUnix > 0:
 		return errors.New("this entry is there already and does not expire: at the end of the time given it would be gone, not as it was. Change its mode without a time, and change it back")
 	}
 	return nil

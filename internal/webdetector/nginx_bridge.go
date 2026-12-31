@@ -2855,7 +2855,8 @@ func (b *NginxBridge) challengePageExemptClient(ip, host, ua, next string, now t
 	// challenge, a client policy or a CHALLENGE feed (LIST_CHALLENGE) holds is
 	// challenged at next again, so sending it there bounced it between the two
 	// until the page's redirect breaker stepped in.
-	if b.ChalExcludeHot == nil || ipAction == "challenge" || GeoPolicyActionForIP(ip) != "" ||
+	_, siteChallenge := siteModeNotes.get(challengeV2MarkKey(ip, host), now) // it leaves no decision on the address
+	if b.ChalExcludeHot == nil || ipAction == "challenge" || siteChallenge || GeoPolicyActionForIP(ip) != "" ||
 		proxyipfilter.CheckChallenge(ip).Enforce {
 		return "", false
 	}

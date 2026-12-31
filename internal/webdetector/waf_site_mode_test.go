@@ -24,7 +24,7 @@ func TestSiteMode_WhatCounts(t *testing.T) {
 	}
 	add := func(typ, v string, scope map[string]struct{}, ids []int, mode string) {
 		t.Helper()
-		if !s.AddEntry(typ, v, scope, ids, excludeOpts{Mode: mode}) {
+		if !s.AddEntry(typ, v, scope, ids, excludeOpts{Mode: mode, Change: true}) {
 			t.Fatalf("refused %s %s %v %q", typ, v, ids, mode)
 		}
 	}
@@ -74,13 +74,16 @@ func TestSiteMode_WhatCounts(t *testing.T) {
 	s.AddEntry("host", "end.gr", nil, []int{402}, excludeOpts{ExpiresUnix: 4_000_000_000})
 	was := get()
 	add("host", "end.gr", nil, []int{402}, "logonly")
+	if s.AddEntry("host", "end.gr", nil, []int{402}, excludeOpts{}) || get().Mode != "logonly" {
+		t.Error("a plain add dropped the mode")
+	}
 	if e := get(); e.Mode != "logonly" || e.ExpiresUnix != was.ExpiresUnix || !e.CreatedAt.Equal(was.CreatedAt) {
 		t.Errorf("changed to %+v, was %+v", e, was)
 	}
-	if s.AddEntry("host", "b.gr", nil, nil, excludeOpts{Mode: "logonly", ExpiresUnix: 4_000_000_000}) {
+	if s.AddEntry("host", "b.gr", nil, nil, excludeOpts{Mode: "logonly", Change: true, ExpiresUnix: 4_000_000_000}) {
 		t.Error("an entry without an end got one with its new mode: at the end it would be gone")
 	}
-	if !s.AddEntry("host", "end.gr", nil, []int{402}, excludeOpts{ExpiresUnix: 4_100_000_000}) || get().ExpiresUnix != 4_100_000_000 || get().Mode != "" {
+	if !s.AddEntry("host", "end.gr", nil, []int{402}, excludeOpts{ExpiresUnix: 4_100_000_000, Change: true}) || get().ExpiresUnix != 4_100_000_000 || get().Mode != "" {
 		t.Errorf("a change with an end of its own: %+v", get())
 	}
 	if !s.RemoveWithRuleIDs("host", "a.gr", nil, []int{333}) {
@@ -204,6 +207,11 @@ func TestSiteModeAPI(t *testing.T) {
 	if b := add("type=mode-host&value=t1.gr&rule_ids=701&mode=logonly&ttl=24h", 400); !strings.Contains(b, "does not expire") {
 		t.Errorf("why not: %s", b)
 	}
+	if b := add("type=host&value=t1.gr&rule_ids=701", 400); !strings.Contains(b, "block") {
+		t.Errorf("a plain add over it: %s", b)
+	}
+	add("type=host&value=t1.gr&rule_ids=701&mode=off", 200)
+	add("type=mode-host&value=t1.gr&rule_ids=701&mode=block", 200)
 	// a site's owner neither writes, sees nor takes it back
 	for _, q := range []string{"type=mode-host&value=t1.gr&rule_ids=701&mode=logonly&ttl=24h", "type=host&value=t1.gr&rule_ids=701&mode=logonly&ttl=24h", "type=mode-host&value=t1.gr"} {
 		call(e.handleWAFExcludeAdd, scopedReq("POST", base+"add?"+q, "t1.gr"), 403)
@@ -214,6 +222,9 @@ func TestSiteModeAPI(t *testing.T) {
 	}
 	add("type=mode-host&value=t1.gr&rule_ids=402&mode=block&scope_hosts=t1.gr", 200)
 	call(e.handleWAFExcludeRemove, scopedReq("POST", base+"remove?type=host&value=t1.gr&rule_ids=402", "t1.gr"), 403)
+	if b := call(e.handleWAFExcludeAdd, scopedReq("POST", base+"add?type=host&value=t1.gr&rule_ids=402&ttl=24h", "t1.gr"), 403); strings.Contains(b, "block") {
+		t.Errorf("a site's owner is told the mode: %s", b)
+	}
 	if l := e.WAFExcludeList(); len(l) != 2 {
 		t.Fatalf("%+v", l)
 	}
@@ -245,7 +256,7 @@ func TestSiteModeCLI(t *testing.T) {
 		p + "add?mode=challenge_v2&rule_ids=701&type=mode-host&value=a.gr",
 		p + "add?mode=logonly&type=mode-path&value=%2Fx",
 		p + "add?country_in=GR&mode=block&rule_ids=701&type=mode-client-host&value=a.gr",
-		p + "add?rule_ids=701&type=host&value=a.gr",
+		p + "add?mode=off&rule_ids=701&type=host&value=a.gr",
 		p + "remove?rule_ids=701&type=host&value=a.gr",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -326,5 +337,27 @@ func TestSiteMode_AHit(t *testing.T) {
 	}
 	if len(evs) != 3 || !evs[0].SiteOnly || evs[1].SiteOnly || evs[2].SiteOnly {
 		t.Errorf("events %+v", evs)
+	}
+}
+
+func TestSiteMode_VhostRow(t *testing.T) {
+	e := newTenantWAFEngine(t)
+	e.wafExcludes.AddEntry("host", "logs.gr", nil, nil, excludeOpts{Mode: "logonly"})
+	e.wafExcludes.AddEntry("path", "/x", nil, nil, excludeOpts{Mode: "logonly"})
+	for _, c := range []struct {
+		r    *http.Request
+		want bool
+	}{
+		{adminReq("GET", "/api/v1/webdet/vhosts"), true},
+		{scopedReq("GET", "/api/v1/webdet/vhosts", "logs.gr"), false},
+	} {
+		w := httptest.NewRecorder()
+		e.handleWebdetVhosts(w, c.r)
+		if b := w.Body.String(); strings.Contains(b, "waf_only_logs") != c.want || strings.Contains(b, `"waf_enabled":false`) {
+			t.Errorf("want %v: %s", c.want, b)
+		}
+	}
+	if row := e.vhostControlRow(e.vhostControlInputs(), "other.gr"); row.WAFOnlyLogs {
+		t.Error("a path's entry is not the host's")
 	}
 }

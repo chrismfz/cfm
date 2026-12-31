@@ -429,11 +429,11 @@ function _M.site_modes(hits, headline_id)
   return out
 end
 
--- A block by rule id only because the site says so: cfm.lua refuses, and nothing that counts refusals hears of it.
-function _M.site_only(action, id, hits)
-  if action ~= "block" or type(hits) ~= "table" then return false end
-  for _, h in ipairs(hits) do
-    if h.waf_rule_id == id then return h.was ~= nil and h.was ~= "block" end
+-- The headline does what it does only because the site says so (waf_site_mode.go siteModeOwn): cfm.lua answers this
+-- request, nothing that counts refusals hears of it, and no push of another site's waits for it.
+function _M.site_own(action, id, hits)
+  for _, h in ipairs(type(hits) == "table" and hits or {}) do
+    if h.waf_rule_id == id then return h.was ~= nil and h.was ~= action end
   end
   return false
 end
@@ -462,7 +462,7 @@ function _M.test_verdict(hit, headline_id, action, hits)
   return table.concat(out, ",")
 end
 
-function _M.should_push(shdict, ip, reason, action, rule_id)
+function _M.should_push(shdict, ip, reason, action, rule_id, site_own)
   if not shdict or not ip or ip == "" then return true end
   -- Dedup on (ip, reason FAMILY, action tier).
   --   * FAMILY (the part before the first ":", the same identity
@@ -514,6 +514,8 @@ function _M.should_push(shdict, ip, reason, action, rule_id)
   if action == "block" and rid and rid > 0 then
     key_reason = key_reason .. "#" .. rid
   end
+  -- What a rule does for one site only leaves no decision and no ban: its push must not stand for one that does.
+  if site_own then key_reason = key_reason .. "#site" end
   local k  = "wafpush|" .. key_reason .. "|" .. (action or "na") .. "|" .. ip
   local win = (action == "logonly" and PUSH_COOLDOWN_FAMILY[fam]) or CFG.push_cooldown_sec
   local ok = shdict:add(k, 1, win)

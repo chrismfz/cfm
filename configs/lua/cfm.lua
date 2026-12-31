@@ -1778,7 +1778,8 @@ if waf_runs then
         -- cooldown: a test run wants every hit in cfm.waf.log (the daemon
         -- keeps no state for it and logs it "test":true).
         if waf.should_push and ((_bridge_cfg.waf_test_ips or {})[ip]
-                                or waf.should_push(SH, ip, reason, waf_action, waf_rule_id)) then
+                                or waf.should_push(SH, ip, reason, waf_action, waf_rule_id,
+                                                       waf.site_own and waf.site_own(waf_action, waf_rule_id, waf_hits))) then
           -- Forensic fields (UA / Referer / Content-Type) are always
           -- attached. The single cfm.waf.log now emits one JSON record
           -- per trigger carrying everything Go knows: timestamp, action,
@@ -1936,7 +1937,7 @@ if waf_runs then
       elseif waf_action == "block" then
         ngx.header["X-CFM-Action"] = converted_from_challenge and "block_pc" or "block"
         ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
-        if waf.site_only and waf.site_only(waf_action, waf_rule_id, waf_hits) then
+        if waf.site_own and waf.site_own(waf_action, waf_rule_id, waf_hits) then
           -- The operator set this rule to refuse on this site: like a traffic
           -- rule's block, its 403s count for no ban (rule_block_403.go).
           ngx.var.cfm_upstream = "cfm_block_rule"

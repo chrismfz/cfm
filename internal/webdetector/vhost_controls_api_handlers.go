@@ -19,6 +19,9 @@ type webdetVhostControlRow struct {
 	HTTP3Toggleable         bool   `json:"http3_toggleable"`
 	ChallengeMatchedExclude string `json:"challenge_matched_exclude,omitempty"`
 	WAFMatchedExclude       string `json:"waf_matched_exclude,omitempty"`
+	// WAFOnlyLogs: on the whole host the WAF looks and stops nobody
+	// (waf_site_mode.go). For the operator only.
+	WAFOnlyLogs bool `json:"waf_only_logs,omitempty"`
 	HTTP3MatchedOptIn       string `json:"http3_matched_optin,omitempty"`
 
 	// Under-Attack Mode operator override (I1b). UnderAttack is the vhost's
@@ -84,6 +87,7 @@ func (e *Engine) handleWebdetVhosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	admin := IsAdminRequest(r)
 	filter := parseVhostFilterWithAliases(r)
 	hosts := e.collectKnownVhosts()
 	in := e.vhostControlInputs()
@@ -121,7 +125,9 @@ func (e *Engine) handleWebdetVhosts(w http.ResponseWriter, r *http.Request) {
 
 	rows := make([]webdetVhostControlRow, 0, len(list))
 	for _, host := range list {
-		rows = append(rows, e.vhostControlRow(in, host))
+		row := e.vhostControlRow(in, host)
+		row.WAFOnlyLogs = row.WAFOnlyLogs && admin
+		rows = append(rows, row)
 	}
 
 	writeJSON(w, http.StatusOK, webdetVhostControlResponse{Rows: rows})
@@ -193,6 +199,7 @@ func (e *Engine) vhostControlRow(in vhostControlInputs, host string) webdetVhost
 		wafValue = wafEntry.Value
 		wafExact = wafEntry.Value == normalizeControlHost(host)
 	}
+	_, siteModes, _ := e.wafExcludes.MatchWAFModes(normalizeControlHost(host), "/", "", 0)
 	// HTTP/3 does NOT use the exclude matcher: its suffix expansion (treat
 	// "cdn.example.com" as matching every "*.cdn.example.com") would lie
 	// about the runtime behaviour — cfm-edge matches only exact
@@ -225,6 +232,7 @@ func (e *Engine) vhostControlRow(in vhostControlInputs, host string) webdetVhost
 		HTTP3Toggleable:         !http3Matched || http3Exact,
 		ChallengeMatchedExclude: challengeValue,
 		WAFMatchedExclude:       wafValue,
+		WAFOnlyLogs:             !wafMatched && siteModes[0] == "logonly",
 		HTTP3MatchedOptIn:       http3Pattern,
 		ClamEnabled:             clamEnabled,
 		ClamToggleable:          in.clamGlobal, // every clam override is exact

@@ -157,7 +157,7 @@ export function excludeEntryURL(row, mode) {
   if (list(row.rule_ids)) q += `&rule_ids=${encodeURIComponent(list(row.rule_ids))}`;
   if (list(row.scope_hosts)) q += `&scope_hosts=${encodeURIComponent(list(row.scope_hosts))}`;
   q += excludeClientQuery(row.country_in, row.asn_in);
-  return q + (mode ? `&mode=${encodeURIComponent(mode)}` : "");
+  return `${q}&mode=${encodeURIComponent(mode || "off")}`;
 }
 
 // siteModeWould says of a logged hit what its rule would have done if the site had not

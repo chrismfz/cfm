@@ -78,6 +78,9 @@ func siteModeProblem(e excludeEntry) error {
 	return nil
 }
 
+// errSiteModeAdmin answers a site owner where the operator set what a rule does.
+var errSiteModeAdmin = errors.New("only the administrator sets what a WAF rule does on a site")
+
 // readSiteMode reads mode= of a WAF exclude write and takes the mode- prefix off its
 // type. The two come together, or a daemon without them would have understood
 // something else. On a remove the prefix alone will do: an entry is found by what it
