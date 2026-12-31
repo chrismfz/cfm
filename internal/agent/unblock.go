@@ -10,6 +10,7 @@ import (
 	"cfm/internal/firewall"
 	"cfm/internal/locate"
 	"cfm/internal/logging"
+	"cfm/internal/proxyipfilter"
 	"cfm/internal/unblock"
 )
 
@@ -52,6 +53,10 @@ func (c *APIClient) processUnblockPart(ctx context.Context, be firewall.Backend,
 		ttl := 4 * time.Hour  // covers max feed sync interval
 		whiteTTL := time.Hour // imunify grace window, mirrors cfm-web's 1h greylist
 		start := time.Now()
+		// Not banned again for what it was banned for, before the bans go. The
+		// allow below is only for an address a feed lists: a lenient (GR/CY)
+		// ban never reaches one.
+		proxyipfilter.GraceUnblocked(ips...)
 		results = unblock.DoMany(ctx, ips, unblock.Options{
 			BE:              be,
 			ConfigDir:       cfgDir,
@@ -63,7 +68,7 @@ func (c *APIClient) processUnblockPart(ctx context.Context, be firewall.Backend,
 			ImunifyWhiteTTL: &whiteTTL,
 			WAF:             unblock.WAFCleanerHook(), // clear edge Lua WAF planes too (nil in DNAT mode)
 		})
-		logging.LogfAPI("[unblock] unblocked %d IPs in %s (%s)", len(ips), time.Since(start).Round(time.Millisecond), part)
+		logging.LogfAPI("[unblock] unblocked %d IPs in %s (%s), no automatic ban for %s", len(ips), time.Since(start).Round(time.Millisecond), part, proxyipfilter.UnblockGrace)
 	}
 
 	for _, it := range reqs {

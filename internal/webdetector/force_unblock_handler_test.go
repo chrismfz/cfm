@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"cfm/internal/proxyipfilter"
 	"cfm/internal/unblock"
 )
 
@@ -52,8 +53,13 @@ func TestForceUnblockIP_NoBridge(t *testing.T) {
 	// edge mode is off in the test config, so e.nginxBridge is nil: the
 	// handler must succeed with an empty (nothing-to-clear) result rather than
 	// panic or error.
+	proxyipfilter.ResetForTest()
+	t.Cleanup(proxyipfilter.ResetForTest)
 	_, mux := newTestEngineForce(t)
 	rr := uaDo(mux, adminCtx(), http.MethodPost, "/api/v1/webdet/force-unblock-ip?ip=1.2.3.4", nil)
+	if proxyipfilter.NoBan("1.2.3.4") == nil {
+		t.Error("`cfm unblock` gives no unblock grace")
+	}
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d, want 200; body=%s", rr.Code, rr.Body.String())
 	}

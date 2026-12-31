@@ -63,6 +63,8 @@ type source struct {
 	challenge bool
 	// noban: a source of the ignore list (noban.go), neither a block nor an allow source.
 	noban bool
+	// grace: the noban source is the unblock grace, which guards no /64 (NoBanOverlaps).
+	grace bool
 	t     table
 }
 
@@ -621,6 +623,9 @@ func ResetForTest() {
 	ignoreMu.Lock()
 	ignoreLines = nil
 	ignoreMu.Unlock()
+	graceMu.Lock()
+	graces = map[string]time.Time{}
+	graceMu.Unlock()
 	logSeen.Range(func(k, _ any) bool { logSeen.Delete(k); return true })
 	nLogKeys.Store(0)
 	modeFeed.Store(DefaultModeFeed)

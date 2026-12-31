@@ -39,6 +39,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `edge_health` says so. A URL, or letters that are not ASCII, are refused as a site's name; they never matched.
 
 ### Fixed
+- **An unblocked client is not banned again for 65 minutes.** An unblock lifted the ban and left the node's detectors free to ban the client again: a customer on earth
+  whose mail program still had the old password was out again 3 minutes after the unblock. Only an address on a `BLOCK` feed got a timed allow, and a GR/CY client's soft ban
+  never reaches one. Every unblock (unblock.myip.gr, cfm-web, the API, `cfm unblock`) now puts the client on the ignore list for that long: no port is opened, and the WAF,
+  manual bans and the block feeds still apply. `ip_locate` shows it as `no_ban: unblock grace` (`docs/ignore-list.md`).
 - **tbi bank's answer about a loan (`/tbi_status_update_<n>.php`) reaches the shop while the whole site is challenged.** It comes from a server, which
   can solve nothing, and was lost. The challenge leaves it out, as it does PayPal's and Stripe's; the WAF still reads it. **A node with a WAF exclude for this
   path needs it no longer**: rule 201 lets such an answer pass since 2026.12.04.

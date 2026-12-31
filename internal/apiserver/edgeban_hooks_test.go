@@ -15,6 +15,7 @@ import (
 
 	"cfm/internal/edgeban"
 	"cfm/internal/firewall"
+	"cfm/internal/proxyipfilter"
 	"cfm/internal/unblock"
 )
 
@@ -64,6 +65,8 @@ func TestManualBlockEndpointsFeedEdgeBan(t *testing.T) {
 
 // The API unblock lifts the edge ban.
 func TestUnblockEndpointLiftsEdgeBan(t *testing.T) {
+	proxyipfilter.ResetForTest()
+	t.Cleanup(proxyipfilter.ResetForTest)
 	s, held := installEdgeStore(t)
 	s.Add(net.ParseIP("192.0.2.10"), nil, "waf_security", false)
 	held("192.0.2.10")
@@ -88,6 +91,9 @@ func TestUnblockEndpointLiftsEdgeBan(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if ok, _ := s.Banned("192.0.2.10"); !ok {
+			if proxyipfilter.NoBan("192.0.2.10") == nil {
+				t.Error("API unblock gives no unblock grace")
+			}
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

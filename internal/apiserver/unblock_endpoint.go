@@ -25,6 +25,7 @@ import (
 	"cfm/internal/firewall"
 	"cfm/internal/locate"
 	"cfm/internal/logging"
+	"cfm/internal/proxyipfilter"
 	"cfm/internal/ttlban"
 	"cfm/internal/unblock"
 )
@@ -35,8 +36,9 @@ var unblockDo = unblock.Do
 //
 // Manual IP unblock is admin-only: it removes the IP from every blocking plane
 // (nft, cfm.deny, fail2ban, imunify360, edge Lua WAF), allows it in
-// nft for 24h when a feed lists it and gives it a 1h imunify360 white grace
-// entry (unblock.DoMany says when not). That is a host-wide state change with
+// nft for 24h when a feed lists it, gives it a 1h imunify360 white grace
+// entry (unblock.DoMany says when not) and puts it on the ignore list for
+// proxyipfilter.UnblockGrace. That is a host-wide state change with
 // no per-vhost meaning, so a scoped (cPanel/DA) token must
 // never reach it — otherwise a tenant could unblock and whitelist any IP on
 // the box. Guard it like /api/v1/firewall/block and the other global routes
@@ -167,6 +169,7 @@ func makeUnblockHandler(be firewall.Backend, cfgDir string) http.HandlerFunc {
 					wb = true
 				}
 			}
+			proxyipfilter.GraceUnblocked(ip) // before the ban goes
 			rs := time.Now()
 			logging.LogfAPI("[unblock.exec] engine=%s backend_type=%s batch_size=%d method=RemoveBlock ip=%s", engine, backendType, 1, ip.String())
 			_ = be.RemoveBlock(ip) // idempotent

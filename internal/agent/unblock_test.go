@@ -12,20 +12,34 @@ import (
 	"testing"
 
 	"cfm/internal/firewall"
+	"cfm/internal/proxyipfilter"
 )
 
 // unblockBackend records the backend calls an agent unblock makes.
 type unblockBackend struct {
 	firewall.Backend
+	ungraced   atomic.Int32 // removals of an address with no unblock grace yet
 	ensureBase atomic.Int32
 	removed    atomic.Int32
 	batches    atomic.Int32
 	batchIPs   atomic.Int32
 }
 
-func (b *unblockBackend) EnsureBase() error        { b.ensureBase.Add(1); return nil }
-func (b *unblockBackend) RemoveBlock(net.IP) error { b.removed.Add(1); return nil }
+func (b *unblockBackend) EnsureBase() error { b.ensureBase.Add(1); return nil }
+func (b *unblockBackend) RemoveBlock(ip net.IP) error {
+	b.removed.Add(1)
+	b.noteGrace(ip)
+	return nil
+}
+func (b *unblockBackend) noteGrace(ips ...net.IP) {
+	for _, ip := range ips {
+		if proxyipfilter.NoBan(ip.String()) == nil {
+			b.ungraced.Add(1)
+		}
+	}
+}
 func (b *unblockBackend) RemoveBlockBatch(ips []net.IP) error {
+	b.noteGrace(ips...)
 	b.batches.Add(1)
 	b.batchIPs.Add(int32(len(ips)))
 	return nil
@@ -132,5 +146,27 @@ func TestFormatSourceTimes(t *testing.T) {
 	}
 	if got := formatSourceTimes(nil); got != "" {
 		t.Errorf("no times: %q", got)
+	}
+}
+
+// Every address cfm-web asks to unblock is on the ignore list before its ban
+// goes, whether a feed lists it or not: a lenient (GR/CY) ban reaches no feed,
+// and dovecot_auth banned such a customer again 3 minutes after the unblock.
+func TestProcessUnblocks_Grace(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	proxyipfilter.ResetForTest()
+	t.Cleanup(proxyipfilter.ResetForTest)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer srv.Close()
+	api := &APIClient{BaseURL: srv.URL, Token: "t", HTTP: srv.Client()}
+
+	be := &unblockBackend{}
+	api.ProcessUnblocks(context.Background(), be, t.TempDir(), []PendingUnblock{{ID: 1, IP: "198.51.100.1"}}, nil)
+	api.ProcessUnblocks(context.Background(), be, t.TempDir(), []PendingUnblock{{ID: 2, IP: "198.51.100.2"}, {ID: 3, IP: "198.51.100.3"}, {ID: 4, IP: "x"}}, nil)
+	if n := be.ungraced.Load(); n != 0 {
+		t.Errorf("%d addresses unblocked with no grace in force", n)
+	}
+	if proxyipfilter.NoBan("198.51.100.3") == nil || proxyipfilter.NoBan("198.51.100.4") != nil {
+		t.Error("the grace does not cover just the unblocked addresses")
 	}
 }

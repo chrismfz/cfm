@@ -3,10 +3,13 @@ package firewall
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"sync"
 	"testing"
 	"time"
+
+	"cfm/internal/proxyipfilter"
 )
 
 // CountKey groups an IPv6 client on its /64 only where a ban could take the
@@ -253,5 +256,21 @@ func TestCountKeyRefreshesAtTheCountTTL(t *testing.T) {
 	}
 	if n := f.readsOf("self_v6"); n != 2 {
 		t.Fatalf("a ban after guardCacheTTL: %d reads, want 2", n)
+	}
+}
+
+// An unblocked IPv6 client keeps counting as its /64: the unblock grace spares
+// it from bans, not from rate limits, and no address of its /64 is banned.
+func TestCountKeyDuringTheUnblockGrace(t *testing.T) {
+	proxyipfilter.ResetForTest()
+	t.Cleanup(proxyipfilter.ResetForTest)
+	ResetCountKeyCache()
+	t.Cleanup(ResetCountKeyCache)
+	proxyipfilter.GraceUnblocked(net.ParseIP("2001:db8:77:1::7"))
+	if got := CountKey("2001:db8:77:1::8"); got != "2001:db8:77:1::/64" {
+		t.Errorf("CountKey = %s, want the /64", got)
+	}
+	if noBanErr(net.ParseIP("2001:db8:77:1::8")) == nil {
+		t.Error("a neighbour's ban could take the graced /64")
 	}
 }
