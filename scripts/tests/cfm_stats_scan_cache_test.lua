@@ -64,6 +64,17 @@ do
   check(r.capacity_bytes == CAP and r.free_bytes == 1000, "capacity/free reported")
 end
 
+-- ── the dashboard asks for these counts by these names ───────────────────────
+do
+  local js = assert(io.open("internal/webui/static/assets/dashboard.js")):read("*a")
+  local counts, n = decisions_stats(dict).key_breakdown, 0
+  for name in js:gmatch("%f[%w]bk%.([%w_]+)") do
+    n = n + 1
+    check(counts[name] ~= nil, "dashboard.js asks for " .. name .. ", which the edge does not give")
+  end
+  check(n >= 4, "dashboard.js: " .. n .. " counts")
+end
+
 -- ── second call within TTL: scan NOT repeated, but capacity is FRESH ─────────
 do
   free_val = 2000   -- capacity changed since the first call

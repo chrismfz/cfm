@@ -28,9 +28,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   under names that the edge does not have, and showed `-`. Its box with the WAF excludes is gone: the edge's Lua has no list since 2026.12.31
   (`cfm webtop waf exclude list`, and Excludes in cfm-admin).
 
+- **A form sent to an address with Greek (or any encoded) letters gets there after a challenge.** The edge keeps a challenged form and sends it on when
+  the visitor has passed; it encoded such an address twice, and the site answered that there is no such page.
+
 ### Security
 - **A WAF exclude for a path counts only for a request whose path is as the client sent it** (cfm-edge decides; **needs the next cfm-edge release**). For
-  any other the rules run.
+  any other, one with a doubled slash among them, the rules run.
 
 ### Removed
 - What nothing asks for since 2026.12.31: the bridge's `/nginx/waf/excludes`, and a key that the panel ports set and nothing read.

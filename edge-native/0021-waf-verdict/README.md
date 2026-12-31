@@ -55,7 +55,7 @@ Kept: every hit, its action, time, reason and order, the headline, what is logge
 
 ## Rollback
 
-**First choice: install the previous CFM package.** It runs on this cfm-edge: its `check()` decides, compared with the judge.
+**First choice: install the previous CFM package.** It runs with the cfm-edge of its own day: a cfm-edge of after 2026-12-31 has no judge to compare its `check()` with, and does not tell it that an upload is WordPress's own (415).
 
 To put it back in a release:
 

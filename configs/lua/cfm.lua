@@ -669,7 +669,7 @@ local function store_post_resume(ip, host, uri, method)
   if not body or #body == 0 or #body > CFG.post_resume_max_len then return nil, "body_size" end
   local token = build_resume_token()
   local value = cjson.encode({
-    ip = ip, host = host, uri = uri, method = "POST",
+    ip = ip, host = host, uri = uri, path = ngx.var.uri, method = "POST",
     ctype = ctype, body_b64 = ngx.encode_base64(body), ts = ngx.time(),
   })
   if #body <= CFG.post_resume_small_len then
@@ -764,8 +764,12 @@ local function try_apply_post_resume(ip, host)
   ngx.req.set_body_data(body)
   local target_uri = obj.uri or "/"
   local qidx = target_uri:find("?", 1, true)
+  -- The path is the one nginx read from the POST, not the one that was sent: set_uri takes it decoded, and nginx encodes
+  -- it for the origin. Given as sent, %CE%B1 reached the origin as %25CE%25B1, and the form a page that is not there
+  -- (2026-12-31). As a rule it is the carrier's own, and stays. (true: any byte, a Greek letter's too)
+  local path = obj.path or (qidx and target_uri:sub(1, qidx - 1) or target_uri)
+  if path ~= ngx.var.uri then ngx.req.set_uri(path, false, true) end
   if qidx then
-    ngx.req.set_uri(target_uri:sub(1, qidx - 1), false)
     ngx.req.set_uri_args(target_uri:sub(qidx + 1))
   else
     -- No query on the original POST: clear the carrier's (`cfm_rt=…`). An
@@ -773,7 +777,7 @@ local function try_apply_post_resume(ip, host)
     -- table expected"), and under fail_open that ended the access phase here,
     -- with the replayed POST sent on still carrying ?cfm_rt= (edge Lua sweep
     -- 2026-10-09; `/wp-admin/post.php` saves on rigel and orion).
-    ngx.req.set_uri(target_uri, false); ngx.req.set_uri_args({})
+    ngx.req.set_uri_args({})
   end
   ngx.ctx.cfm_resumed_post = true
   ngx.ctx.cfm_resumed_body = body -- for the native WAF, once
@@ -1188,8 +1192,7 @@ end
 -- strip therefore runs only when the raw path in $request_uri equals ngx.var.uri
 -- byte for byte (no '%', no '//', no dot segment): then the rebuilt URI is the
 -- one the client sent. A percent-encoded path keeps its cfm_nc, as before this
--- step — except on an applied POST resume, whose set_uri already holds the raw
--- stored path (the equality then passes) and has already made nginx rebuild
+-- step — except on an applied POST resume, which has already made nginx rebuild
 -- the upstream URI, so dropping the pair there changes only the query.
 -- $request_uri itself is never changed (the logs, the challenge redirect's
 -- next and the Site Cache keys keep cfm_nc: a busted URL is one extra,
@@ -1200,7 +1203,7 @@ local function strip_cdn_bust_arg()
   if not args or args == "" then return false end
   local raw = ngx.var.request_uri or ""
   local q = raw:find("?", 1, true)
-  if (q and raw:sub(1, q - 1) or raw) ~= ngx.var.uri then return false end
+  if (q and raw:sub(1, q - 1) or raw) ~= ngx.var.uri and not ngx.ctx.cfm_resumed_post then return false end
   local kept, removed, pos, n = {}, false, 1, #args
   while true do
     local amp = args:find("&", pos, true)
