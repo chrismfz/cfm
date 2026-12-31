@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 # check_origin_ka_config.sh — static regression gate for the origin-keepalive
-# 443 SNI-safety invariant (see docs/proxy-performance.md and
-# configs/lua/cfm_origin_ka.lua).
+# 443 SNI-safety invariant (see docs/proxy-performance.md).
 #
 # WHY THIS EXISTS
-# The Lua unit tests (scripts/tests/cfm_origin_ka_test.lua) prove the balancer
-# state machine but never read the edge config, so they cannot catch a config
-# refactor that silently re-enables 443 connection/TLS reuse — exactly the class
-# of bug behind the 2026-08 cross-SNI 421 incident (nginx-core's native upstream
+# A config refactor can silently re-enable 443 connection/TLS reuse — exactly the class
+# of bug behind the 2026-08 cross-SNI 421 incident (nginx's upstream
 # keepalive is ON by default since nginx 1.29.7 and is SNI-blind). This gate
 # asserts, purely by static inspection of the reference confs:
 #
 #   configs/cfm-edge.conf
-#     * both cfm_origin_http and cfm_origin_https upstreams carry `keepalive 0;`
-#       (disables the default-on, SNI-blind native pool; Lua owns the 80 pool).
+#     * cfm_origin_https is `cfm_origin 443;` with `keepalive 0;`, and nothing else;
+#     * cfm_origin_http is `cfm_origin 80;` with `keepalive 0;`, and nothing else: the sites of an address belong
+#       to different people, and nginx keeps connections by address ([decided 2026-12-31]).
 #   and
 #     * every HTTPS-origin location — a location INSIDE an `ssl` server block
 #       that proxies over HTTPS to the origin, i.e. `proxy_pass $cfm_pass` or
@@ -31,8 +29,7 @@
 #
 #   and (IPv6)
 #     * no `proxy_pass http(s)://$server_addr…` (must be $cfm_origin_addr), the
-#       $cfm_origin_addr map exists, and no balancer fallback hands a bare
-#       ngx.var.server_addr to set_current_peer.
+#       $cfm_origin_addr map exists.
 #
 # It does NOT replace the live two-vhost integration test (which needs the
 # deployed engine) — it just stops the trivial "someone deleted a line" regress.
@@ -44,48 +41,38 @@ EDG=configs/cfm-edge.conf
 fail=0
 err() { echo "❌ [origin-ka-config] $*" >&2; fail=1; }
 
-# upstream_state FILE NAME → prints "yes" / "no" / "absent":
-#   whether the brace-delimited `upstream <name> { ... }` block in FILE contains
-#   a `keepalive <n>;` directive line (matches keepalive with any value).
-upstream_keepalive_state() {
+# ── The two upstreams ────────────────────────────────────────────
+upstream_block() { # <file> <name>: its directives, one a line, without comments
   awk -v name="$2" '
-    !inb && $0 ~ ("^[[:space:]]*upstream[[:space:]]+" name "[[:space:]]*\\{") { inb=1; found_any=1 }
-    inb {
-      if ($0 ~ /^[[:space:]]*keepalive[[:space:]]+[0-9]+[[:space:]]*;/) hit=1
-      a=$0; o=gsub(/\{/,"",a); b=$0; c=gsub(/\}/,"",b); depth += o - c
-      if (depth <= 0) { print (hit?"yes":"no"); done=1; exit }
-    }
-    END { if (!found_any) print "absent"; else if (!done) print (hit?"yes":"no") }
-  ' "$1"
+    !inb && $0 ~ ("^[[:space:]]*upstream[[:space:]]+" name "[[:space:]]*\\{") { inb=1 }
+    inb { a=$0; sub(/#.*/, "", a); print a; t=a; o=gsub(/\{/,"",t); u=a; c=gsub(/\}/,"",u); d+=o-c; if (d<=0) exit }
+  ' "$1" | tr ';' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g'
 }
-
-# ── Both origin upstreams MUST disable the native pool ───────────
-for conf in "$EDG"; do
-for up in cfm_origin_http cfm_origin_https; do
-  st=$(upstream_keepalive_state "$conf" "$up")
-  case "$st" in
-    yes)     ;;  # has a keepalive directive — expected (keepalive 0)
-    no)      err "$conf: upstream '$up' has NO 'keepalive 0;' — nginx>=1.29.7 native pool (SNI-blind) stays ON; 443 reuse can return." ;;
-    absent)  err "$conf: upstream '$up' block not found — did the origin upstreams get renamed/removed?" ;;
-  esac
-done
-# Confirm the value is specifically 0, not some N (which would re-enable pooling).
-if ! grep -Eq '^[[:space:]]*keepalive[[:space:]]+0[[:space:]]*;' "$conf"; then
-  err "$conf: no 'keepalive 0;' directive found at all (expected one per origin upstream)."
-fi
-if grep -Eq '^[[:space:]]*keepalive[[:space:]]+[1-9][0-9]*[[:space:]]*;' "$conf"; then
-  # A non-zero keepalive anywhere in the origin upstreams would re-enable native pooling.
-  for up in cfm_origin_http cfm_origin_https; do
-    blk=$(awk -v name="$up" '
-      !inb && $0 ~ ("^[[:space:]]*upstream[[:space:]]+" name "[[:space:]]*\\{"){inb=1}
-      inb{print; a=$0;o=gsub(/\{/,"",a);b=$0;c=gsub(/\}/,"",b);depth+=o-c; if(depth<=0)exit}
-    ' "$conf")
-    if printf '%s\n' "$blk" | grep -Eq '^[[:space:]]*keepalive[[:space:]]+[1-9]'; then
-      err "$conf: upstream '$up' sets a NON-zero keepalive — that re-enables the SNI-blind native pool."
-    fi
-  done
-fi
-done
+# Exactly these directives, whatever their order: another balancer takes cfm_origin's place, a pool lends one site's connection to another,
+# and what an include brings is not seen here.
+is_block() { # <name> <directives, one a line>
+  local got want
+  want="$(LC_ALL=C sort <<<"$2")"
+  got="$(upstream_block "$EDG" "$1" | sed -E '1s/^upstream [^{]*\{ ?//' | grep -vxE '|\}' | LC_ALL=C sort || true)"
+  [ -n "$want" ] && [ "$got" = "$want" ] || err "$EDG: upstream $1 is not what this check knows (a change is made here too). It has: $(tr '\n' ';' <<<"$got")"
+}
+is_block cfm_origin_https $'server 0.0.0.1\ncfm_origin 443\nkeepalive 0'
+is_block cfm_origin_http $'server 0.0.0.1\ncfm_origin 80\nkeepalive 0'
+n="$(sed 's/#.*//' "$EDG" | grep -cE '(^|[[:space:];{])cfm_origin[[:space:]]' || true)"
+[ "$n" = 2 ] || err "$EDG: cfm_origin stands in $n places, not in the two upstreams alone"
+# Without this word in a server, cfm.lua and cfm-edge go round the upstreams, and nothing else would say so.
+said="$(awk '{ sub(/#.*/, "") } /^[[:space:]]*server[[:space:]]*\{/ { p="" } /^[[:space:]]*listen[[:space:]]+[0-9]+/ { p=$2; sub(/;.*/, "", p) }
+  /cfm_origin_conf/ { print p ($0 ~ /^        set \$cfm_origin_conf "1";[[:space:]]*$/ ? "" : " wrong") }' "$EDG" | paste -sd' ')"
+[ "$said" = "9080 9043" ] || err "$EDG: 'set \$cfm_origin_conf \"1\";' has to stand once in the server of 9080 and once in that of 9043; found: ${said:-nothing}"
+# HTTP/1.1 and no `Connection: close` (or a WebSocket's) where $cfm_pass is asked.
+dead="$(awk '
+  { sub(/#.*/, "") }
+  !loc && /^[[:space:]]*location[[:space:]].*\{/ { loc=1; body=""; at=NR; d=0 }
+  loc { body=body $0 "\n"; t=$0; o=gsub(/\{/,"",t); u=$0; c=gsub(/\}/,"",u); d+=o-c
+    if (d<=0) { n1=(body ~ /proxy_http_version[[:space:]]+1\.1[[:space:]]*;/); n2=(body ~ /proxy_set_header[[:space:]]+Connection[[:space:]]+(""|\$cfm_ws_connection)[[:space:]]*;/)
+      if (body ~ /proxy_pass[[:space:]]+\$cfm_pass/ && !(n1 && n2)) print at; loc=0 } }
+' "$EDG")"
+[ -z "$dead" ] || err "$EDG: location@line $(tr '\n' ' ' <<<"$dead"): proxy_http_version 1.1 and an empty Connection (or \$cfm_ws_connection) belong here"
 
 # ── Every HTTPS-origin location carries the full SNI-safe trio ────
 # A pure count/adjacency check has a blind spot: deleting BOTH the
@@ -103,6 +90,8 @@ done
 for f in "$EDG"; do
   # (a) location-aware completeness (the real regression guard).
   missing=$(awk '
+    { sub(/#.*/, "") }
+    /^[[:space:]]*location[[:space:]]/ && !/\{/ { print "location@line" NR ": its { is not on its line, this check cannot read it" }
     /^[[:space:]]*server[[:space:]]*\{/          { in_ssl=0 }                 # new server: reset
     /^[[:space:]]*listen[[:space:]].*[[:space:]]ssl([[:space:];]|$)/ { in_ssl=1 }  # ssl listener => HTTPS server
     !loc && /^[[:space:]]*location[[:space:]].*\{/ {
@@ -178,8 +167,7 @@ done
 #     to $cfm_origin_bind would send an IPv6 client's hop from ::1 to 127.0.0.1);
 #   * every balancer fallback brackets its peer on the line before
 #     set_current_peer(a, …), and none passes ngx.var.server_addr directly.
-# The Lua sides are tested by cfm_origin_ka_test.lua and
-# cfm_origin_pass_v6_test.lua. These checks are awk programs (no grep exit
+# The Lua side is tested by cfm_origin_pass_v6_test.lua. These checks are awk programs (no grep exit
 # codes to get wrong); awk failing to run fails the check under set -e.
 for f in "$EDG"; do
   v6err=$(awk '
@@ -268,4 +256,4 @@ if [ "$fail" -ne 0 ]; then
   echo "[origin-ka-config] FAILED — see errors above (invariant: 443 origin reuse blocked at every layer)." >&2
   exit 1
 fi
-echo "[origin-ka-config] OK: origin upstreams set keepalive 0 (cfm-edge.conf); every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."
+echo "[origin-ka-config] OK: no connection to the origin is kept, on 80 and on 443; every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."

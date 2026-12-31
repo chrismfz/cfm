@@ -43,7 +43,7 @@ func TestNativeKeepaliveTrap(t *testing.T) {
 }
 
 // TestEdgeHealthReport_WarmReuse421 drives the full correlation: OpenResty 1.31.1
-// (trap version) + ORIGIN_KEEPALIVE on + warm-reuse 421s ⇒ overall critical.
+// (trap version) + warm-reuse 421s ⇒ overall critical.
 func TestEdgeHealthReport_WarmReuse421(t *testing.T) {
 	restore := stubEdgeHealth(t)
 	defer restore()
@@ -58,17 +58,6 @@ func TestEdgeHealthReport_WarmReuse421(t *testing.T) {
 		fn(`t client=9.9.9.9 host=other.gr status=421 uct="0.045" up=cfm_apache pass=https://84.54.49.35:443`) // not warm
 		return "/usr/local/openresty/nginx/logs/access.log", 3, nil
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, fn func(string)) (string, int, error) {
-		fn(`... [cfm_origin_ka] HTTP(80) origin pooling active`)
-		fn(`... [cfm_origin_ka] origin port 443: per-request connection, never pooled ...`)
-		return "/usr/local/openresty/nginx/logs/error.log", 2, nil
-	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "cfm_bridge_config.lua")
-	if err := os.WriteFile(bridge, []byte("return {\n  origin_keepalive = true,\n}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	edgeHealthBridgeConfigPaths = []string{bridge}
 
 	rep := buildEdgeHealthReport(context.Background(), 1000)
 
@@ -77,9 +66,6 @@ func TestEdgeHealthReport_WarmReuse421(t *testing.T) {
 	}
 	if rep["native_keepalive_trap"] != true {
 		t.Errorf("native_keepalive_trap = %v, want true", rep["native_keepalive_trap"])
-	}
-	if rep["origin_keepalive_knob"] != "true" {
-		t.Errorf("origin_keepalive_knob = %v, want true", rep["origin_keepalive_knob"])
 	}
 	if rep["overall"] != "critical" {
 		t.Fatalf("overall = %v, want critical", rep["overall"])
@@ -95,7 +81,7 @@ func TestEdgeHealthReport_WarmReuse421(t *testing.T) {
 	}
 }
 
-// TestEdgeHealthReport_Clean: trap version but knob off and no 421s ⇒ overall ok.
+// TestEdgeHealthReport_Clean: trap version and no 421s ⇒ overall ok.
 func TestEdgeHealthReport_Clean(t *testing.T) {
 	restore := stubEdgeHealth(t)
 	defer restore()
@@ -106,20 +92,10 @@ func TestEdgeHealthReport_Clean(t *testing.T) {
 	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
 		return "/log/access.log", 5000, nil // no 421 lines emitted
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/error.log", 100, nil
-	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "cfm_bridge_config.lua")
-	_ = os.WriteFile(bridge, []byte("return { origin_keepalive = false }\n"), 0o600)
-	edgeHealthBridgeConfigPaths = []string{bridge}
 
 	rep := buildEdgeHealthReport(context.Background(), 1000)
 	if rep["overall"] != "ok" {
-		t.Fatalf("overall = %v, want ok (knob off, no 421s)", rep["overall"])
-	}
-	if rep["origin_keepalive_knob"] != "false" {
-		t.Errorf("knob = %v, want false", rep["origin_keepalive_knob"])
+		t.Fatalf("overall = %v, want ok (no 421s)", rep["overall"])
 	}
 }
 
@@ -132,19 +108,12 @@ func TestEdgeHealthReport_Precision(t *testing.T) {
 	edgeHealthDetect = func(context.Context) (string, string, bool) {
 		return "openresty", "openresty/1.31.1.1", true
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/error.log", 0, nil
-	}
 	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, fn func(string)) (string, int, error) {
 		fn(`host=a.gr status=421 uct="0.000" pass=https://cfm_origin_https`)        // real warm
 		fn(`host=b.gr status=421 uct="0.000, 0.052" pass=https://cfm_origin_https`) // retried → NOT warm
 		fn(`host=c.gr "GET /?status=421 HTTP/1.1" status=200 uct="0.010"`)          // param, real status=200 → NOT a 421
 		return "/log/access.log", 3, nil
 	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "b.lua")
-	_ = os.WriteFile(bridge, []byte("origin_keepalive = true"), 0o600)
-	edgeHealthBridgeConfigPaths = []string{bridge}
 
 	rep := buildEdgeHealthReport(context.Background(), 1000)
 	f := findFinding(t, rep, "origin-421-fingerprint")
@@ -168,9 +137,6 @@ func TestEdgeHealthReport_UnknownVersion(t *testing.T) {
 	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
 		return "/log/access.log", 100, nil
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/error.log", 0, nil
-	}
 	edgeHealthBridgeConfigPaths = []string{filepath.Join(t.TempDir(), "absent.lua")}
 
 	rep := buildEdgeHealthReport(context.Background(), 1000)
@@ -180,10 +146,10 @@ func TestEdgeHealthReport_UnknownVersion(t *testing.T) {
 	}
 }
 
-// TestEdgeHealthReport_HealthyKnobOnNoWolf: a correctly-configured node (trap
-// engine, knob ON, no 421s, activation lines aged out of the window) must NOT
+// TestEdgeHealthReport_HealthyNoWolf: a correctly-configured node (trap
+// engine, no 421s) must NOT
 // escalate — overall ok, no permanent warn (the cry-wolf regression).
-func TestEdgeHealthReport_HealthyKnobOnNoWolf(t *testing.T) {
+func TestEdgeHealthReport_HealthyNoWolf(t *testing.T) {
 	restore := stubEdgeHealth(t)
 	defer restore()
 	edgeHealthDetect = func(context.Context) (string, string, bool) {
@@ -192,74 +158,13 @@ func TestEdgeHealthReport_HealthyKnobOnNoWolf(t *testing.T) {
 	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
 		return "/log/access.log", 50000, nil // no 421s
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/error.log", 20000, nil // no [cfm_origin_ka] lines (aged out)
-	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "b.lua")
-	_ = os.WriteFile(bridge, []byte("origin_keepalive = true"), 0o600)
-	edgeHealthBridgeConfigPaths = []string{bridge}
 
 	rep := buildEdgeHealthReport(context.Background(), 1000)
 	if rep["overall"] != "ok" {
-		t.Fatalf("overall = %v, want ok (healthy knob-on node must not cry wolf)", rep["overall"])
+		t.Fatalf("overall = %v, want ok (healthy node must not cry wolf)", rep["overall"])
 	}
 	if f := findFinding(t, rep, "engine-version-trap"); f["severity"] != "ok" {
-		t.Errorf("engine-version-trap = %v, want ok (trap+knob-on+no-421 is not a warn)", f["severity"])
-	}
-	if f := findFinding(t, rep, "origin-ka-tier"); f["severity"] != "ok" {
-		t.Errorf("origin-ka-tier = %v, want ok (empty tiers ≠ inactive)", f["severity"])
-	}
-}
-
-// TestEdgeHealthReport_CriticalErrorTiers: the fatal error-log lines each map to
-// a reachable critical tier (the load-failure line is `[cfm]`-tagged; the
-// balancer-unavailable line matched no tier before).
-func TestEdgeHealthReport_CriticalErrorTiers(t *testing.T) {
-	for _, tc := range []struct{ name, line string }{
-		{"module load failed", `2026/08/27 [error] 1#1: *5 [cfm] cfm_origin_ka load failed: nil, ...`},
-		{"balancer unavailable", `2026/08/27 [error] 1#1: *5 [cfm_origin_ka] ngx.balancer unavailable: nil`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			restore := stubEdgeHealth(t)
-			defer restore()
-			edgeHealthDetect = func(context.Context) (string, string, bool) { return "openresty", "openresty/1.31.1.1", true }
-			edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-				return "/log/access.log", 100, nil
-			}
-			line := tc.line
-			edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, fn func(string)) (string, int, error) {
-				fn(line)
-				return "/log/error.log", 1, nil
-			}
-			edgeHealthBridgeConfigPaths = []string{filepath.Join(t.TempDir(), "absent.lua")}
-
-			rep := buildEdgeHealthReport(context.Background(), 1000)
-			f := findFinding(t, rep, "origin-ka-tier")
-			if f["severity"] != "critical" {
-				t.Errorf("origin-ka-tier = %v, want critical for %q", f["severity"], tc.name)
-			}
-		})
-	}
-}
-
-// TestEdgeHealthReport_KnobUnknownNotOk: trap engine but the bridge config is
-// unreadable (knob unknown) must be "unknown" on the trap check, never "ok".
-func TestEdgeHealthReport_KnobUnknownNotOk(t *testing.T) {
-	restore := stubEdgeHealth(t)
-	defer restore()
-	edgeHealthDetect = func(context.Context) (string, string, bool) { return "openresty", "openresty/1.31.1.1", true }
-	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/access.log", 100, nil
-	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/error.log", 0, nil
-	}
-	edgeHealthBridgeConfigPaths = []string{filepath.Join(t.TempDir(), "absent.lua")} // knob unreadable
-
-	rep := buildEdgeHealthReport(context.Background(), 1000)
-	if f := findFinding(t, rep, "engine-version-trap"); f["severity"] != "unknown" {
-		t.Errorf("engine-version-trap = %v, want unknown (knob unreadable, can't all-clear)", f["severity"])
+		t.Errorf("engine-version-trap = %v, want ok (trap+no-421 is not a warn)", f["severity"])
 	}
 }
 
@@ -285,13 +190,6 @@ func TestEdgeHealthReport_WarmReuseResolved(t *testing.T) {
 		fn(line)
 		return "/log/access.log", 200000, nil
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/error.log", 100, nil
-	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "b.lua")
-	_ = os.WriteFile(bridge, []byte("origin_keepalive = true"), 0o600)
-	edgeHealthBridgeConfigPaths = []string{bridge}
 
 	rep := buildEdgeHealthReport(context.Background(), 200000)
 	if rep["overall"] != "warn" {
@@ -326,13 +224,6 @@ func TestEdgeHealthReport_WarmReuseLiveByTimestamp(t *testing.T) {
 		fn(`msec=` + itoa64(fresh) + ` host=b.gr status=421 uct="0.000" pass=https://cfm_origin_https`)    // live
 		return "/log/access.log", 50000, nil
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/error.log", 0, nil
-	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "b.lua")
-	_ = os.WriteFile(bridge, []byte("origin_keepalive = true"), 0o600)
-	edgeHealthBridgeConfigPaths = []string{bridge}
 
 	rep := buildEdgeHealthReport(context.Background(), 50000)
 	if rep["overall"] != "critical" {
@@ -359,13 +250,6 @@ func TestEdgeHealthReport_WarmReuseNoTimestampFailsafe(t *testing.T) {
 		fn(`host=a.gr status=421 uct="0.000" pass=https://cfm_origin_https`) // no msec field
 		return "/log/access.log", 50000, nil
 	}
-	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/log/error.log", 0, nil
-	}
-	dir := t.TempDir()
-	bridge := filepath.Join(dir, "b.lua")
-	_ = os.WriteFile(bridge, []byte("origin_keepalive = true"), 0o600)
-	edgeHealthBridgeConfigPaths = []string{bridge}
 
 	rep := buildEdgeHealthReport(context.Background(), 50000)
 	if rep["overall"] != "critical" {
@@ -383,9 +267,6 @@ func TestEdgeHealthReport_OriginRealIP(t *testing.T) {
 	edgeHealthDetect = func(context.Context) (string, string, bool) { return "cfm-edge", "nginx/1.31.11", true }
 	edgeHealthScanAccess = func(context.Context, []string, string, int, func(string)) (string, int, error) {
 		return "/var/log/cfm-edge/access.log", 0, nil
-	}
-	edgeHealthScanError = func(context.Context, []string, string, int, func(string)) (string, int, error) {
-		return "/var/log/cfm-edge/error.log", 0, nil
 	}
 	edgeHealthBridgeConfigPaths = []string{filepath.Join(t.TempDir(), "absent.lua")}
 
@@ -527,7 +408,7 @@ func TestEdgeHealthReport_WebDNATOrder(t *testing.T) {
 
 func stubEdgeHealth(t *testing.T) func() {
 	t.Helper()
-	oDet, oAcc, oErr, oBridge, oNow, oCDN, oServ := edgeHealthDetect, edgeHealthScanAccess, edgeHealthScanError, edgeHealthBridgeConfigPaths, edgeHealthNow, edgeHealthCDNSuspects, edgeHealthChallengeServing
+	oDet, oAcc, oBridge, oNow, oCDN, oServ := edgeHealthDetect, edgeHealthScanAccess, edgeHealthBridgeConfigPaths, edgeHealthNow, edgeHealthCDNSuspects, edgeHealthChallengeServing
 	// Check F reads the challenge server's in-process tracker; a test that
 	// does not set it sees no suspects, whatever else ran in this binary.
 	edgeHealthCDNSuspects = func(time.Time) []webdet.CDNCacheSuspect { return nil }
@@ -563,7 +444,7 @@ func stubEdgeHealth(t *testing.T) func() {
 		edgeHealthOriginRealIP = oRealIP
 		edgeHealthReloadProbe = oReload
 		edgeHealthDirectBounces, edgeHealthDownloadBounces = oDirect, oDownloads
-		edgeHealthDetect, edgeHealthScanAccess, edgeHealthScanError, edgeHealthBridgeConfigPaths, edgeHealthNow, edgeHealthCDNSuspects, edgeHealthChallengeServing = oDet, oAcc, oErr, oBridge, oNow, oCDN, oServ
+		edgeHealthDetect, edgeHealthScanAccess, edgeHealthBridgeConfigPaths, edgeHealthNow, edgeHealthCDNSuspects, edgeHealthChallengeServing = oDet, oAcc, oBridge, oNow, oCDN, oServ
 	}
 }
 

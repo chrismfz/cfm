@@ -40,12 +40,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   reading them all: with 95 % of the vhosts 0.69 s of CPU, now 0.52 s. A site owner with a few vhosts is served as before.
 - **The WebDetector page of a site owner sums the traffic of its own vhosts, not the node's** (`webdet/top-short`), the list of vhosts (`webdet/vhosts`) sums none, and the operator's page walks the addresses of the window once
   for its two lists, not twice.
+- **The edge's connections to the sites' own web server are cfm-edge's and nginx's, no Lua, and each serves one request**, on port 80 as on 443 before. Needs the cfm-edge released with this version; the packages ask for it.
 - **The web detector takes the node's own addresses from the list the rest of the daemon uses.** A machine of yours that no node should ban or challenge on its
   own belongs in `cfm.ignore` or on the fleet's ignore list (`docs/ignore-list.md`); check that yours are there, with their IPv6 addresses, before you upgrade.
 
 ### Fixed
 - **Reading the history no longer holds up its writes.** While a long read ran (the WAF log, the event history, the hit rates), each new event waited for it, and with it a visitor
   who had just solved a challenge. Reads now have connections of their own; the hourly cleanup waits for them without stopping the writes.
+
+### Removed
+- **`ORIGIN_KEEPALIVE`, `ORIGIN_KEEPALIVE_IDLE_SEC` and `ORIGIN_KEEPALIVE_MAX_REQS`** in `detectors.conf`: no connection to a site is kept for the next request any more (`docs/proxy-performance.md`). A file that still has them is fine; they mean nothing. **On
+  an older CFM set `ORIGIN_KEEPALIVE = 0`.**
+- `edge_health`: the check `origin-ka-tier` and the fields `origin_keepalive_knob` / `origin_keepalive_source`.
 
 ## 2026.12.31
 

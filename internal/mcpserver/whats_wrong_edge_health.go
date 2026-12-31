@@ -76,7 +76,6 @@ var edgeHealthCheckTitles = map[string]string{
 	"origin-premature-close": "origin dropping connections",
 	"origin-421-fingerprint": "cross-SNI 421 origin reuse",
 	"engine-version-trap":    "edge upstream-keepalive trap",
-	"origin-ka-tier":         "origin keepalive degraded",
 	"cdn-cached-challenge":   "CDN caching the challenge",
 	"origin-real-ip":         "origin does not trust the edge's loopback (logs 127.0.0.1 / ::1)",
 	"web-dnat-order":         "web traffic DNAT'd ahead of the edge",

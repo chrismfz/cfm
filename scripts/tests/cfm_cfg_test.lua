@@ -25,7 +25,6 @@ local function build_cfg(bridge_cfg, bridge_token)
     token             = bridge_token,
     ok_ttl_sec        = static.resolve_ok_ttl(bridge_cfg.cookie_life_sec),
     clearance_refresh = bridge_cfg.clearance_refresh,
-    origin_keepalive  = (bridge_cfg.origin_keepalive == true),
   }, { __index = static })
 end
 
@@ -34,7 +33,7 @@ end
 -- strips vars not declared with `env` — so os.getenv always returns nil here and
 -- the defaults win. This test therefore also documents the effective values.)
 do
-  local CFG = build_cfg({ cookie_life_sec = 7200, clearance_refresh = false, origin_keepalive = true }, "TOK")
+  local CFG = build_cfg({ cookie_life_sec = 7200, clearance_refresh = false }, "TOK")
   local want = {
     sock_path = "/var/run/cfm/cfm_nginx.sock",
     token_header = "X-CFM-Token",
@@ -67,18 +66,17 @@ end
 
 -- ── Dynamic bridge-derived fields live in the top table (per request) ─────────
 do
-  local CFG = build_cfg({ cookie_life_sec = 7200, clearance_refresh = false, origin_keepalive = true }, "TOK")
+  local CFG = build_cfg({ cookie_life_sec = 7200, clearance_refresh = false }, "TOK")
   check(rawget(CFG, "token") == "TOK", "token is a top-table (dynamic) field")
-  check(rawget(CFG, "origin_keepalive") == true, "origin_keepalive is a top-table field")
   check(rawget(CFG, "clearance_refresh") == false, "clearance_refresh is a top-table field")
   check(rawget(CFG, "sock_path") == nil, "static field is NOT copied into the top table (resolves via __index)")
 
   -- Different bridge config on the next request → different dynamic values,
   -- while the shared static module is untouched.
-  local CFG2 = build_cfg({ cookie_life_sec = nil, clearance_refresh = true, origin_keepalive = false }, "TOK2")
-  check(CFG2.token == "TOK2" and CFG2.clearance_refresh == true and CFG2.origin_keepalive == false,
+  local CFG2 = build_cfg({ cookie_life_sec = nil, clearance_refresh = true }, "TOK2")
+  check(CFG2.token == "TOK2" and CFG2.clearance_refresh == true,
     "a fresh per-request build reflects the live bridge config")
-  check(CFG.origin_keepalive == true, "the earlier request's CFG is unaffected by a later build")
+  check(CFG.clearance_refresh == false, "the earlier request's CFG is unaffected by a later build")
 end
 
 -- ── resolve_ok_ttl priority: env override > bridge cookie life (>0) > 3600 ─────

@@ -14,7 +14,7 @@ measure the split on any box, and which knobs shave them.
 |---|---|---|
 | Client TLS handshake | Full handshake against the edge (cfm-edge) on a cold connection. A shared `ssl_session_cache` (now on by default) lets *reconnecting* clients resume abbreviated handshakes. | 1 RTT + crypto |
 | Access-phase Lua (`cfm.lua`) | Clearance validation, WAF regex battery, shdict lookups. Bridge RPC + GeoIP are cached (90 s / 5 min); the former per-request `loadfile()` churn (self-ips, ignore-nets, bridge token/config, clamav config) is now cached in `cfm_filecache.lua`. | ≲ 1–2 ms warm |
-| Backend hop to Apache | `proxy_pass http(s)://$server_addr` (IPv6 bracketed: `$cfm_origin_addr` in the confs, `origin_pass_for` in cfm.lua; bound to `::1` instead of `127.0.0.1` via `$cfm_pass_bind` / `$cfm_origin_bind`) opens a **fresh TCP connection per request**, and on 443 pays a **full upstream TLS handshake per request**. This is usually the largest avoidable slice. | several ms on 443 |
+| Backend hop to Apache | `proxy_pass http(s)://$server_addr` (IPv6 bracketed: `$cfm_origin_addr` in the confs, `origin_pass_for` in cfm.lua; bound to `::1` instead of `127.0.0.1` via `$cfm_pass_bind` / `$cfm_origin_bind`) through the upstreams `cfm_origin_http` / `cfm_origin_https`, with a **fresh connection for each request**, on 443 with a full TLS handshake ("The connections to the origin" below). | ~0.1 ms on 80, ~2.5 ms on 443 |
 | Response relay | Buffered proxying, loopback. | negligible |
 
 ## Measuring the split (do this before and after tuning)
@@ -26,10 +26,9 @@ rt=0.081 urt="0.041" uct="0.012" uht="0.040" sslr="." luams=1.4
 ```
 
 * `uct` (`$upstream_connect_time`) — TCP connect **+ upstream TLS
-  handshake** to Apache. Origin keepalive eliminates this on the pooled
-  **port-80** path (drops to ~0.000–0.001 on a warm connection); the 443
-  path keeps a per-request connection by design (see Knob 2), so `uct`
-  stays non-zero there.
+  handshake** to Apache. On 443 every request pays it, by design ("The
+  connections to the origin" below). On port 80 a connection
+  to this machine takes ~0.1 ms, which reads `0.000`.
 * `uht` (`$upstream_header_time`) — `uct` + request send + Apache TTFB.
   `uht - uct` ≈ genuine application time (PHP etc.), not CFM's fault.
 * `luams` (`$cfm_lua_ms`) — wall-clock ms from request start to the end of
@@ -92,50 +91,25 @@ actually causes the reported stalls is the window").
   enable <host>`), only invites browsers to switch; HTTP/1.1 and HTTP/2 are
   untouched.
 
-## Knob 2 (OPT-IN): origin keepalive — `[webdetector] ORIGIN_KEEPALIVE = 1`
+## The connections to the origin
 
-Set in `/etc/cfm/detectors.conf`:
+Who is let through goes to the web server of this machine at the address the visitor came to, so a site with an address
+of its own keeps it. `cfm.lua`'s `origin_pass_for()` picks the upstream by the **client's scheme**; cfm-edge's `cfm_origin <port>;` in the upstream
+makes that address its one peer (first in the cfm-edge built after 1.31.11-20261231.174943; Lua before that:
+`edge-native/0025-origin-connections`).
 
-```ini
-[webdetector]
-ORIGIN_KEEPALIVE = 1
-```
+| Upstream | Goes to | Connection |
+|---|---|---|
+| `cfm_origin_http` | `$server_addr:80` | a new one for each request |
+| `cfm_origin_https` | `$server_addr:443` | a new one for each request, SNI from `proxy_ssl_name $host` |
 
-and reload the cfm daemon. The daemon publishes the knob to the edge via
-`/var/lib/cfm/lua/cfm_bridge_config.lua`; every worker re-reads it within
-~10 s (`cfm_bridge_cfg.lua` TTL cache) — **no proxy reload needed**, and
-turning it back to `0` rolls back the same way. This is the only switch.
+- A WebSocket goes to the address directly: its connection becomes a tunnel. So do the static-file locations, which skip `cfm.lua`.
+- An origin that is down is asked once, and nothing is ever sent twice.
+- On a live node: `pass=http://cfm_origin_http` / `pass=https://cfm_origin_https` in the edge's access log, and `ss -tn state established '( dport = :80 )'` shows no connection that stays.
 
-Safety interlock: cfm.lua routes to the pools only when the live proxy
-conf also declares them — the current `cfm-edge.conf` sets the
-`$cfm_origin_ka_conf` sentinel next to the other `set $cfm_*` vars. On a
-box whose live conf predates the upstream blocks, arming the knob is a
-no-op (direct proxying continues) instead of a fleet-wide 502 from
-`proxy_pass` resolving a nonexistent upstream.
-
-Once on, cfm.lua's `origin_pass_for()` routes allow-traffic (a WebSocket
-excepted: it goes to the origin directly) through the
-`cfm_origin_http` / `cfm_origin_https` upstream blocks, where
-`cfm_origin_ka.lua` (balancer_by_lua) sets the peer to `$server_addr`
-(an IPv6 address in brackets, as `set_current_peer` needs) per request — dedicated-IP routing is preserved:
-
-`origin_pass_for()` picks the upstream by the **client's scheme**: an HTTPS
-client is proxied to `cfm_origin_https:443`, an HTTP client to
-`cfm_origin_http:80`.
-
-* **Port 80** — pooled. HTTP/1.1 keepalive + Host-header vhost routing is
-  standard Apache behaviour: one connection serves many vhosts, so reuse is
-  always correct.
-* **Port 443** — **never pooled** (per-request TLS connection, SNI from
-  `proxy_ssl_name $host`). See the box below for why. Only the upstream TLS
-  handshake returns on 443; everything else the edge does is unchanged.
-
-Because the split is by client scheme, on a TLS-everywhere panel **most**
-traffic is HTTPS and therefore takes the per-request 443 path; the retained
-port-80 pool mainly benefits plain-HTTP origin requests (HTTP→HTTPS
-redirects, ACME/`.well-known` HTTP DCV, plain-HTTP sites). Don't assume the
-knob still eliminates the handshake for your HTTPS document traffic — it does
-not, and will not: 443 stays unpooled (see the box).
+**[decided 2026-12-31] No connection is kept, on port 80 neither.** nginx keeps connections by address, and the sites of an address belong to different people: what one of them does with a connection must not reach the next one's visitor.
+Until then port 80 was kept where `ORIGIN_KEEPALIVE = 1` stood in `detectors.conf`. That setting is gone, with `ORIGIN_KEEPALIVE_IDLE_SEC` and `ORIGIN_KEEPALIVE_MAX_REQS`; what a file still says of them means nothing. **On a CFM from before this it
+has to be `0`.** What it cost to give up, measured that day: port 80 is 2 to 10 % of what goes to the origin, 38 to 65 % of that found a kept connection, and a new one takes ~0.1 ms.
 
 > ### Why HTTPS origin connections are not pooled (the 421 incident, 2026-08)
 >
@@ -163,12 +137,12 @@ not, and will not: 443 stays unpooled (see the box).
 >    separates pools only by *location*, **not** by `$host`, so every vhost
 >    routed through one origin `location` shares the pool. This is the most
 >    likely layer behind the incident. `configs/cfm-edge.conf` disables it
->    explicitly with **`keepalive 0`** on both `cfm_origin_*` upstreams
+>    explicitly with **`keepalive 0`** on both upstreams
 >    (`check_origin_ka_config.sh` pins it). (Angie, an edge before 2026-12-13,
 >    kept it off by engine default and rejected `keepalive 0`: `angie -t` →
 >    `invalid value "0"` on Angie 1.12.1.)
-> 2. **The Lua balancer keepalive** (`ngx.balancer.enable_keepalive`) — simply
->    never called for 443.
+> 2. **A balancer's own pool** (then `ngx.balancer.enable_keepalive` in Lua):
+>    never used for 443, and gone with the Lua (`edge-native/0025-origin-connections`).
 > 3. **TLS session reuse** (`proxy_ssl_session_reuse`, default **on**). The
 >    upstream SSL-session cache is peer-keyed, not SNI-keyed, so a resumed
 >    session can carry hostA's TLS identity into a hostB request (nginx docs:
@@ -180,13 +154,12 @@ not, and will not: 443 stays unpooled (see the box).
 > (`proxy_ssl_name $host`) — provably SNI-safe, independent of engine version.
 > An earlier revision of this fix relied only on not calling
 > `enable_keepalive`; that left the default-on **native** pool active and did
-> **not** actually stop the 421s. The knob is now safe to run fleet-wide.
+> **not** actually stop the 421s.
 >
 > **Decided 2026-12-29: 443 stays unpooled.** Measured on the fleet, a safe pool
-> would save ~0.2 of 384 cores (`docs/ROADMAP.md` §9d). If that is ever
+> would save ~0.2 of 384 cores (`docs/ROADMAP.md` §9d); measured again on 2026-12-31, under 1 ms a request. If that is ever
 > reopened: safe 443 pooling is possible only if the
-> pool key includes the SNI (e.g. a host-scoped `pool` name for the Lua
-> balancer, with native keepalive kept off). Because a wrong assumption here is
+> pool key includes the SNI. Because a wrong assumption here is
 > exactly what caused this incident, it MUST be gated behind an integration
 > self-test against the **deployed** engine — two strict backend vhosts on one
 > IP with different TLS identities, driven `hostA → hostB → hostA → hostB …`.
@@ -195,96 +168,8 @@ not, and will not: 443 stays unpooled (see the box).
 > TLS session is resumed across SNI, and zero `421`. Treat `uct > 0` as a
 > *supporting* signal only, not a hard assertion — `$upstream_connect_time` has
 > coarse resolution and a very fast loopback handshake can round to `0.000`
-> even on a genuinely fresh connection. A stubbed-balancer unit test (like the
-> ones in `scripts/tests/cfm_origin_ka_test.lua`) proves the Lua state machine,
-> **not** this runtime invariant — the incident is precisely why that
-> distinction matters.
-
-> **Deploying a change to `cfm_origin_ka.lua` needs an edge reload.** The
-> balancer module is `require`d and `lua_code_cache` is on (the default), so
-> running workers hold the compiled module for their lifetime — a new
-> `cfm_origin_ka.lua` on disk does **not** take effect until fresh workers
-> spawn (`systemctl reload cfm-edge`). This is unlike the
-> `ORIGIN_KEEPALIVE` *knob*, which travels the bridge-config file and is
-> re-read within ~10 s with no reload. So the two levers have different
-> latencies: to stop a cross-SNI 421 storm **immediately**, set
-> `ORIGIN_KEEPALIVE = 0` (rolls back within ~10 s); to ship the code fix that
-> makes the knob safe to leave on, deploy the file **and reload** the edge.
-> Validate the Lua first (`docs/challenge-waf-release-checklist.md`) — a
-> module that fails to load takes the WAF/challenge layer down on reload.
-
-Tuning — all in `[webdetector]`; fields absent (older daemon) fall back to
-the built-in defaults below:
-
-| detectors.conf key | Default | Meaning |
-|---|---|---|
-| `ORIGIN_KEEPALIVE` | `0` | `1` routes allow-traffic through the pooled upstreams |
-| `ORIGIN_KEEPALIVE_IDLE_SEC` | `3` | Idle seconds before a pooled **port-80** connection is retired. **Keep below Apache's `KeepAliveTimeout`** (EA4/cPanel default 5 s) so Apache never closes a connection nginx still considers fresh. Clamped to 1–60. |
-| `ORIGIN_KEEPALIVE_MAX_REQS` | `1000` | Requests served per pooled port-80 connection before recycling |
-
-(The idle/max-reqs knobs govern the port-80 pool only; 443 is never
-pooled.)
-
-Keepalive races are handled: `balancer_by_lua` disables nginx's default
-upstream retries, so `cfm_origin_ka.lua` arms exactly one retry
-(`set_more_tries(1)`) on each request's first attempt — a pooled
-port-80 connection that Apache closed in the idle window is transparently
-retried on a fresh connection instead of surfacing a 502.
-
-Engine support: cfm-edge carries the OpenResty Lua set (lua-nginx-module +
-lua-resty-core), and `cfm_origin_ka.lua` detects capabilities at runtime
-rather than assuming them. Two per-worker tiers:
-
-1. `enable_keepalive` works → port 80 pooled, port 443 per-request
-   (SNI-safe). This is the normal case on cfm-edge.
-2. `enable_keepalive` missing or its FFI shim absent from the engine's
-   lua module build (seen on some Angie `angie-module-lua` builds, before
-   2026-12-13) →
-   one WARN, the worker permanently degrades to per-request connections on
-   port 80 too (no per-request errors). Never worse than the knob being off.
-
-When the knob is on, each worker logs its effective state once per worker,
-the first time it routes a request on each port — two separate lines, so a
-worker serving only one port logs only one of them:
-
-* `[cfm_origin_ka] HTTP(80) origin pooling active` on the first port-80
-  request (the line confirms pooling is on; the live idle/max_reqs follow
-  `ORIGIN_KEEPALIVE_*` in detectors.conf) — or, on the degraded tier above, a WARN naming
-  the reason: `engine lacks balancer.enable_keepalive` (API absent) or
-  `enable_keepalive raised (…) — … degrading to per-request` (FFI shim
-  present but throws), and `enable_keepalive failed: …` (a non-raising error
-  return, warned once/worker);
-* `[cfm_origin_ka] origin port 443: per-request connection, never pooled …`
-  on the first port-443 request (and, for any other unpooled port, an
-  equivalent `origin port <n>: …` line, once per port).
-
-These are intentionally at WARN, not NOTICE: `error_log` runs at `warn`, so
-a NOTICE would never be written — that log blind spot is what hid this
-incident's root cause for a week. **They are expected, once-per-worker
-activation lines, not error conditions** — a healthy box re-emits them on
-every proxy reload (one set per worker), so exclude `[cfm_origin_ka]` from
-any warn-count alerting rather than paging on them. After enabling,
-`grep '\[cfm_origin_ka\]' error.log` to confirm the module is active and see
-which tier the box landed on.
-
-Prerequisites & rollout:
-
-1. **cfm-edge on nginx ≥ 1.29.7** (the supported floor for this reference
-   config). cfm-edge pins its own nginx (`versions.env` in `chrismfz/cfm-edge`),
-   always ≥ 1.29.7. The 443 SNI-safety guard uses `keepalive 0` to disable
-   nginx-core's native pool, which is 1.29.7+ disable semantics; an older
-   nginx rejects `keepalive 0` at `cfm-edge -t` (and doesn't need it, since
-   native keepalive was off by default there).
-2. Apache `KeepAlive On` (cPanel default). If an operator lowered
-   `KeepAliveTimeout` below 3 s, lower `ORIGIN_KEEPALIVE_IDLE_SEC` to match.
-3. Enable on one box, watch `uct=` in the access log collapse toward 0 on
-   warm **HTTP (port 80)** traffic, and grep error.log for the
-   `[cfm_origin_ka]` activation lines (above). 443 keeps its per-request
-   handshake (`uct > 0`) by design and cannot produce a cross-SNI `421`.
-4. The static-asset and streaming bypass locations keep their direct
-   `proxy_pass` (they intentionally skip cfm.lua); the pooled path covers
-   `location /` and the PHP/admin no-buffer location — i.e. the HTML
-   document path that dominates TTFB.
+> even on a genuinely fresh connection. cfm-edge's
+> `tests/t/cfm_origin.t` drives two sites on one address that way.
 
 ## What is already cached (don't re-solve)
 

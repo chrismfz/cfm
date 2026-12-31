@@ -58,7 +58,7 @@ var edgePackagedLuaModules = []string{
 	"cfm_certs.lua", "cfm_cfg.lua", "cfm_clamav.lua", "cfm_clearance.lua",
 	"cfm_decision.lua", "cfm_edgeban.lua", "cfm_filecache.lua", "cfm_fppolicy.lua",
 	"cfm_hostmatch.lua",
-	"cfm_native.lua", "cfm_origin_ka.lua", "cfm_panel.lua",
+	"cfm_native.lua", "cfm_panel.lua",
 	"cfm_panel_hosts.lua", "cfm_panel_tunnel.lua", "cfm_pcw.lua", "cfm_post.lua", "cfm_purge.lua",
 	"cfm_rules.lua", "cfm_shdict.lua", "cfm_stats.lua", "cfm_tables.lua",
 	"cfm_tlsfp.lua", "cfm_waf.lua",
