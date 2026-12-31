@@ -28,9 +28,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cfm/internal/edgenative"
+	"cfm/internal/firewall/selfip"
 	"cfm/internal/ipkey"
 )
 
@@ -44,7 +46,8 @@ const (
 	siteCacheGainSeen    = 200_000 // hashes an hour keeps, per kind
 	siteCacheGainRows    = 50      // sites a reading gives, besides the trials
 	siteCacheGainVersion = 1
-	siteCacheTrialWhy    = "trial" // cfm-edge's word for a page of a trial that could be stored
+	siteCacheTrialWhy    = "trial"   // cfm-edge's word for a page of a trial that could be stored
+	siteCacheSelfWhy     = "self-ip" // the edge's for a request of the server itself, which the page cache is never asked for
 )
 
 // siteCacheGainHour is one hour of a site's pages.
@@ -229,6 +232,21 @@ func siteCacheFreeable(key string) bool {
 	return strings.EqualFold(name, "PHPSESSID") || name == siteCacheViewedCookie || siteCacheTracks(siteCacheKnownTracking, name)
 }
 
+// siteCacheSelf: is it an address of this server? A plugin that fills its own cache (WP Rocket's preload) asks for every
+// page of its site from there, with a browser's user agent: no visitor, and the edge never gives it a copy. The
+// addresses are read again every hour. (a var for the tests)
+var siteCacheSelf = func(ip string, now time.Time) bool {
+	if h := now.Unix() / 3600; siteCacheSelfRead.Swap(h) != h {
+		_ = siteCacheSelfIPs.Refresh() // (a failed read keeps those it had)
+	}
+	return siteCacheSelfIPs.Contains(ip)
+}
+
+var (
+	siteCacheSelfIPs  = selfip.New()
+	siteCacheSelfRead atomic.Int64 // the hour of the last read
+)
+
 // noteSiteCacheGain books one page of a site that has no page cache.
 func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 	if e.siteCache == nil || rec.UpstreamName != "cfm_apache" || rec.Method != "get" || rec.Status != 200 && rec.Status != 304 {
@@ -252,6 +270,9 @@ func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 		at = tsToTime(rec.TS)
 	}
 	if d := now.Sub(at); d < -time.Minute || d >= siteCacheGainHours*time.Hour {
+		return
+	}
+	if rec.CacheWhy == siteCacheSelfWhy || siteCacheSelf(rec.IP, now) {
 		return
 	}
 	s := &siteCacheGains
@@ -441,6 +462,16 @@ func (s *siteCacheGainStore) save(path string) error {
 	return writeFileAtomic(path, ".site_cache_gain-*.json.gz", buf.Bytes())
 }
 
+// dropSelf takes out the server's own requests, which a trial counted until 2026-12-31. The file says how many, not
+// under which user agent: they were people's by it nearly always.
+func (t *siteCacheTrial) dropSelf() {
+	n := t.Seen.Pages.Why[siteCacheSelfWhy]
+	people := min(n, t.Other)
+	t.Other -= people
+	t.Bots -= min(n-people, t.Bots-t.BotsHit)
+	delete(t.Seen.Pages.Why, siteCacheSelfWhy)
+}
+
 // load restores the numbers. A file it cannot read is replaced by the next save.
 func (s *siteCacheGainStore) load(path string, now time.Time) error {
 	removeStaleTemps(path, ".site_cache_gain-*.json.gz")
@@ -475,6 +506,7 @@ func (s *siteCacheGainStore) load(path string, now time.Time) error {
 	}
 	for host, t := range snap.Trials {
 		if t != nil && s.trials[host] == nil && len(s.trials) < maxSiteCacheEntries {
+			t.dropSelf()
 			s.trials[host] = t
 		}
 	}

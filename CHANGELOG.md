@@ -20,7 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **Site cache: a trial and "Would gain most" no longer count the server's own requests as visitors.** A plugin that preloads its cache, such as WP Rocket, asks for every
+  page of its site from the server itself: one site's trial said 2 % instead of about 23 %, and such sites stood too high on the list. A trial
+  that runs is put right by itself at the upgrade, the list within a day.
 
 ## 2026.12.30
 

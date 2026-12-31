@@ -235,7 +235,6 @@ function causeRows(advice) {
 }
 
 const TRIAL_SAY = Object.freeze({
-  "self-ip": "The server asked for its own pages: a cron job, a warm-up, a check. No visitor's.",
   waf: "The WAF had something to say about the request, so its answer is not kept. As it should be.",
   path: "Not a page a visitor opens.", fragment: "Not a page a visitor opens.", range: "Not a whole page.",
   "vary-user-agent": "So a copy is good for few. Often a line of its .htaccess does it (Header append Vary User-Agent), or a plugin for mobile pages.",
