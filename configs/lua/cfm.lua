@@ -852,8 +852,27 @@ end
 --   waf_insp:hr=<hour_unix>|host=          empty host = global total
 --   waf_insp:last_flush                   ngx.now() of the last successful flush
 --   waf_insp:flush_lock                   one-worker mutex (TTL ~= flush window)
+-- NATIVE: cfm-edge counts for both, its own requests and these, and tells the daemon (cfm_waf_seen_v1, its NATIVE-FLOW.md step 5.4 e;
+-- modules/cfm_flow/src/seen.rs). Two counts of one hour would write over each other. nil: not looked for yet; false: it has none.
+local waf_seen
+local function native_waf_seen(host)
+  if waf_seen == nil then
+    waf_seen = false
+    local ok, ffi = pcall(require, "ffi")
+    if ok then
+      pcall(ffi.cdef, "int cfm_waf_seen_v1(const char *host, size_t len);")
+      local found, f = pcall(function() return ffi.C.cfm_waf_seen_v1 end)
+      if found and f then waf_seen = f end
+    end
+  end
+  if not waf_seen then return false end
+  local ok, n = pcall(waf_seen, host, #host)
+  return ok and n == 1
+end
+
 local function waf_insp_incr(host)
   if not SH or not CFG.waf_stats_enable then return end
+  if native_waf_seen(host or "") then return end
   local hr = math.floor(ngx.time() / 3600) * 3600
   local h = host or ""
   -- Bound the host used as a bucket key to the DNS maximum (253 octets).

@@ -150,6 +150,13 @@ local function start()
   -- last, and caught: no setting of a node may leave a worker without the WAF
   local told, err = pcall(tell_own, symbol("cfm_waf_node_v1"))
   if not told then log(ngx.ERR, "cfm_waf_config.lua: NOT applied: ", (tostring(err):gsub("[^\32-\126]", "?"))) end
+  -- from here on this worker's cfm-edge may ask about a request without a body itself (its NATIVE-FLOW.md, step 5.4 b)
+  pcall(ffi.cdef, "void cfm_waf_told_v1(int enabled, uint32_t max_headers, int refuse);")
+  local tell_all = symbol("cfm_waf_told_v1")
+  if told and tell_all then
+    local max, limit = util.header_lines()
+    pcall(tell_all, CFG.enabled == true and 1 or 0, max, limit and CFG.max_header_lines_mode == "block" and 1 or 0)
+  end
 end
 
 -- A string the caller does not have is NULL: the engine's rules on it match nothing.
