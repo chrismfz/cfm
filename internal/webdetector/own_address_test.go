@@ -58,18 +58,70 @@ func TestEmitIPBlocksSparesOnlyTheOwnAddresses(t *testing.T) {
 	wantOnlyForeign(t, drainKeys(out))
 }
 
+// Each per-IP challenge rule of emitIPChallenges has its own check.
 func TestEmitIPChallengesSparesOnlyTheOwnAddresses(t *testing.T) {
-	setOwnAddrs(t)
-	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPNoUAMin: 3})
-	now := float64(time.Now().Unix())
-	for i := 0; i < 5; i++ {
-		for _, ip := range append(append([]string(nil), ownAddrs...), foreignAddrs...) {
-			e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 404}, "raw")
-		}
+	base := func(i int) LogRec {
+		return LogRec{Host: "example.com", Method: "get", URI: "/x", Status: 404, UA: "Mozilla/5.0"}
 	}
-	out := make(chan core.Alert, 64)
-	e.emitIPChallenges(time.Now(), out)
-	wantOnlyForeign(t, drainKeys(out))
+	for _, tc := range []struct {
+		rule string
+		cfg  Config
+		req  func(i int) LogRec
+	}{
+		{"CHALLENGE_NO_UA", Config{ChallengeIPNoUAMin: 3}, func(i int) LogRec {
+			r := base(i)
+			r.UA = ""
+			return r
+		}},
+		{"CHALLENGE_UNIQHOSTS_IP", Config{ChallengeIPUniqHostsEnabled: true, ChallengeIPUniqHostsMin: 3}, func(i int) LogRec {
+			r := base(i)
+			r.Host = fmt.Sprintf("site%d.example", i)
+			return r
+		}},
+		{"CHALLENGE_UNIQPATHS_IP", Config{ChallengeIPUniqPathsEnabled: true, ChallengeIPUniqPathsMin: 3}, func(i int) LogRec {
+			r := base(i)
+			r.URI = fmt.Sprintf("/page-%d", i)
+			return r
+		}},
+		{"CHALLENGE_PATHS", Config{ChallengePathsEnabled: true, ChallengePathsList: []string{"2:/.env"}, ChallengePathsCount: 2}, func(i int) LogRec {
+			r := base(i)
+			r.URI = "/.env"
+			return r
+		}},
+		{"CHALLENGE_UNIQUA", Config{ChallengeIPUniqUAMin: 3, ChallengeIPUniqUACap: 8, ChallengeIPUniqUAMode: "enforce"}, func(i int) LogRec {
+			r := base(i)
+			r.UA = fmt.Sprintf("Mozilla/5.0 (X11; Linux x86_64) agent-%d", i)
+			return r
+		}},
+		{"CHALLENGE_VHOST", Config{ChallengeVHost: []string{"example.com"}}, base},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			setOwnAddrs(t)
+			tc.cfg.Every, tc.cfg.Window = time.Second, 2*time.Minute
+			e := NewEngine(tc.cfg)
+			if tc.rule == "CHALLENGE_VHOST" {
+				e.nginxBridge = nil // with the bridge the edge challenges the vhost itself
+			}
+			now := float64(time.Now().Unix())
+			for i := 0; i < 5; i++ {
+				for _, ip := range append(append([]string(nil), ownAddrs...), foreignAddrs...) {
+					r := tc.req(i)
+					r.TS, r.IP = now, ip
+					e.ingest(r, "raw")
+				}
+			}
+			out := make(chan core.Alert, 64)
+			e.emitIPChallenges(time.Now(), out)
+			close(out)
+			got := map[string]string{}
+			for a := range out {
+				if a.Extra["rule"] == tc.rule {
+					got[a.Key] = string(a.Kind)
+				}
+			}
+			wantOnlyForeign(t, got)
+		})
+	}
 }
 
 // Where the /64 is counted as one client (no guard has been read), a
