@@ -2,6 +2,7 @@
 // in. An account's own page keeps its prefills.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createWebdetApp } from "./core.js";
 import { excludesMixin } from "./feature-excludes.js";
 import { challengeMixin } from "./feature-challenge.js";
 import { challengeAccessMixin } from "./feature-challenge-access.js";
@@ -45,4 +46,36 @@ test("the challenged list of a scoped page is one request, whatever the number o
   });
   assert.deepEqual(asked, ["v1/challenge/vhost/active"]);
   assert.deepEqual(rows.filter(Boolean).map((r) => r.host), ["a.gr", "b.gr", "c.gr"]);
+});
+
+// The page takes a login over several accounts for a reseller's, by the
+// daemon's count (tokens/me accounts), whatever panel made the token.
+test("several accounts in tokens/me make a reseller's page", async () => {
+  const pageFor = async (me) => {
+    let options;
+    globalThis.window = {
+      Vue: { createApp: (o) => { options = o; return { mount: () => ({}), component() {}, config: {} }; } },
+      CFMControllerBootstrap: { initSharedController: () => ({
+        getToken: () => "t", refreshToken: () => "t", waitForToken: async () => "t", loadMe: async () => me,
+      }) },
+    };
+    globalThis.document = { querySelectorAll: () => [], getElementById: () => null, querySelector: () => null };
+    createWebdetApp({});
+    const all = [options, ...(options.mixins || [])];
+    const p = { modeChangeLogged: true };
+    for (const m of all) Object.assign(p, m.data ? m.data() : {}, m.methods || {});
+    Object.assign(p, { applyScopedDefaults() {}, applyScopedChrome() {}, isScopedExcludeManagementAllowedFromIdentity: () => true });
+    await p.checkAdminStatus();
+    return p.isReseller;
+  };
+  const me = (accounts) => ({ scoped: true, role: "viewer", label: "ngm:rita", vhosts, accounts });
+  try {
+    assert.equal(await pageFor(me(3)), true);
+    assert.equal(await pageFor(me(1)), false);
+    assert.equal(await pageFor(me(undefined)), false);
+    assert.equal(await pageFor({ scoped: false, role: "admin", vhosts: null }), false);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+  }
 });

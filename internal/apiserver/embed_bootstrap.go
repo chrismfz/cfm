@@ -360,6 +360,7 @@ func embedScopedContextFromCookie(w http.ResponseWriter, r *http.Request, store 
 		renewEmbedBootstrapCookie(w, r, st.ID, expiry, embedBootstrapNow())
 	}
 	ctx := context.WithValue(r.Context(), webdet.CtxScopeKey{}, st.Vhosts)
+	ctx = context.WithValue(ctx, webdet.CtxScopeAccountsKey{}, st.Accounts)
 	ctx = context.WithValue(ctx, webdet.CtxDBScopeKey{}, webdet.ScopedDBScope{
 		Users:     st.DBUsers,
 		Databases: st.Databases,

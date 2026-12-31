@@ -20,6 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Another panel can say how many accounts a reseller's token covers** (`accounts` in `POST /api/v1/auth/token`, for NGM's resellers): the
+  WAF exclude limits then count per account, an exclude for a path must name its sites, and no form starts filled in with a customer's site.
+  On cPanel CFM counts them itself, as before.
+
 ### Changed
 - **What is excluded from the WAF is cfm-edge's to say, alone** (`edge-native/0023-waf-excludes`). The edge's Lua no longer asks the daemon for the list every 10
   seconds: a change is in force within about two seconds, and the excludes stay while the daemon is away (they ended after 15 seconds, and the WAF ran on sites that

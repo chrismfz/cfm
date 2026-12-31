@@ -64,7 +64,7 @@ func TestTokensMe_CookieOnlyAuthReturnsScopedIdentity(t *testing.T) {
 	})
 	h := TokenMiddleware("admin-secret", store)(mux)
 
-	st := store.Issue([]string{"mysite.com"}, nil, nil, "viewer", "cookie-auth", time.Hour)
+	st := store.issue([]string{"mysite.com", "other.com", "third.com"}, nil, nil, "viewer", "cookie-auth", time.Hour, 3)
 
 	req := httptest.NewRequest(http.MethodGet, "https://host/cfm-admin/api/v1/tokens/me", nil)
 	cookieValue, err := encodeEmbedCookie(req, st.ID, time.Now().Add(time.Minute))
@@ -91,9 +91,13 @@ func TestTokensMe_CookieOnlyAuthReturnsScopedIdentity(t *testing.T) {
 	if body["id"] != st.ID {
 		t.Fatalf("expected id=%q, got %v", st.ID, body["id"])
 	}
+	// A panel's page (NGM) always comes with the cookie, never a bearer.
+	if body["accounts"] != 3.0 {
+		t.Errorf("accounts over the cookie: %v, want 3", body["accounts"])
+	}
 	vhosts, _ := body["vhosts"].([]interface{})
-	if len(vhosts) != 1 || vhosts[0] != "mysite.com" {
-		t.Fatalf("expected vhosts=[mysite.com], got %v", body["vhosts"])
+	if len(vhosts) != 3 || vhosts[0] != "mysite.com" {
+		t.Fatalf("expected the three vhosts, got %v", body["vhosts"])
 	}
 }
 

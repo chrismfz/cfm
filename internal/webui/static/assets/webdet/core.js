@@ -63,7 +63,7 @@ export function createWebdetApp(config) {
         isScopedMode: false,
         tokenRole: "viewer",
         allowedVhosts: [],
-        // A WHM reseller's token: its vhosts are many customers' sites, so no
+        // A reseller's token (accounts > 1 in tokens/me): its vhosts are many customers' sites, so no
         // form starts with all of them (vhostPrefill).
         isReseller: false,
         scopedExcludeManagementAllowed: true,
@@ -449,7 +449,7 @@ export function createWebdetApp(config) {
         this.isAdmin = !this.isScopedMode;
         this.tokenRole = String(resolvedMe?.role || (this.isAdmin ? "admin" : "viewer")).toLowerCase();
         this.allowedVhosts = Array.isArray(resolvedMe?.vhosts) ? resolvedMe.vhosts.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean) : [];
-        this.isReseller = this.isScopedMode && String(resolvedMe?.label || "").startsWith("whm-reseller:");
+        this.isReseller = this.isScopedMode && Number(resolvedMe?.accounts) > 1;
         this.scopedExcludeManagementAllowed = !this.isScopedMode || this.isScopedExcludeManagementAllowedFromIdentity(resolvedMe);
         this.applyScopedDefaults();
         this.enforceScopedExcludeControls?.();

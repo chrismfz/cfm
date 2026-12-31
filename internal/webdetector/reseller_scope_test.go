@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -186,5 +187,44 @@ func TestTenantExcludeHistoryNamesOnlyItsOwnSite(t *testing.T) {
 	}
 	if !strings.Contains(mailed.Summary(), "a.gr, b.gr") {
 		t.Errorf("the administrator's notice: %q", mailed.Summary())
+	}
+}
+
+// Off cPanel there are no account files to count by: the issuer's word counts.
+func TestScopeAccountsSaidByTheIssuer(t *testing.T) {
+	said := func(n int, hosts ...string) *http.Request {
+		r := scopedReq("POST", "/x", hosts...)
+		return r.WithContext(context.WithValue(r.Context(), CtxScopeAccountsKey{}, n))
+	}
+	if _, code, _ := challengePathExcludeScope(said(2, "one.gr", "two.gr"), true); code != http.StatusBadRequest {
+		t.Errorf("two accounts, no site named: %d", code)
+	}
+	if _, code, msg := challengePathExcludeScope(said(1, "one.gr", "two.gr"), true); code != 0 {
+		t.Errorf("one account: %d %s", code, msg)
+	}
+	e := newTenantWAFEngine(t)
+	add := func(n int, host string, id int) int {
+		rr := httptest.NewRecorder()
+		r := said(n, "one.gr", "two.gr")
+		r.URL.RawQuery = "ttl=24h&type=host&value=" + host + "&rule_ids=" + itoa(id)
+		e.handleWAFExcludeAdd(rr, r)
+		return rr.Code
+	}
+	var ids []int
+	for _, r := range WAFRules() {
+		if !WAFFamilyKeptForTenant(r.ReasonFamily) && r.ID < 1000 {
+			ids = append(ids, r.ID)
+		}
+	}
+	for _, id := range ids[:scopedWAFRuleExcludeMax] {
+		if code := add(2, "one.gr", id); code != http.StatusOK {
+			t.Fatalf("rule %d: %d", id, code)
+		}
+	}
+	if code := add(1, "two.gr", ids[0]); code != http.StatusTooManyRequests {
+		t.Errorf("one account over its limit: %d", code)
+	}
+	if code := add(2, "two.gr", ids[0]); code != http.StatusOK {
+		t.Errorf("the second account's room: %d", code)
 	}
 }

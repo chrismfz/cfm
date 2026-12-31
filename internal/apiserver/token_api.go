@@ -113,6 +113,7 @@ func RegisterTokenManagementEndpoints(m *http.ServeMux, store *TokenStore) {
 			"vhosts":     vhosts,
 			"db_users":   dbUsers,
 			"databases":  databases,
+			"accounts":   webdet.ScopeAccounts(r.Context(), st.Vhosts),
 			"expires_at": st.Expiry,
 			"scoped":     true,
 		})

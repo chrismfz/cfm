@@ -40,6 +40,7 @@ type ScopedToken struct {
 	DBUsers   map[string]struct{} // allowed db users (lowercase); nil = owner-derived fallback
 	Databases map[string]struct{} // allowed databases (lowercase); nil = owner-derived fallback
 	Role      string              // "viewer" | "admin"
+	Accounts  int                 // hosting accounts the scope covers, as the issuer said; 0 = not said
 	CreatedAt time.Time
 	Expiry    time.Time
 }
@@ -74,6 +75,10 @@ func newTokenID() string {
 // label:  human-readable name for display in token list.
 // ttl:    must be positive; max 8760h (1 year).
 func (s *TokenStore) Issue(vhosts, dbUsers, databases []string, role, label string, ttl time.Duration) *ScopedToken {
+	return s.issue(vhosts, dbUsers, databases, role, label, ttl, 0)
+}
+
+func (s *TokenStore) issue(vhosts, dbUsers, databases []string, role, label string, ttl time.Duration, accounts int) *ScopedToken {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		logging.Logf("[token_store] rand.Read failed: %v", err)
@@ -116,6 +121,7 @@ func (s *TokenStore) Issue(vhosts, dbUsers, databases []string, role, label stri
 		DBUsers:   dbUserSet,
 		Databases: databaseSet,
 		Role:      role,
+		Accounts:  max(0, min(accounts, len(vhostSet))), // every account counted has a site
 		CreatedAt: time.Now().UTC(),
 		Expiry:    time.Now().Add(ttl),
 	}
@@ -291,6 +297,7 @@ type persistedToken struct {
 	DBUsers   []string  `json:"db_users,omitempty"`
 	Databases []string  `json:"databases,omitempty"`
 	Role      string    `json:"role"`
+	Accounts  int       `json:"accounts,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	Expiry    time.Time `json:"expiry"`
 }
@@ -325,6 +332,7 @@ func (s *TokenStore) save() error {
 			DBUsers:   dbUsers,
 			Databases: databases,
 			Role:      st.Role,
+			Accounts:  st.Accounts,
 			CreatedAt: st.CreatedAt,
 			Expiry:    st.Expiry,
 		})
@@ -383,6 +391,7 @@ func (s *TokenStore) Load(path string) error {
 			DBUsers:   dbUserSet,
 			Databases: databaseSet,
 			Role:      row.Role,
+			Accounts:  row.Accounts,
 			CreatedAt: row.CreatedAt,
 			Expiry:    row.Expiry,
 		}
@@ -407,6 +416,10 @@ type tokenIssueRequest struct {
 	// MaxLive > 0 keeps the label's newest MaxLive tokens, this one included,
 	// and drops the older. The panel broker sets it: every page load mints one.
 	MaxLive int `json:"max_live"`
+	// Accounts is how many hosting accounts the scope covers: a panel other
+	// than cPanel (NGM) says it for a reseller's token, whose accounts CFM
+	// cannot count itself (webdetector.ScopeAccounts).
+	Accounts int `json:"accounts"`
 }
 
 type tokenIssueResponse struct {
@@ -460,7 +473,7 @@ func RegisterTokenEndpoint(m *http.ServeMux, store *TokenStore) {
 		if req.MaxLive > 0 && req.Label != "" {
 			store.trimLabel(req.Label, req.MaxLive-1)
 		}
-		st := store.Issue(req.Vhosts, req.DBUsers, req.Databases, req.Role, req.Label, ttl)
+		st := store.issue(req.Vhosts, req.DBUsers, req.Databases, req.Role, req.Label, ttl, req.Accounts)
 		if st == nil {
 			w.Header().Set("Content-Type", "application/json")
 			http.Error(w, `{"error":"a scoped token requires a non-empty scope (vhosts, db_users, or databases)"}`, http.StatusBadRequest)

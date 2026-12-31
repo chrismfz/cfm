@@ -51,6 +51,10 @@ type ScopedDBScope struct {
 	Databases map[string]struct{}
 }
 
+// CtxScopeAccountsKey carries how many hosting accounts the token's issuer said
+// its scope covers (int; 0 or absent = not said). Read by ScopeAccounts.
+type CtxScopeAccountsKey struct{}
+
 // vhostScopeFromContext returns the scoped vhost set injected by the middleware.
 //
 // A nil return is the "no restriction" sentinel and means admin / loopback
