@@ -828,6 +828,8 @@ Lua asks, and cfm-edge says whether it would have asked the same), `on` (`/etc/c
   fault of its own (`failed`); it has no token; or it leaves the daemon alone just now, which did not answer 3 times in a row (`open`).
 - `ok` with counts: `asked`, `copies`, what was not answered (`timeout`, `connect`, `broken`, `http`), `left_alone`, `again` (the daemon had closed the
   connection, and was asked on a new one), `same`.
+- `told`: what the daemon only hears (a WAF hit that is logged or refused, a cleared client's sign of life), and nobody waits for. `warn` when it did not take
+  (`untold`) more than a tenth: `cfm.waf.log`, the history and the bans miss those.
 
 ### Y. The sites that offer HTTP/3 (`native-http3`)
 

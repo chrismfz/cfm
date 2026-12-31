@@ -33,6 +33,8 @@ func TestNativeAskFinding(t *testing.T) {
 		{name: "a fault", stats: is(`,"token":true,"failed":1`), sev: "warn", text: "failed 1 times"},
 		{name: "no token", stats: is(`,"token":false`), sev: "warn", text: "no token"},
 		{name: "no token yet", stats: is(`,"token":false`), young: true, sev: "ok", text: "9 times"},
+		{name: "not told", stats: is(`,"token":true,"told":100,"untold":20`), sev: "warn", text: "did not take 20 of the 120 things"},
+		{name: "a few not told", stats: is(`,"token":true,"told":1000,"untold":30`), sev: "ok", text: "told the daemon 1030 things (30 not taken)"},
 		{name: "left alone", stats: is(`,"token":true,"open":true`), sev: "warn", text: "leaves the daemon alone"},
 	} {
 		edgeHealthDaemonStart = now.Add(-time.Hour)
