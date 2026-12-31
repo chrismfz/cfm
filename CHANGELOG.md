@@ -21,6 +21,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **On a site whose first steps are cfm-edge's (`on` in `/etc/cfm-edge/cfm-flow.conf`) it now says of each request whether it would have sent it where the edge's Lua did** (its `NATIVE-FLOW.md`, step 5.3): the clearance, the WAF's verdict, an armed deny, the daemon's
+  decision and the rules, in their order. The Lua decides; nothing changes for a visitor. `edge_health` `native-flow` counts and warns; `example.com off;` in
+  `/etc/cfm-edge/cfm-middle.conf` and a reload leave a site out. **Needs the cfm-edge of the same day**: upgrade both together.
 - **An open cfm-admin page costs the daemon far less.** One Dashboard tab kept `cfm` at 26-32 % of a core on a busy node, because its "WAF hits (24h)" card had every WAF event of the
   day read and parsed every 10 seconds. The card's two numbers are now counted by a request of their own (`/api/v1/waf/engine/counts`), every 30 seconds. Over 120,000 WAF events a day
   one such request took 2.1 s of CPU and 480 MB of memory traffic; it takes 0.22 s and next to none.
