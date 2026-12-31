@@ -20,68 +20,223 @@
 <div id="app" v-cloak>
     <div data-wd-section="topbar"></div>
 
-    <main class="layout">
-      <!-- ── One site ───────────────────────────────────────────────────── -->
-      <section class="card wide sc-one" v-if="shouldShow('site_cache')">
-        <div class="toolbar wrap">
-          <label for="sc-site"><strong>See one site</strong></label>
-          <div class="vpk">
-            <input id="sc-site" class="input input-wide" type="text" v-model.trim="scSiteTyped" placeholder="any part of its name, e.g. enautilia" autocomplete="off"
-              role="combobox" aria-autocomplete="list" aria-controls="sc-site-list" :aria-expanded="scSiteOpen ? 'true' : 'false'"
-              :aria-activedescendant="scSiteOpen && scSitePicks.length ? 'sc-site-' + scSiteIndex : null"
-              @focus="scSiteFocus" @input="scSiteInput" @blur="scSiteBlur"
-              @keydown.down.prevent="scSiteMove(1)" @keydown.up.prevent="scSiteMove(-1)" @keydown.enter.prevent="scSiteEnter" @keydown.esc="scSiteOpen = false" />
-            <ul id="sc-site-list" class="vpk-list" role="listbox" aria-label="Sites" v-show="scSiteOpen" @mousedown.prevent>
-              <li v-for="(s, i) in scSitePicks" :key="s.host" :id="'sc-site-' + i" role="option" class="vpk-opt" :class="{ on: i === scSiteIndex, current: s.host === scSite }"
-                :aria-selected="i === scSiteIndex ? 'true' : 'false'" @mousedown.prevent="openSCSite(s.host)" @mouseenter="scSiteIndex = i">
-                <span class="vpk-host">{{ s.host }}</span><span class="pill" :class="s.tone" v-if="s.tag">{{ s.tag }}</span>
-              </li>
-              <li class="vpk-empty muted" v-if="!scSitePicks.length">{{ !scLoaded && !scLoadError ? 'Loading the sites…' : 'No site known here has this in its name. A whole name can be looked up anyway: press Enter.' }}</li>
-            </ul>
-          </div>
-          <button class="btn-quiet" v-if="scSite" @click="closeSCSite">Close</button>
-        </div>
-        <p class="sc-short" v-if="!scSite && scSiteShort.length">
-          <button v-for="s in scSiteShort" :key="s.host" class="btn-quiet btn-sm" @click="openSCSite(s.host)">{{ s.host }}<span class="muted" v-if="s.kind === 'trial'"> · on trial</span></button>
-        </p>
-        <ul class="msg-list errors" v-if="scSiteError"><li>{{ scSiteError }}</li></ul>
-        <p class="muted" v-if="scSite && (!scReport || !scLoaded) && !scSiteError">Loading {{ scSite }}…</p>
+    <main class="layout sc-page">
+      <datalist id="cfm-vhost-list"><option v-for="h in knownVhosts" :key="h" :value="h"></option></datalist>
 
-        <template v-if="scReport && scLoaded">
-          <div class="sc-one-head">
-            <div>
-              <h2>{{ scReport.host }} <span class="pill" :class="scReport.tone">{{ scReport.pill }}</span></h2>
-              <p class="muted">{{ scReport.policyText }}<span v-if="scReport.covered"> By the policy of <code>{{ scReport.covered }}</code>. {{ scReport.coveredText }}</span></p>
-            </div>
-            <div class="toolbar wrap">
-              <button class="btn-sm" v-if="scReportCan.turnOn" :disabled="scBusy" @click="turnOnSCTrial(scReport.policy)">Turn the page cache on</button>
-              <button class="btn-quiet btn-sm" v-if="scReportCan.endTrial" :disabled="scBusy" @click="endSCTrial(scReport.policy)">End the trial</button>
-              <button class="btn-sm" v-if="scReportCan.trial" :disabled="scBusy" @click="startSCTrial(scReport.policy || scReport.host)">Start a trial</button>
-              <button class="btn-quiet btn-sm" v-if="scReportCan.edit" @click="editSCSite">Edit policy</button>
-              <button class="btn-quiet btn-sm" v-if="scReportCan.create" @click="newSCSite">New policy</button>
-              <button class="btn-quiet btn-sm" v-if="scReportCan.purge" :disabled="scBusy" @click="purgeSC(scReport.policy)">Purge</button>
-              <button class="btn-quiet btn-sm" @click="checkSCSite">Check one URL</button>
-            </div>
+      <!-- ── The list ───────────────────────────────────────────────────── -->
+      <template v-if="shouldShow('site_cache') && !scSite && !scToolNow">
+        <div class="sc-head">
+          <div>
+            <h1>{{ isScoped ? 'Make my sites faster' : 'Site cache' }}</h1>
+            <p class="muted">{{ isScoped ? scOverview.length + (scOverview.length === 1 ? ' site' : ' sites') + ' in your account' : 'Stored copies, so that a site answers faster and works less' }}</p>
           </div>
-          <p class="statusline" v-if="actionMsg">{{ actionMsg }}</p>
-          <div class="callout warn compact" v-if="scReport.warn">{{ scReport.warn }}</div>
-          <div class="callout compact" v-if="scReport.say"><strong v-if="scReport.stepped">Next step.</strong> {{ scReport.say }}
-            <template v-if="scReport.step">
-              <button class="btn-quiet btn-sm" v-if="scReport.step.step === 'longer' && scReport.step.set" :disabled="scBusy" @click="longerSCSite">Set</button>
-              <button class="btn-quiet btn-sm" v-else-if="scReport.step.step === 'ignore' || scReport.step.step === 'viewed'" :disabled="scBusy" @click="ignoreSCCause(scReport.step)">Ignore it</button>
-              <button class="btn-quiet btn-sm btn-danger" v-else-if="scReport.step.step === 'delete'" :disabled="scBusy" @click="removeSC(scReport.policy)">Delete</button>
-            </template>
-          </div>
-
-          <div class="toolbar" v-if="scReport.windowed">
-            <label for="sc-site-hours">Over</label>
-            <select id="sc-site-hours" class="input" v-model.number="scSiteHours" @change="refreshSCSite">
-              <option :value="24">24 hours</option>
-              <option :value="48">48 hours</option>
-              <option :value="168">7 days</option>
-              <option :value="720">30 days</option>
+          <div class="toolbar">
+            <details class="sc-menu">
+              <summary class="btn-quiet">{{ isScoped ? 'More' : 'Tools' }} ▾</summary>
+              <div class="sc-menu-list"><button v-for="t in scTools" :key="t.key" type="button" @click="openSCTool(t.key)">{{ t.name }}</button></div>
+            </details>
+            <select class="input" v-model.number="scHistoryHours" aria-label="Over" @change="refreshSCHistory">
+              <option :value="24">Last 24 h</option><option :value="48">Last 48 h</option><option :value="168">Last 7 days</option><option :value="720">Last 30 days</option>
             </select>
           </div>
+        </div>
+        <div class="callout danger compact" v-if="scCacheOff">
+          <strong>SITE_CACHE = 0 on this node:</strong> nothing is cached and the edge does not
+          read these policies.
+          <template v-if="isScoped">The server operator has turned Site Cache off; your policies
+            are kept and resume as they are when it is back on.</template>
+          <template v-else>They resume as they are when it is set back to 1; after a purge,
+            reload the edge before that (runbook §8).</template>
+        </div>
+        <div class="callout warn compact" v-if="!scCacheOff && scMicroMode === 'dryrun'">Pages are not stored on this server now<span v-if="isAdmin"> (<code>MICRO_CACHE_ENFORCE = 0</code>)</span>: only files are.</div>
+        <p class="statusline" v-if="actionMsg" role="status">{{ actionMsg }}</p>
+        <ul class="msg-list errors" v-if="scSiteError || scLoadError || scHistoryError || scGainError"><li v-for="e in [scSiteError, scLoadError, scHistoryError, scGainError].filter(Boolean)" :key="e">{{ e }}</li></ul>
+        <div class="callout warn compact" v-if="scUnloadable.length">
+          <strong>Stored policies this version cannot read.</strong>
+          <span class="muted">&nbsp;They are treated as opted out (never cached), for example after a downgrade.</span>
+          <span v-for="h in scUnloadable" :key="h" class="sc-unloadable">
+            <code>{{ h }}</code>
+            <button class="btn-quiet btn-sm" v-if="scHostValid(h)" :disabled="scBusy" @click="offUnloadableSC(h)" title="Replace it with an opt-out">Turn off</button>
+            <button class="btn-quiet btn-sm btn-danger" :disabled="scBusy" @click="removeSC(h)">Delete</button>
+          </span>
+        </div>
+        <div class="kpi-grid sc-tiles sc-three" v-if="!isScoped">
+          <div class="mini-card"><span class="muted">Sites with it on</span><strong>{{ scLoaded ? scOverviewCounts.on : '-' }}</strong><span class="muted">of {{ scOverviewCounts.all }} known here<span v-if="scOverviewCounts.trial"> · {{ scOverviewCounts.trial }} on trial</span></span></div>
+          <div class="mini-card"><span class="muted">Work it saved, {{ scWindow }}</span><strong>{{ scHistoryLoaded ? scWork.all : '-' }}</strong><span class="muted">{{ scHistoryLoaded ? scWork.sub : '' }}</span></div>
+          <div class="mini-card" :class="{ 'sc-attn': scTabCount.look }"><span class="muted">Need a look</span><strong>{{ scTabCount.look === '' ? '-' : scTabCount.look }}</strong><span class="muted">each with one step to take</span></div>
+        </div>
+
+        <section class="card wide">
+          <div class="toolbar wrap">
+            <template v-if="!isScoped"><button v-for="[k, text] in scTabs" :key="k" class="btn-quiet sc-tab" :class="{ 'btn-nav-active': !scFind && scTabNow === k }" :aria-pressed="!scFind && scTabNow === k ? 'true' : 'false'" @click="setSCTab(k)">{{ text }} {{ scTabCount[k] }}</button></template>
+            <input class="input sc-find" type="search" v-model.trim="scFind" placeholder="Find a site…" aria-label="Find a site" autocomplete="off" @keydown.enter.prevent="scFindEnter" />
+          </div>
+          <div class="table-wrap">
+            <table class="sc-list">
+              <thead><tr v-if="isScoped"><th>Site</th><th title="Images, css, js, fonts">Files</th><th title="For visitors who are not logged in and have no cart">Pages</th><th>How it goes</th><th></th></tr>
+                <tr v-else><th>Site</th><th title="Of the whole pages people opened">Pages from a copy</th><th>What we see</th><th></th></tr></thead>
+              <tbody>
+                <tr v-for="r in scOverviewPage" :key="r.host">
+                  <td><i class="sc-dot" :class="'sc-' + r.tone" v-if="!isScoped"></i><a class="sc-link" :href="'?site=' + encodeURIComponent(r.host)" @click.prevent="openSCSite(r.host)"><strong>{{ r.host }}</strong></a></td>
+                  <template v-if="isScoped">
+                    <td data-name="Files"><button type="button" class="sc-sw" role="switch" :aria-checked="r.files ? 'true' : 'false'" :aria-label="'Files of ' + r.host" :disabled="scBusy || !scLoaded || !!r.cover || r.frozen" @click="setSCFiles(r.host, r.entry, !r.files)"><span class="det-switch-track"></span></button></td>
+                    <td data-name="Pages"><button type="button" class="sc-sw" role="switch" :aria-checked="r.pages ? 'true' : 'false'" :aria-label="'Pages of ' + r.host" :title="r.allowed ? '' : 'After a trial of one day'" :disabled="scBusy || !scLoaded || !!r.cover || r.frozen || (r.wildcard && !r.allowed)" @click="setSCPages(r.host, r.entry, !r.pages)"><span class="det-switch-track"></span></button></td>
+                    <td class="sc-says"><i class="sc-dot" :class="'sc-' + r.tone"></i>{{ r.say }}<span class="muted" v-if="r.pages && r.pct !== '-'"> · {{ r.pct }} of its pages from a copy</span></td>
+                  </template>
+                  <template v-else>
+                    <td class="sc-pct"><template v-if="r.pages"><span class="gr-bartrack"><span class="gr-bar" :style="{ width: r.width + '%' }"></span></span>{{ r.pct }}</template><span class="muted" v-else>-</span></td>
+                    <td class="sc-says">{{ r.say }}</td>
+                  </template>
+                  <td><button v-if="isScoped && r.pages && !r.look && !r.cover" class="btn-quiet btn-sm" :disabled="scBusy" @click="purgeSC(r.host)">Empty</button>
+                    <button v-else class="btn-sm" :class="{ 'btn-quiet': !r.main }" :disabled="scBusy" @click="actSCRow(r)">{{ r.button }}</button></td>
+                </tr>
+                <tr v-if="!scFound.length"><td :colspan="isScoped ? 5 : 4" class="muted">{{ !scLoaded && !scLoadError ? 'Loading…' : scFind ? 'No site known here has this in its name.' : 'Nothing here.' }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="toolbar" v-if="scFound.length > scOverviewPage.length || scFindNew">
+            <button class="btn-quiet btn-sm" v-if="scFound.length > scOverviewPage.length" @click="scRowsShown += 200">Show more ({{ scFound.length - scOverviewPage.length }})</button>
+            <button class="btn-quiet btn-sm" v-if="scFindNew" @click="openSCSite(scFindNew)">Open {{ scFindNew }}</button>
+          </div>
+        </section>
+        <p class="muted" v-if="isScoped"><strong>Files</strong> are images, css and js. <strong>Pages</strong> are for visitors who are not logged in and have no cart; they can be turned on after a trial of one day.
+          "Try it for a day" changes nothing for visitors: tomorrow it says whether the site gains.</p>
+        <p class="muted" v-else>One row for each site, one step. Click a site for everything else.</p>
+      </template>
+
+      <!-- ── One site ───────────────────────────────────────────────────── -->
+      <template v-if="shouldShow('site_cache') && scSite">
+        <button type="button" class="sc-back" @click="closeSCSite">‹ {{ isScoped ? 'My sites' : 'Site cache' }}</button>
+        <div class="sc-head">
+          <div>
+            <h1>{{ scSite }}</h1>
+            <p class="muted" v-if="scReport && scLoaded"><span class="pill" :class="scReport.tone">{{ scReport.pill }}</span> <span v-if="scSet && scSet.entry" :title="scUpdatedTitle({ updatedMs: Date.parse(scSet.entry.updated_at) })">settings changed {{ scUpdatedText({ updatedMs: Date.parse(scSet.entry.updated_at) }) }}</span></p>
+          </div>
+          <div class="toolbar" v-if="scReport && scLoaded">
+            <button class="btn-quiet" v-if="scReportCan.purge && !scSet.cover" :disabled="scBusy" @click="purgeSC(scReport.policy)">Empty the cache</button>
+            <details class="sc-menu">
+              <summary class="btn-quiet">More ▾</summary>
+              <div class="sc-menu-list">
+                <button type="button" v-if="scReportCan.trial" :disabled="scBusy" @click="startSCTrial(scReport.policy || scReport.host)">Start a trial</button>
+                <button type="button" v-if="scReportCan.endTrial" :disabled="scBusy" @click="endSCTrial(scReport.policy)">End the trial</button>
+                <button type="button" v-if="isAdmin" @click="checkSC(scSite)">Check one address of it</button>
+                <button type="button" v-if="scSet.can && scReport.kind !== 'off'" :disabled="scBusy" @click="offSC(scSet.host)">Never store anything of it</button>
+                <button type="button" v-if="scSet.entry" :disabled="scBusy" @click="removeSC(scSet.host)">Delete its settings</button>
+              </div>
+            </details>
+          </div>
+        </div>
+        <p class="statusline" v-if="actionMsg" role="status">{{ actionMsg }}</p>
+        <ul class="msg-list errors" v-if="scSiteError || scLoadError"><li v-for="e in [scSiteError, scLoadError].filter(Boolean)" :key="e">{{ e }}</li></ul>
+        <p class="muted" v-if="(!scReport || !scLoaded) && !scSiteError && !scLoadError">Loading…</p>
+
+        <template v-if="scReport && scLoaded">
+          <div class="callout warn compact" v-if="scReport.warn">{{ scReport.warn }}</div>
+          <div class="callout warn compact" v-if="scSet.cover">This site follows the settings of <a class="sc-link" :href="'?site=' + encodeURIComponent(scSet.cover)" @click.prevent="openSCSite(scSet.cover)"><strong>{{ scSet.cover }}</strong></a>. {{ scReport.coveredText }}</div>
+          <p class="muted" v-else-if="scReport.covered">Its settings are those of <strong>{{ scReport.covered }}</strong>. {{ scReport.coveredText }}</p>
+          <div class="callout warn compact" v-if="scReport.kind === 'unreadable'">{{ scReport.policyText }}
+            <button class="btn-quiet btn-sm" :disabled="scBusy" @click="offUnloadableSC(scReport.policy)">Turn off</button>
+            <button class="btn-quiet btn-sm btn-danger" :disabled="scBusy" @click="removeSC(scReport.policy)">Delete</button></div>
+          <div class="callout warn compact" v-if="scRowOfSite && scRowOfSite.slow">{{ scRowOfSite.slow }}.</div>
+
+          <div class="sc-next" v-if="scReport.say || scSet.trial || scReportCan.trial" :class="{ on: scReport.stepped || scSet.trial }">
+            <div><strong v-if="scReport.stepped && scReport.step.step === 'longer'">Copies end before the next visitor comes.</strong><strong v-else-if="scReport.stepped && !scSet.cover && scRowOfSite && !scRowOfSite.slow">{{ scRowOfSite.say }}</strong><strong v-else-if="scSet.trial">{{ scSet.done ? 'The trial has run for a day.' : 'On trial: it stores nothing.' }}</strong>
+              <p>{{ scReport.say || (scSet.trial ? 'Its numbers did not load.' : 'A trial stores nothing and changes nothing for visitors: tomorrow it says whether the site gains.') }}</p></div>
+            <div class="toolbar">
+              <button class="btn-quiet" v-if="scSet.cover && scReport.stepped" @click="openSCSite(scSet.cover)">Open {{ scSet.cover }}</button>
+              <template v-else-if="scReport.step">
+                <button v-if="scReport.step.step === 'longer' && scReport.step.set" :disabled="scBusy" @click="longerSCSite">{{ scLongerButton(scReport.step.set) }}</button>
+                <button v-else-if="scReport.step.step === 'ignore' || scReport.step.step === 'viewed'" :disabled="scBusy" @click="ignoreSCCause(scReport.step)">Ignore it</button>
+                <button class="btn-danger" v-else-if="scReport.step.step === 'delete'" :disabled="scBusy" @click="removeSC(scReport.policy)">Delete its settings</button>
+              </template>
+              <button v-if="scSet.trial && scSet.allowed" :class="{ 'btn-quiet': !scSet.done }" :disabled="scBusy" @click="setSCPages(scSet.host, scSet.entry, true)">Turn pages on</button>
+              <button class="btn-quiet" v-if="scReportCan.endTrial" :disabled="scBusy" @click="endSCTrial(scReport.policy)">End the trial</button>
+              <button v-if="scReportCan.trial" :disabled="scBusy" @click="startSCTrial(scReport.policy || scReport.host)">Try it for a day</button>
+            </div>
+          </div>
+
+          <div class="sc-two">
+            <section class="card">
+              <h2>Settings</h2>
+              <div class="sc-set">
+                <div><strong>Files</strong><span class="muted">Images, css, js, fonts. The first thing to turn on</span></div>
+                <button type="button" class="sc-sw" role="switch" :aria-checked="scSet.files ? 'true' : 'false'" aria-label="Files" :disabled="scBusy || !scSet.can" @click="setSCFiles(scSet.host, scSet.entry, !scSet.files)"><span class="det-switch-track"></span></button>
+              </div>
+              <div class="sc-set">
+                <div><strong>Pages</strong><span class="muted">For visitors who are not logged in and have no cart</span><span class="muted" v-if="!scSet.allowed">{{ scSet.wildcard ? 'For many sites at once, only the server operator turns this on' : 'After a trial of one day' }}</span></div>
+                <button type="button" class="sc-sw" role="switch" :aria-checked="scSet.pages ? 'true' : 'false'" aria-label="Pages" :disabled="scBusy || !scSet.can || (scSet.wildcard && !scSet.allowed)" @click="setSCPages(scSet.host, scSet.entry, !scSet.pages)"><span class="det-switch-track"></span></button>
+              </div>
+              <template v-if="scSet.pages">
+                <div class="sc-fresh">
+                  <span class="muted" id="sc-fresh-of">How fresh must a page be?</span>
+                  <div class="sc-seg" role="group" aria-labelledby="sc-fresh-of">
+                    <button v-for="f in scFresh" :key="f.key" type="button" :class="{ on: scSet.fresh === f.key }" :aria-pressed="scSet.fresh === f.key ? 'true' : 'false'" :disabled="scBusy || !scSet.can" @click="setSCFresh(scSet.entry, f.key)"><strong>{{ f.name }}</strong><span>{{ f.text }}</span></button>
+                  </div>
+                  <span class="muted">A copy lives {{ scSet.times }}.</span>
+                </div>
+                <div class="sc-set" v-if="!scSet.wildcard">
+                  <div><strong>Empty it when I save</strong><span class="muted">WordPress, WooCommerce</span></div>
+                  <button type="button" class="sc-sw" role="switch" :aria-checked="scSet.saves ? 'true' : 'false'" aria-label="Empty it when I save" :disabled="scBusy || !scSet.can" @click="setSCSaves(scSet.host, scSet.saves ? 'off' : 'saves')"><span class="det-switch-track"></span></button>
+                </div>
+                <div class="sc-set" v-if="scSet.saves">
+                  <div><strong>And when an order comes in</strong><span class="muted">For a shop that shows its stock</span></div>
+                  <button type="button" class="sc-sw" role="switch" :aria-checked="scSet.saves === 'orders' ? 'true' : 'false'" aria-label="And when an order comes in" :disabled="scBusy || !scSet.can" @click="setSCSaves(scSet.host, scSet.saves === 'orders' ? 'saves' : 'orders')"><span class="det-switch-track"></span></button>
+                </div>
+              </template>
+            </section>
+
+            <section class="card">
+              <div class="toolbar sc-between"><h2>What it gives</h2>
+                <select class="input" v-model.number="scSiteHours" aria-label="Over" @change="refreshSCSite">
+                  <option :value="24">Last 24 h</option><option :value="48">Last 48 h</option><option :value="168">Last 7 days</option><option :value="720">Last 30 days</option>
+                </select></div>
+              <template v-if="scGlance && scSet.pages">
+                <div class="sc-big">{{ scGlance.pct }}</div>
+                <p class="muted">of the {{ scGlance.all }} pages people opened came from a copy</p>
+                <div class="sc-bar"><i v-for="p in scGlance.parts" :key="p.key" :class="'sc-' + p.key" :style="{ flexGrow: p.grow }" :title="p.text + ': ' + p.pct"></i></div>
+                <p class="sc-legend"><span v-for="p in scGlance.parts" :key="p.key"><i :class="'sc-' + p.key"></i>{{ p.pct }} {{ p.text }}</span></p>
+              </template>
+              <template v-else-if="scReport.trial && scReport.trial.people">
+                <div class="sc-big">{{ scReport.trial.copyPct }} %</div>
+                <p class="muted">of {{ scCount(scReport.trial.people) }} pages people opened would have been a copy, since the trial began</p>
+                <div class="sc-bar"><i v-for="p in scReport.trial.parts" :key="p.key" :class="'sc-' + p.key" :style="{ flexGrow: p.pages }" :title="p.text + ': ' + p.pages"></i></div>
+                <p class="sc-legend"><span v-for="p in scReport.trial.parts" :key="p.key"><i :class="'sc-' + p.key"></i>{{ p.pct }} % {{ p.text }}</span></p>
+              </template>
+              <p class="muted" v-else>{{ scSet.pages ? (scSiteHistory ? 'No page counted in this time.' : 'Not loaded.') : scSet.trial ? (scSiteGain ? 'No page of a visitor judged yet.' : 'Not loaded.') : 'Its pages are not stored.' }}</p>
+              <div class="sc-fact" v-if="scGlance && scGlance.takes && scSet.pages"><span class="muted">Without a copy the site takes</span><strong>{{ scGlance.takes }} a page</strong></div>
+              <div class="sc-fact" v-if="scGlance && scGlance.work && scSet.pages"><span class="muted">Work saved, pages</span><strong>{{ scGlance.work }}</strong></div>
+              <div class="sc-fact" v-if="scReport.trial && scReport.trial.people"><span class="muted">Work it would have saved</span><strong>{{ scReport.trial.saved }}</strong></div>
+              <div class="sc-fact" v-if="scFilesGlance"><span class="muted">Files from a copy</span><strong>{{ scFilesGlance.pct }}</strong></div>
+              <div class="sc-fact" v-if="scFilesGlance && scFilesGlance.work"><span class="muted">Work saved, files</span><strong>{{ scFilesGlance.work }}</strong></div>
+            </section>
+          </div>
+
+          <details class="card wide sc-more" v-if="scReport.causesOf">
+            <summary>Why not more? The reasons, one by one</summary>
+          <template v-if="scReport.causesOf">
+            <h3>Why the other pages were no copy</h3>
+            <p class="muted" v-if="scReport.causesOf.pages">Of {{ scCount(scReport.causesOf.pages) }} pages, {{ scReport.causesOf.text }}: {{ scPctText(scReport.causesOf.copies, scReport.causesOf.pages) }} {{ scReport.trial ? 'would have been' : 'were' }} a copy. Where the rest went, the most first.</p>
+            <div class="table-wrap" v-if="scReport.causes.length">
+              <table class="sc-causes">
+                <thead><tr><th>What stood in the way</th><th>Pages</th><th></th><th>What it is, and what to do</th></tr></thead>
+                <tbody>
+                  <tr v-for="c in scReport.causes" :key="c.key">
+                    <td>{{ c.name }}</td>
+                    <td>{{ scCount(c.pages) }}</td>
+                    <td class="sc-cause-bar"><span>{{ c.pct }}</span><div class="gr-bartrack"><div :class="c.blame ? 'gr-bar sc-blame' : 'gr-bar'" :style="{ width: c.width + '%' }"></div></div></td>
+                    <td>{{ c.say }}
+                      <button class="btn-quiet btn-sm" v-if="!scSet.cover && (c.step === 'ignore' || c.step === 'viewed')" :disabled="scBusy" @click="ignoreSCCause(c)">Ignore it</button>
+                      <button class="btn-quiet btn-sm" v-else-if="c.list && !scSet.cover" :disabled="scBusy" @click="ignoreSCCause(c)">{{ scIgnoreText({ unknown: true, host: scReport.policy, ignore: c.list }).button }}</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="muted" v-else>Nothing counted yet.</p>
+          </template>
+          </details>
+          <details class="card wide sc-more">
+            <summary>More numbers: by the hour, bots, files, data</summary>
+            <p class="muted">{{ scReport.policyText }}</p>
           <div class="kpi-grid sc-tiles" v-if="scReport.tiles.length">
             <div class="mini-card" v-for="t in scReport.tiles" :key="t.key" :title="t.title"><span class="muted">{{ t.label }}</span><strong>{{ t.value }}</strong><span class="muted">{{ t.sub }}</span></div>
           </div>
@@ -124,150 +279,20 @@
               </table>
             </div>
           </template>
-
-          <template v-if="scReport.causesOf">
-            <h3>Why the other pages were no copy</h3>
-            <p class="muted" v-if="scReport.causesOf.pages">Of {{ scCount(scReport.causesOf.pages) }} pages, {{ scReport.causesOf.text }}: {{ scPctText(scReport.causesOf.copies, scReport.causesOf.pages) }} {{ scReport.trial ? 'would have been' : 'were' }} a copy. Where the rest went, the most first.</p>
-            <div class="table-wrap" v-if="scReport.causes.length">
-              <table class="sc-causes">
-                <thead><tr><th>What stood in the way</th><th>Pages</th><th></th><th>What it is, and what to do</th></tr></thead>
-                <tbody>
-                  <tr v-for="c in scReport.causes" :key="c.key">
-                    <td>{{ c.name }}</td>
-                    <td>{{ scCount(c.pages) }}</td>
-                    <td class="sc-cause-bar"><span>{{ c.pct }}</span><div class="gr-bartrack"><div :class="c.blame ? 'gr-bar sc-blame' : 'gr-bar'" :style="{ width: c.width + '%' }"></div></div></td>
-                    <td>{{ c.say }}
-                      <button class="btn-quiet btn-sm" v-if="c.step === 'ignore' || c.step === 'viewed'" :disabled="scBusy" @click="ignoreSCCause(c)">Ignore it</button>
-                      <button class="btn-quiet btn-sm" v-else-if="c.list" :disabled="scBusy" @click="ignoreSCCause(c)">{{ scIgnoreText({ unknown: true, host: scReport.policy, ignore: c.list }).button }}</button></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <p class="muted" v-else>Nothing counted yet.</p>
-          </template>
-        </template>
-      </section>
-
-      <section class="card wide">
-        <h2>Site Cache</h2>
-        <p class="muted">
-          Per-vhost edge caching. It is <strong>off for every vhost until a policy arms it</strong>, and
-          every rule below holds whatever a policy says. The operator guide is
-          <code>docs/site-cache-runbook.md</code>.
-        </p>
-        <div class="kpi-grid sc-tiles" v-if="scLoaded && scEntries.length">
-          <div class="mini-card"><span class="muted">Page cache on</span><strong>{{ scTotals.on }} {{ scTotals.on === 1 ? 'site' : 'sites' }}</strong><span class="muted">{{ scTotals.trial }} on trial</span></div>
-          <div class="mini-card"><span class="muted">People served a copy, {{ scWindow }}</span><strong>{{ !scHistoryLoaded || scTotals.pct == null ? '-' : scTotals.pct + ' %' }}</strong><span class="muted" v-if="scHistoryLoaded">{{ scTotals.copies }} of {{ scTotals.people }} pages</span></div>
-          <div class="mini-card"><span class="muted">Site time saved, {{ scWindow }}</span><strong>{{ scHistoryLoaded ? scTotals.savedText : '-' }}</strong><span class="muted" v-if="scHistoryLoaded">next to {{ scTotals.fetchedText }} for what was fetched</span></div>
-          <div class="mini-card"><span class="muted">Given from copies, {{ scWindow }}</span><strong>{{ scHistoryLoaded ? scTotals.bytesText : '-' }}</strong><span class="muted">pages and static files</span></div>
-        </div>
-        <div class="callout-row">
-          <div class="callout">
-            <strong>Static tier (A).</strong> css, js, fonts and images, on HTTP and HTTPS, kept as
-            long as the origin's <code>Cache-Control</code> / <code>Expires</code> say (1 h when it
-            sends none). It reads no request cookie: anything per-user must be marked
-            <code>private</code> by the origin.
-          </div>
-          <div class="callout" :class="{ warn: scMicroMode !== 'enforced' || scCacheOff }">
-            <strong>Micro tier (B).</strong> Anonymous GET/HEAD over HTTPS, for 5 s to 24 h.
-            <template v-if="scCacheOff">This node: <strong>off</strong>
-              (<code>SITE_CACHE = 0</code>, below)<span v-if="scMicroMode === 'enforced'">; with
-              <code>MICRO_CACHE_ENFORCE = 1</code>, an armed micro tier is live again once it is back on</span>.</template>
-            <template v-else-if="scMicroMode === 'enforced'">This node: <strong>enforced</strong>
-              (<code>MICRO_CACHE_ENFORCE = 1</code>): an armed vhost's anonymous pages are served from cache.</template>
-            <template v-else-if="scMicroMode === 'dryrun'">This node: <strong>dry run</strong>
-              (<code>MICRO_CACHE_ENFORCE = 0</code><span v-if="isScoped">, set by the server operator</span>): nothing is stored, the debug stamp only reports what would be.</template>
-            <template v-else-if="scLoaded || scLoadError">This node's <code>MICRO_CACHE_ENFORCE</code> could not be read:
-              <strong>treat an armed micro tier as live</strong>.</template>
-          </div>
-          <div class="callout">
-            <strong>Never cached, on either tier:</strong> a request with <code>Authorization</code>,
-            a response with <code>Set-Cookie</code> (micro: unless every cookie is a tracking one — <code>_fbp</code>, <code>_ga</code>… — which is then removed) / <code>private</code> / <code>no-store</code>,
-            a non-200, panel and webmail hosts. The micro tier also skips session cookies,
-            credential headers, partial-page requests and admin paths.
-          </div>
-        </div>
-        <div class="callout danger compact" v-if="scCacheOff">
-          <strong>SITE_CACHE = 0 on this node:</strong> nothing is cached and the edge does not
-          read these policies.
-          <template v-if="isScoped">The server operator has turned Site Cache off; your policies
-            are kept and resume as they are when it is back on.</template>
-          <template v-else>They resume as they are when it is set back to 1; after a purge,
-            reload the edge before that (runbook §8).</template>
-        </div>
-      </section>
-
-      <section class="card wide" v-if="shouldShow('site_cache')">
-        <datalist id="cfm-vhost-list"><option v-for="h in knownVhosts" :key="h" :value="h"></option></datalist>
-
-        <div class="toolbar wrap" id="sc-editor">
-          <button :class="scMode === 'editor' ? '' : 'btn-quiet'" @click="setSCMode('editor')">{{ scEditHost ? 'Edit policy' : 'New policy' }}</button>
-          <button :class="scMode === 'recipes' ? '' : 'btn-quiet'" @click="setSCMode('recipes')">Recipes</button>
-        </div>
-
-        <!-- ── Recipes ─────────────────────────────────────────────────── -->
-        <div v-if="scMode === 'recipes'" class="recipes-pane">
-          <p class="muted">A recipe applies a ready-made policy to one or more vhosts. It changes only the tier it names: a vhost that already caches static assets keeps them.</p>
-          <div class="recipe-grid">
-            <button v-for="r in scRecipes" :key="r.key" class="recipe-card" :class="{ selected: scRecipeKey === r.key }" @click="selectSCRecipe(r.key)">
-              <span class="recipe-title">{{ r.title }}</span>
-              <span class="recipe-desc muted">{{ r.description }}</span>
-            </button>
-          </div>
-
-          <section class="mini-card recipe-detail" v-if="scSelectedRecipe">
-            <h3>{{ scSelectedRecipe.title }}</h3>
-            <p class="muted">{{ scSelectedRecipe.description }}</p>
-            <div class="form-grid">
-              <template v-for="v in scSelectedRecipe.vars" :key="v.key">
-                <label :for="'sc-recipe-var-' + v.key">{{ v.label }}</label>
-                <select v-if="v.type === 'select'" :id="'sc-recipe-var-' + v.key" class="input" v-model="scRecipeVars[v.key]">
-                  <option v-for="o in v.options" :key="o" :value="o">{{ o }}</option>
-                </select>
-                <div v-else-if="v.type === 'presets'" :id="'sc-recipe-var-' + v.key">
-                  <label class="form-check" v-for="o in v.options" :key="o.value">
-                    <input type="checkbox" :value="o.value" v-model="scRecipeVars[v.key]" /><span>{{ o.label }}</span>
-                  </label>
-                  <p class="muted form-hint">{{ v.hint }}</p>
-                </div>
-                <input v-else :id="'sc-recipe-var-' + v.key" class="input" type="text" v-model.trim="scRecipeVars[v.key]"
-                  :placeholder="v.placeholder || v.default || ''" :list="v.type === 'vhosts' ? 'cfm-vhost-list' : null" />
-              </template>
-            </div>
-            <ul class="msg-list errors" v-if="scRecipeVarErrors.length"><li v-for="e in scRecipeVarErrors" :key="e">{{ e }}</li></ul>
-
-            <div class="table-wrap" v-if="scRecipePreview.length">
-              <table class="mini-table">
-                <thead><tr><th>Vhost</th><th>Sets</th><th>Effect</th></tr></thead>
-                <tbody>
-                  <tr v-for="row in scRecipePreview" :key="row.patch.host">
-                    <td><code>{{ row.patch.host }}</code></td>
-                    <td>{{ scPatchSummary(row.patch) }}</td>
-                    <td class="muted">{{ row.note }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <ul class="msg-list warnings" v-if="scSelectedRecipe.warnings && scSelectedRecipe.warnings.length">
-              <li v-for="w in scSelectedRecipe.warnings" :key="w">{{ w }}</li>
-            </ul>
-            <div class="toolbar">
-              <button :disabled="scBusy || !scRecipePreview.length" @click="createSCRecipe">Apply to {{ scRecipePreview.length }} {{ scRecipePreview.length === 1 ? 'vhost' : 'vhosts' }}</button>
-            </div>
-          </section>
-        </div>
-
-        <div class="exclude-grid" v-if="scMode === 'editor'">
-          <!-- ── Editor ─────────────────────────────────────────────────── -->
-          <section class="mini-card rule-editor">
-            <h3>{{ scEditHost ? 'Edit ' + scEditHost : 'New policy' }}</h3>
+            <template v-if="scReport.trial">
+              <p v-if="scReport.trial.freedPct != null">If the site stopped giving everyone a session, or a cookie it can do without: up to <strong>{{ scReport.trial.freedPct }} %</strong>, {{ scReport.trial.freed }}.</p>
+              <p class="muted" v-if="scReport.trial.botPct != null">Bots: {{ scReport.trial.botPct }} % would have been a copy.</p>
+            </template>
+          </details>
+          <details id="sc-advanced" class="card wide sc-more" v-if="scInScope(scSet.host) && !scReport.noSite && scReport.kind !== 'unreadable'" :open="scAdvanced" @toggle="scAdvanced = $event.target.open">
+            <summary>Advanced: cookies, old copies, exact times</summary>
             <div class="form-grid">
               <label for="sc-host">Vhost</label>
-              <input id="sc-host" class="input" type="text" v-model.trim="scForm.host" :disabled="!!scEditHost" list="cfm-vhost-list" placeholder="shop.example.com or *.example.com" />
+              <input id="sc-host" class="input" type="text" v-model.trim="scForm.host"  disabled placeholder="shop.example.com or *.example.com" />
               <p class="muted form-hint">An exact host (it covers its <code>www.</code> name too, or the bare one, unless that has a policy of its own), or <code>*.example.com</code> for every sub-host (not example.com itself). A host with a policy of its own ignores the wildcard; the most specific wildcard wins.</p>
             </div>
 
-            <div class="step-title">Static tier (A)</div>
+            <div class="step-title">Files</div>
             <div class="form-grid">
               <label for="sc-static-on">Cache</label>
               <label class="form-check"><input id="sc-static-on" type="checkbox" v-model="scForm.staticOn" /><span>static assets (css, js, map, fonts, png/jpg/gif/webp/ico)</span></label>
@@ -278,13 +303,13 @@
               <p class="muted form-hint">How long is up to the origin's cache headers (1 h when it sends none). The recipe is a label: both behave the same.</p>
             </div>
 
-            <div class="step-title">Micro tier (B)</div>
+            <div class="step-title">Pages</div>
             <div class="form-grid">
               <label for="sc-micro-on">Cache</label>
-              <label class="form-check"><input id="sc-micro-on" type="checkbox" v-model="scForm.microOn" /><span>anonymous pages over HTTPS (GET/HEAD through <code>location /</code>)</span></label>
+              <label class="form-check"><input id="sc-micro-on" type="checkbox" v-model="scForm.microOn" :disabled="!scSet.allowed && !scForm.microOn" /><span>anonymous pages over HTTPS (GET/HEAD through <code>location /</code>)<span v-if="!scSet.allowed">: after a trial of one day</span></span></label>
               <label>Preset</label>
               <div class="toolbar">
-                <button v-for="p in scPresets" :key="p" type="button" class="btn-sm" :class="scFormPreset === p ? '' : 'btn-quiet'" @click="scApplyPreset(p)">{{ p }}</button>
+                <button v-for="p in scPresets" :key="p" type="button" class="btn-sm" :class="scFormPreset === p ? '' : 'btn-quiet'" :disabled="!scSet.allowed" @click="scApplyPreset(p)">{{ p }}</button>
                 <span class="muted">sets the three below; change any of them after.</span>
               </div>
               <label for="sc-micro-ttl">TTL</label>
@@ -335,48 +360,32 @@
               <ul class="msg-list warnings" v-if="scShownValidation.warnings.length"><li v-for="w in scShownValidation.warnings" :key="w">{{ w }}</li></ul>
               <ul class="msg-list warnings" v-if="scEditStale === 'changed'"><li>This policy changed since you opened it. Saving sends only what you changed here; <a href="#" @click.prevent="reloadSCEdit">reload it</a> to see the new values.</li></ul>
               <ul class="msg-list errors" v-if="scEditStale === 'gone'"><li>This policy was deleted since you opened it: saving is off, so it is not recreated by accident.</li></ul>
+              <div class="toolbar" v-if="scExistingForNew || scEditStale === 'gone'"><span v-if="scExistingForNew">{{ scExistingForNew.host }} has settings now: these cannot be saved next to them.</span> <button class="btn-quiet btn-sm" @click="loadSCEditor(true)">Begin from its settings as they are now: what you typed here goes</button></div>
               <p class="muted" v-if="scEditHost && !scHasChanges && !scEditStale">No changes to save.</p>
               <p class="muted" v-if="!scEditHost && scLoadError">The policy list did not load: creating a policy waits for it, so an existing one is not replaced.</p>
-              <div class="toolbar" v-if="scExistingForNew">
-                <button class="btn-quiet btn-sm" @click="editSC(scExistingForNew)">Edit the policy of {{ scExistingForNew.host }}</button>
-              </div>
             </div>
 
             <div class="toolbar">
               <button :disabled="!canSaveSC" @click="saveSC">{{ scEditHost ? 'Save changes' : 'Create policy' }}</button>
-              <button class="btn-quiet" @click="resetSCForm">{{ scEditHost ? 'New policy' : 'Clear' }}</button>
+              <button class="btn-quiet" @click="undoSCEdit">Undo my changes</button>
             </div>
-          </section>
+          </details>
+        </template>
+      </template>
 
-          <!-- ── Check one URL ──────────────────────────────────────────── -->
-          <section class="mini-card">
-            <h3>Check one URL</h3>
-            <p class="muted">Run this <strong>on the server itself</strong>. The edge adds an <code>X-CFM-Cache</code> header only for trusted sources (the box, its own IPs, <code>IGNORE_IPS</code> / <code>IGNORE_NETS</code>). Port 443 on the box reaches the origin, not the edge, hence :9043.</p>
-            <div class="form-grid">
-              <label for="sc-check-host">Vhost</label>
-              <input id="sc-check-host" class="input" type="text" v-model.trim="scCheckHost" list="cfm-vhost-list" :placeholder="scForm.host || 'shop.example.com'" />
-              <label for="sc-check-path">Path</label>
-              <input id="sc-check-path" class="input" type="text" v-model.trim="scCheckPath" placeholder="/some/page" />
-            </div>
-            <template v-if="scCheckCurl">
-              <pre class="sc-curl">{{ scCheckCurl }}</pre>
-              <div class="toolbar">
-                <button class="btn-quiet btn-sm" @click="copySCCurl">{{ scCopied ? 'Copied' : 'Copy' }}</button>
-                <span class="muted">Replace <code>VHOST_IP</code> with the IP the vhost listens on.</span>
-              </div>
-            </template>
-            <p class="muted" v-else>Enter a valid vhost to build the command.</p>
-            <ul class="msg-list hints">
-              <li><code>status=HIT</code> (or MISS, EXPIRED, BYPASS…) is nginx's cache verdict for a request that went through a cache location.</li>
-              <li><code>microcache=would/5s</code> means the micro tier would cache this page for 5 s; <code>microcache=bypass:&lt;reason&gt;</code> says why not (<code>auth:&lt;cookie&gt;</code>, <code>path</code>, <code>method</code>…). Both show even in a dry run.</li>
-              <li>A request from the box skips the WAF and challenge, so for a page the stamp shows the would-verdict only; real traffic's verdict is <code>ucache="…"</code> in the edge's <code>access.log</code>.</li>
-              <li>No header at all: <code>SITE_CACHE = 0</code>, an untrusted source, no policy for the host, an opt-out no wildcard covers, or the :9080 listener.</li>
-            </ul>
-          </section>
+      <!-- ── Tools ──────────────────────────────────────────────────────── -->
+      <template v-if="shouldShow('site_cache') && !scSite && scToolNow">
+        <button type="button" class="sc-back" @click="openSCTool('')">‹ {{ isScoped ? 'My sites' : 'Site cache' }}</button>
+        <div class="toolbar wrap"><button v-for="t in scTools" :key="t.key" class="btn-quiet btn-sm" :class="{ 'btn-nav-active': scToolNow === t.key }" @click="openSCTool(t.key)">{{ t.name }}</button></div>
+        <p class="statusline" v-if="actionMsg" role="status">{{ actionMsg }}</p>
+        <div class="callout danger compact" v-if="scLoadError">{{ scLoadError }}</div>
+        <div class="toolbar wrap" v-if="['numbers', 'cookies', 'gain', 'hits'].includes(scToolNow)">
+          <input class="input input-wide" type="search" v-model.trim="scSearch" placeholder="Only sites with this in their name" aria-label="Only sites with this in their name" />
         </div>
 
-        <p class="statusline" v-if="actionMsg">{{ actionMsg }}</p>
-        <div class="callout danger compact" v-if="scLoadError">{{ scLoadError }}</div>
+        <section class="card wide" v-if="scToolNow === 'policies'">
+          <h2>All settings</h2>
+          <p class="muted">One row for each site or <code>*.example.com</code> that something was set for. For another, type its name in "Find a site" on the first page.</p>
         <div class="callout warn compact" v-if="scUnloadable.length">
           <strong>Stored policies this version cannot read.</strong>
           <span class="muted">&nbsp;They are treated as opted out (never cached), for example after a downgrade.</span>
@@ -386,8 +395,6 @@
             <button class="btn-quiet btn-sm btn-danger" :disabled="scBusy" @click="removeSC(h)">Delete</button>
           </span>
         </div>
-
-        <!-- ── List ─────────────────────────────────────────────────────── -->
         <div class="toolbar wrap">
           <button class="btn-quiet btn-sm" :class="{ 'btn-nav-active': scQuick === '' }" @click="scQuick = ''">All {{ scCounts.all }}</button>
           <button class="btn-quiet btn-sm" :class="{ 'btn-nav-active': scQuick === 'static' }" @click="setSCQuick('static')">Static on {{ scCounts.static }}</button>
@@ -435,101 +442,28 @@
                   <span v-else class="muted">-</span>
                 </td>
                 <td class="actions-cell">
-                  <button class="btn-quiet btn-sm" @click="editSC(row)">Edit</button>
-                  <button class="btn-quiet btn-sm" @click="checkSC(row.host)" title="Build the debug-stamp command for this vhost">Check</button>
+                  <button class="btn-quiet btn-sm" @click="openSCEditor(row.host)">Edit</button>
+                  <button class="btn-quiet btn-sm" v-if="isAdmin" @click="checkSC(row.host)" title="Build the debug-stamp command for this vhost">Check</button>
                   <button class="btn-quiet btn-sm" v-if="!row.optOut" :disabled="scBusy" @click="purgeSC(row.host)" title="Drop this policy's cached objects">Purge</button>
                   <button class="btn-quiet btn-sm" v-if="!row.optOut" :disabled="scBusy" @click="offSC(row.host)" title="Both tiers off: an opt-out (kept as a policy)">Turn off</button>
                   <button class="btn-quiet btn-sm btn-danger" :disabled="scBusy" @click="removeSC(row.host)" title="Delete the policy (a covering wildcard applies again)">Delete</button>
                 </td>
               </tr>
-              <tr v-if="!scFiltered.length"><td colspan="7" class="muted">{{ !scLoaded ? 'Loading…' : (scRows.length ? 'No policy matches the filter.' : (isScoped ? 'You have no policy yet. Create one or pick a recipe above.' : 'No vhost is cached yet. Create a policy or pick a recipe above.')) }}</td></tr>
+              <tr v-if="!scFiltered.length"><td colspan="7" class="muted">{{ !scLoaded ? 'Loading…' : (scRows.length ? 'No policy matches the filter.' : 'Nothing is set for any site yet.') }}</td></tr>
             </tbody>
           </table>
         </div>
         <p class="muted">A policy change or a purge is at the edge in about 2 s.</p>
-      </section>
+        </section>
 
-      <section class="card wide" v-if="shouldShow('site_cache')">
-        <h2>Would gain most</h2>
-        <p class="muted">Sites without the page cache, by the server time that copies could save<span v-if="scGainHours"> (the last {{ scGainHours }} h)</span>.
-          "Up to": if nothing stood in the way, with copies up to 1 h old. The log does not say which cookies a visitor has, so only a
-          <strong>trial</strong> gives the real number: it stores nothing and changes nothing for visitors.</p>
-        <ul class="msg-list errors" v-if="scGainError"><li>{{ scGainError }}</li></ul>
-        <div class="callout warn compact" v-if="scTrials.length && (scCacheOff || scMicroMode === 'dryrun')">
-          <strong>No trial counts now:</strong> the page cache is off on this node (<code>SITE_CACHE</code> / <code>MICRO_CACHE_ENFORCE</code>).</div>
-
-        <div class="mini-card sc-trial" v-for="t in scTrials" :key="t.host">
-          <h3><a class="sc-link" :href="'?site=' + encodeURIComponent(t.host)" @click.prevent="openSCSite(t.host)" title="See this site alone">{{ t.host }}</a> <span class="pill info">on trial, day {{ t.day }}</span></h3>
-          <p class="muted" v-if="!t.judged">No page judged yet: the site had no visitor since the trial began, or the page cache is switched off on this node.</p>
-          <p class="muted" v-else-if="!t.people">No page of people yet. Bots: {{ t.botPct }} % would have been a copy.</p>
-          <template v-else>
-            <p class="muted">Where {{ t.people }} pages of people went<span v-if="!t.enough">: too few to tell much yet</span></p>
-            <div class="sc-bar"><i v-for="p in t.parts" :key="p.key" :class="'sc-' + p.key" :style="{ flexGrow: p.pages }" :title="p.text + ': ' + p.pages"></i></div>
-            <p class="sc-legend"><span v-for="p in t.parts" :key="p.key"><i :class="'sc-' + p.key"></i>{{ p.pct }} % {{ p.text }}</span></p>
-            <p><strong>{{ t.copyPct }} %</strong> would have been a copy, {{ t.saved }} of server time saved since it began.
-              <span v-if="t.freedPct != null">If the site stopped giving everyone a session, or a cookie it can do without: up to <strong>{{ t.freedPct }} %</strong>, {{ t.freed }}.</span>
-              <span class="muted" v-if="t.botPct != null"> Bots: {{ t.botPct }} %.</span></p>
-            <div class="table-wrap" v-if="t.cookies.length">
-              <table>
-                <thead><tr><th>Cookie in the way</th><th>What happened</th><th title="Of people and bots">Pages</th><th>What to do</th></tr></thead>
-                <tbody><tr v-for="c in t.cookies" :key="c.what + c.cookie"><td><code>{{ c.cookie }}</code></td><td>{{ c.what }}</td><td>{{ c.pages }}</td><td>{{ c.advice }}</td></tr></tbody>
-              </table>
-            </div>
-            <p class="muted" v-if="t.why.length">Why pages were kept out: {{ t.why.join(' · ') }}</p>
-          </template>
-          <div class="toolbar">
-            <button class="btn-sm" :disabled="scBusy" @click="turnOnSCTrial(t.host)">Turn the page cache on</button>
-            <button class="btn-quiet btn-sm" :disabled="scBusy" @click="endSCTrial(t.host)">End the trial</button>
-          </div>
+        <section class="card wide" v-if="scToolNow === 'numbers'">
+          <h2>What it gave</h2>
+        <div class="kpi-grid sc-tiles" v-if="scLoaded && scEntries.length">
+          <div class="mini-card"><span class="muted">Page cache on</span><strong>{{ scTotals.on }} {{ scTotals.on === 1 ? 'site' : 'sites' }}</strong><span class="muted">{{ scTotals.trial }} on trial</span></div>
+          <div class="mini-card"><span class="muted">People served a copy, {{ scWindow }}</span><strong>{{ !scHistoryLoaded || scTotals.pct == null ? '-' : scTotals.pct + ' %' }}</strong><span class="muted" v-if="scHistoryLoaded">{{ scTotals.copies }} of {{ scTotals.people }} pages</span></div>
+          <div class="mini-card"><span class="muted">Site time saved, {{ scWindow }}</span><strong>{{ scHistoryLoaded ? scTotals.savedText : '-' }}</strong><span class="muted" v-if="scHistoryLoaded">next to {{ scTotals.fetchedText }} for what was fetched</span></div>
+          <div class="mini-card"><span class="muted">Given from copies, {{ scWindow }}</span><strong>{{ scHistoryLoaded ? scTotals.bytesText : '-' }}</strong><span class="muted">pages and static files</span></div>
         </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Vhost</th><th>Pages, people</th><th>Could be copies</th><th title="People's and bots' together">Time saved</th><th>A page takes</th><th></th><th></th></tr></thead>
-            <tbody>
-              <tr v-for="c in scCandidates" :key="c.host">
-                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(c.host)" @click.prevent="openSCSite(c.host)" title="See this site alone"><code>{{ c.host }}</code></a></td>
-                <td>{{ c.people }}<span class="muted"> · {{ c.bots }} bots</span></td>
-                <td>{{ c.couldPct == null ? '-' : 'up to ' + c.couldPct + ' %' }}</td>
-                <td>up to {{ c.saved }}</td>
-                <td>{{ c.takes }}</td>
-                <td class="muted">{{ c.note }}</td>
-                <td><button class="btn-quiet btn-sm" :disabled="scBusy" @click="startSCTrial(c.host)">Start a trial</button></td>
-              </tr>
-              <tr v-if="!scCandidates.length"><td colspan="7" class="muted">No numbers yet. They start with the traffic after the upgrade.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="card wide" v-if="shouldShow('site_cache')">
-        <h2>Sites with the page cache</h2>
-        <p class="muted">How each does, and what could be done next: from the pages people opened over the last 48 h, and only since its policy last changed. Nothing changes until you press a button.</p>
-        <div class="table-wrap">
-          <table class="sc-table sc-sites">
-            <thead><tr><th>Vhost</th><th>State</th><th title="Of the whole pages people opened: what a script fetches, API and admin paths are left out">People, a copy</th><th title="The copies of pages times what a fetch of the same site took">Time saved, {{ scWindow }}</th><th>Copies live</th><th>Next step</th></tr></thead>
-            <tbody>
-              <tr v-for="s in scSites" :key="s.host">
-                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(s.host)" @click.prevent="openSCSite(s.host)" title="See this site alone"><code>{{ s.host }}</code></a></td>
-                <td><span class="pill" :class="s.pill">{{ s.state }}</span></td>
-                <td>{{ s.copyPct == null ? '-' : s.copyPct + ' %' }}<span class="muted" v-if="s.people"> of {{ s.people }} in {{ s.hours }} h</span></td>
-                <td>{{ s.saved || '-' }}</td>
-                <td>{{ s.live }}</td>
-                <td><span :class="{ muted: !s.step }">{{ s.say || 'none' }}</span>
-                  <button class="btn-quiet btn-sm" v-if="s.step === 'longer' && s.set" :disabled="scBusy" @click="longerSC(s)">Set</button>
-                  <button class="btn-quiet btn-sm" v-else-if="s.step === 'ignore'" :disabled="scBusy" @click="ignoreSCCookie(s)">Ignore it</button>
-                  <button class="btn-quiet btn-sm" v-else-if="s.step === 'viewed'" :disabled="scBusy" @click="ignoreSCViewed(s.host)">Ignore it</button>
-                  <button class="btn-quiet btn-sm btn-danger" v-else-if="s.step === 'delete'" :disabled="scBusy" @click="removeSC(s.host)">Delete</button>
-                </td>
-              </tr>
-              <tr v-if="!scSites.length"><td colspan="6" class="muted">{{ scSitesEmpty }}</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="card wide" v-if="shouldShow('site_cache')">
-        <h2>What the cache gave</h2>
         <div class="toolbar">
           <label for="sc-hist-hours">Over</label>
           <select id="sc-hist-hours" class="input" v-model.number="scHistoryHours" @change="refreshSCHistory">
@@ -559,7 +493,43 @@
             </tbody>
           </table>
         </div>
-        <h3>Cookies that keep pages out of the cache</h3>
+          <h3>Sites with their pages stored</h3>
+        <p class="muted">How each does, and what could be done next: from the pages people opened over the last 48 h, and only since its policy last changed. Nothing changes until you press a button.</p>
+        <div class="table-wrap">
+          <table class="sc-table sc-sites">
+            <thead><tr><th>Vhost</th><th>State</th><th title="Of the whole pages people opened: what a script fetches, API and admin paths are left out">People, a copy</th><th title="The copies of pages times what a fetch of the same site took">Time saved, {{ scWindow }}</th><th>Copies live</th><th>Next step</th></tr></thead>
+            <tbody>
+              <tr v-for="s in scSites" :key="s.host">
+                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(s.host)" @click.prevent="openSCSite(s.host)" title="See this site alone"><code>{{ s.host }}</code></a></td>
+                <td><span class="pill" :class="s.pill">{{ s.state }}</span></td>
+                <td>{{ s.copyPct == null ? '-' : s.copyPct + ' %' }}<span class="muted" v-if="s.people"> of {{ s.people }} in {{ s.hours }} h</span></td>
+                <td>{{ s.saved || '-' }}</td>
+                <td>{{ s.live }}</td>
+                <td><span :class="{ muted: !s.step }">{{ s.say || 'none' }}</span>
+                  <button class="btn-quiet btn-sm" v-if="s.step === 'longer' && s.set" :disabled="scBusy" @click="longerSC(s)">Set</button>
+                  <button class="btn-quiet btn-sm" v-else-if="s.step === 'ignore'" :disabled="scBusy" @click="ignoreSCCookie(s)">Ignore it</button>
+                  <button class="btn-quiet btn-sm" v-else-if="s.step === 'viewed'" :disabled="scBusy" @click="ignoreSCViewed(s.host)">Ignore it</button>
+                  <button class="btn-quiet btn-sm btn-danger" v-else-if="s.step === 'delete'" :disabled="scBusy" @click="removeSC(s.host)">Delete</button>
+                </td>
+              </tr>
+              <tr v-if="!scSites.length"><td colspan="6" class="muted">{{ scSitesEmpty }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        </section>
+
+        <section class="card wide" v-if="scToolNow === 'cookies'">
+          <h2>Cookies that keep pages out of the cache</h2>
+        <div class="toolbar">
+          <label for="sc-cookie-hours">Over</label>
+          <select id="sc-cookie-hours" class="input" v-model.number="scHistoryHours" @change="refreshSCHistory">
+            <option :value="24">24 hours</option>
+            <option :value="48">48 hours</option>
+            <option :value="168">7 days</option>
+            <option :value="720">30 days</option>
+          </select>
+        </div>
+        <ul class="msg-list errors" v-if="scHistoryError"><li>{{ scHistoryError }}</li></ul>
         <p class="muted">Names only, over the same time; <code>*</code> stands for a random part. A page counts under the first such cookie in it, so
           when one is ignored another may show.</p>
         <div class="table-wrap">
@@ -577,15 +547,68 @@
                   <span v-else class="muted">{{ c.listed ? 'on its tracking cookies now' : c.whyNot }}</span>
                 </td>
               </tr>
-              <tr v-if="!scCookieRows.length"><td colspan="5" class="muted">None in this time.</td></tr>
+              <tr v-if="!scCookieRows.length"><td colspan="5" class="muted">{{ scHistoryError ? 'Not loaded.' : scHistoryLoaded ? 'None in this time.' : 'Loading…' }}</td></tr>
             </tbody>
           </table>
         </div>
         <p class="muted" v-if="scCookieRows.length > 50">The first 50 of {{ scCookieRows.length }}: filter by vhost above for the rest.</p>
-      </section>
+        </section>
 
-      <section class="card wide" v-if="shouldShow('site_cache')">
-        <h2>Hit counts</h2>
+        <section class="card wide" v-if="scToolNow === 'gain'">
+          <h2>Trials, and who could gain</h2>
+        <p class="muted">Sites without the page cache, by the server time that copies could save<span v-if="scGainHours"> (the last {{ scGainHours }} h)</span>.
+          "Up to": if nothing stood in the way, with copies up to 1 h old. The log does not say which cookies a visitor has, so only a
+          <strong>trial</strong> gives the real number: it stores nothing and changes nothing for visitors.</p>
+        <ul class="msg-list errors" v-if="scGainError"><li>{{ scGainError }}</li></ul>
+        <div class="callout warn compact" v-if="scTrials.length && (scCacheOff || scMicroMode === 'dryrun')">
+          <strong>No trial counts now:</strong> the page cache is off on this node (<code>SITE_CACHE</code> / <code>MICRO_CACHE_ENFORCE</code>).</div>
+
+        <div class="mini-card sc-trial" v-for="t in scTrials" :key="t.host">
+          <h3><a class="sc-link" :href="'?site=' + encodeURIComponent(t.host)" @click.prevent="openSCSite(t.host)" title="See this site alone">{{ t.host }}</a> <span class="pill info">on trial, day {{ t.day }}</span></h3>
+          <p class="muted" v-if="!t.judged">No page judged yet: the site had no visitor since the trial began, or the page cache is switched off on this node.</p>
+          <p class="muted" v-else-if="!t.people">No page of people yet. Bots: {{ t.botPct }} % would have been a copy.</p>
+          <template v-else>
+            <p class="muted">Where {{ t.people }} pages of people went<span v-if="!t.enough">: too few to tell much yet</span></p>
+            <div class="sc-bar"><i v-for="p in t.parts" :key="p.key" :class="'sc-' + p.key" :style="{ flexGrow: p.pages }" :title="p.text + ': ' + p.pages"></i></div>
+            <p class="sc-legend"><span v-for="p in t.parts" :key="p.key"><i :class="'sc-' + p.key"></i>{{ p.pct }} % {{ p.text }}</span></p>
+            <p><strong>{{ t.copyPct }} %</strong> would have been a copy, {{ t.saved }} of server time saved since it began.
+              <span v-if="t.freedPct != null">If the site stopped giving everyone a session, or a cookie it can do without: up to <strong>{{ t.freedPct }} %</strong>, {{ t.freed }}.</span>
+              <span class="muted" v-if="t.botPct != null"> Bots: {{ t.botPct }} %.</span></p>
+            <div class="table-wrap" v-if="t.cookies.length">
+              <table>
+                <thead><tr><th>Cookie in the way</th><th>What happened</th><th title="Of people and bots">Pages</th><th>What to do</th></tr></thead>
+                <tbody><tr v-for="c in t.cookies" :key="c.what + c.cookie"><td><code>{{ c.cookie }}</code></td><td>{{ c.what }}</td><td>{{ c.pages }}</td><td>{{ c.advice }}</td></tr></tbody>
+              </table>
+            </div>
+            <p class="muted" v-if="t.why.length">Why pages were kept out: {{ t.why.join(' · ') }}</p>
+          </template>
+          <div class="toolbar">
+            <button class="btn-sm" :disabled="scBusy" @click="setSCPages(t.host, scEntryOf(t.host), true)">Turn the page cache on</button>
+            <button class="btn-quiet btn-sm" :disabled="scBusy" @click="endSCTrial(t.host)">End the trial</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Vhost</th><th>Pages, people</th><th>Could be copies</th><th title="People's and bots' together">Time saved</th><th>A page takes</th><th></th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="c in scCandidates" :key="c.host">
+                <td><a class="sc-link" :href="'?site=' + encodeURIComponent(c.host)" @click.prevent="openSCSite(c.host)" title="See this site alone"><code>{{ c.host }}</code></a></td>
+                <td>{{ c.people }}<span class="muted"> · {{ c.bots }} bots</span></td>
+                <td>{{ c.couldPct == null ? '-' : 'up to ' + c.couldPct + ' %' }}</td>
+                <td>up to {{ c.saved }}</td>
+                <td>{{ c.takes }}</td>
+                <td class="muted">{{ c.note }}</td>
+                <td><button class="btn-quiet btn-sm" :disabled="scBusy" @click="startSCTrial(c.host)">Start a trial</button></td>
+              </tr>
+              <tr v-if="!scCandidates.length"><td colspan="7" class="muted">No numbers yet. They start with the traffic after the upgrade.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        </section>
+
+        <section class="card wide" v-if="scToolNow === 'hits'">
+          <h2>Live counts</h2>
         <p class="muted">
           Live counts since the daemon started, only for armed vhosts, both tiers in one row. A micro-tier page that is
           declined, or only evaluated in a dry run, is not counted: use the debug stamp for those.
@@ -614,7 +637,127 @@
           </table>
         </div>
         <p class="muted">STALE, UPDATING and REVALIDATED are served from cache too, but count against the strict ratio: read the breakdown, not only the percentage. Near-zero HIT with many MISS / EXPIRED usually means the origin sends <code>private</code>, <code>no-store</code> or <code>Set-Cookie</code>.</p>
-      </section>
+        </section>
+
+        <section class="card wide" v-if="scToolNow === 'recipes'">
+          <h2>Many sites at once</h2>
+          <p class="muted" v-if="isScoped">Pages can be turned on only for sites that were on trial for a day; Files for any.</p>
+          <div class="recipes-pane">
+          <p class="muted">A recipe applies a ready-made policy to one or more vhosts. It changes only the tier it names: a vhost that already caches static assets keeps them.</p>
+          <div class="recipe-grid">
+            <button v-for="r in scRecipes" :key="r.key" class="recipe-card" :class="{ selected: scRecipeKey === r.key }" @click="selectSCRecipe(r.key)">
+              <span class="recipe-title">{{ r.title }}</span>
+              <span class="recipe-desc muted">{{ r.description }}</span>
+            </button>
+          </div>
+
+          <section class="mini-card recipe-detail" v-if="scSelectedRecipe">
+            <h3>{{ scSelectedRecipe.title }}</h3>
+            <p class="muted">{{ scSelectedRecipe.description }}</p>
+            <div class="form-grid">
+              <template v-for="v in scSelectedRecipe.vars" :key="v.key">
+                <label :for="'sc-recipe-var-' + v.key">{{ v.label }}</label>
+                <select v-if="v.type === 'select'" :id="'sc-recipe-var-' + v.key" class="input" v-model="scRecipeVars[v.key]">
+                  <option v-for="o in v.options" :key="o" :value="o">{{ o }}</option>
+                </select>
+                <div v-else-if="v.type === 'presets'" :id="'sc-recipe-var-' + v.key">
+                  <label class="form-check" v-for="o in v.options" :key="o.value">
+                    <input type="checkbox" :value="o.value" v-model="scRecipeVars[v.key]" /><span>{{ o.label }}</span>
+                  </label>
+                  <p class="muted form-hint">{{ v.hint }}</p>
+                </div>
+                <input v-else :id="'sc-recipe-var-' + v.key" class="input" type="text" v-model.trim="scRecipeVars[v.key]"
+                  :placeholder="v.placeholder || v.default || ''" :list="v.type === 'vhosts' ? 'cfm-vhost-list' : null" />
+              </template>
+            </div>
+            <ul class="msg-list errors" v-if="scRecipeVarErrors.length"><li v-for="e in scRecipeVarErrors" :key="e">{{ e }}</li></ul>
+
+            <div class="table-wrap" v-if="scRecipePreview.length">
+              <table class="mini-table">
+                <thead><tr><th>Vhost</th><th>Sets</th><th>Effect</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in scRecipePreview" :key="row.patch.host">
+                    <td><code>{{ row.patch.host }}</code></td>
+                    <td>{{ scPatchSummary(row.patch) }}</td>
+                    <td class="muted">{{ row.note }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <ul class="msg-list warnings" v-if="scSelectedRecipe.warnings && scSelectedRecipe.warnings.length">
+              <li v-for="w in scSelectedRecipe.warnings" :key="w">{{ w }}</li>
+            </ul>
+            <div class="toolbar">
+              <button :disabled="scBusy || !scRecipePreview.length" @click="createSCRecipe">Apply to {{ scRecipePreview.length }} {{ scRecipePreview.length === 1 ? 'vhost' : 'vhosts' }}</button>
+            </div>
+          </section>
+          </div>
+        </section>
+
+        <section class="card wide" v-if="scToolNow === 'check' && isAdmin">
+          <h2>Check one address</h2>
+            <p class="muted">Run this <strong>on the server itself</strong>. The edge adds an <code>X-CFM-Cache</code> header only for trusted sources (the box, its own IPs, <code>IGNORE_IPS</code> / <code>IGNORE_NETS</code>). Port 443 on the box reaches the origin, not the edge, hence :9043.</p>
+            <div class="form-grid">
+              <label for="sc-check-host">Vhost</label>
+              <input id="sc-check-host" class="input" type="text" v-model.trim="scCheckHost" list="cfm-vhost-list" :placeholder="scForm.host || 'shop.example.com'" />
+              <label for="sc-check-path">Path</label>
+              <input id="sc-check-path" class="input" type="text" v-model.trim="scCheckPath" placeholder="/some/page" />
+            </div>
+            <template v-if="scCheckCurl">
+              <pre class="sc-curl">{{ scCheckCurl }}</pre>
+              <div class="toolbar">
+                <button class="btn-quiet btn-sm" @click="copySCCurl">{{ scCopied ? 'Copied' : 'Copy' }}</button>
+                <span class="muted">Replace <code>VHOST_IP</code> with the IP the vhost listens on.</span>
+              </div>
+            </template>
+            <p class="muted" v-else>Enter a valid vhost to build the command.</p>
+            <ul class="msg-list hints">
+              <li><code>status=HIT</code> (or MISS, EXPIRED, BYPASS…) is nginx's cache verdict for a request that went through a cache location.</li>
+              <li><code>microcache=would/5s</code> means the micro tier would cache this page for 5 s; <code>microcache=bypass:&lt;reason&gt;</code> says why not (<code>auth:&lt;cookie&gt;</code>, <code>path</code>, <code>method</code>…). Both show even in a dry run.</li>
+              <li>A request from the box skips the WAF and challenge, so for a page the stamp shows the would-verdict only; real traffic's verdict is <code>ucache="…"</code> in the edge's <code>access.log</code>.</li>
+              <li>No header at all: <code>SITE_CACHE = 0</code>, an untrusted source, no policy for the host, an opt-out no wildcard covers, or the :9080 listener.</li>
+            </ul>
+        </section>
+
+        <section class="card wide" v-if="scToolNow === 'rules'">
+          <h2>What is never stored</h2>
+          <p class="muted">Nothing is stored for a site until it is turned on, and every rule below holds whatever its settings say.<span v-if="isAdmin"> The operator guide is <code>docs/site-cache-runbook.md</code>.</span></p>
+        <div class="callout danger compact" v-if="scCacheOff">
+          <strong>SITE_CACHE = 0 on this node:</strong> nothing is cached and the edge does not
+          read these policies.
+          <template v-if="isScoped">The server operator has turned Site Cache off; your policies
+            are kept and resume as they are when it is back on.</template>
+          <template v-else>They resume as they are when it is set back to 1; after a purge,
+            reload the edge before that (runbook §8).</template>
+        </div>
+        <div class="callout-row">
+          <div class="callout">
+            <strong>Static tier (A).</strong> css, js, fonts and images, on HTTP and HTTPS, kept as
+            long as the origin's <code>Cache-Control</code> / <code>Expires</code> say (1 h when it
+            sends none). It reads no request cookie: anything per-user must be marked
+            <code>private</code> by the origin.
+          </div>
+          <div class="callout" :class="{ warn: scMicroMode !== 'enforced' || scCacheOff }">
+            <strong>Micro tier (B).</strong> Anonymous GET/HEAD over HTTPS, for 5 s to 24 h.
+            <template v-if="scCacheOff">This node: <strong>off</strong>
+              (<code>SITE_CACHE = 0</code>, above)<span v-if="scMicroMode === 'enforced'">; with
+              <code>MICRO_CACHE_ENFORCE = 1</code>, an armed micro tier is live again once it is back on</span>.</template>
+            <template v-else-if="scMicroMode === 'enforced'">This node: <strong>enforced</strong>
+              (<code>MICRO_CACHE_ENFORCE = 1</code>): an armed vhost's anonymous pages are served from cache.</template>
+            <template v-else-if="scMicroMode === 'dryrun'">This node: <strong>dry run</strong>
+              (<code>MICRO_CACHE_ENFORCE = 0</code><span v-if="isScoped">, set by the server operator</span>): nothing is stored, the debug stamp only reports what would be.</template>
+            <template v-else-if="scLoaded || scLoadError">This node's <code>MICRO_CACHE_ENFORCE</code> could not be read:
+              <strong>treat an armed micro tier as live</strong>.</template>
+          </div>
+          <div class="callout">
+            <strong>Never cached, on either tier:</strong> a request with <code>Authorization</code>,
+            a response with <code>Set-Cookie</code> (micro: unless every cookie is a tracking one — <code>_fbp</code>, <code>_ga</code>… — which is then removed) / <code>private</code> / <code>no-store</code>,
+            a non-200, panel and webmail hosts. The micro tier also skips session cookies,
+            credential headers, partial-page requests and admin paths.
+          </div>
+        </div>
+        </section>
+      </template>
 
     </main>
 </div>

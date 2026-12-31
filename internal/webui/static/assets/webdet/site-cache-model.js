@@ -164,7 +164,7 @@ export function runsAsStored(ttl) {
 // durationText: 90 -> "90 s", 600 -> "10 min", 3600 -> "1 h".
 export function durationText(secs) {
   if (secs >= 3600 && secs % 3600 === 0) return `${secs / 3600} h`;
-  if (secs >= 120 && secs % 60 === 0) return `${secs / 60} min`;
+  if (secs >= 60 && secs % 60 === 0) return `${secs / 60} min`;
   return `${secs} s`;
 }
 
@@ -350,7 +350,7 @@ export function longerText(set) {
   return `Copies of ${set.host}'s pages: ${durationText(microSeconds(mi.ttl))}` +
     (mi.stale ? `, and the old copy for up to ${durationText(microSeconds(mi.stale))} more while a new one is fetched` : "") + ". " +
     (set.auto_purge ? "They go when the owner saves in WordPress or WooCommerce. " : "") +
-    "A change that no auto-purge sees (another app, cron, the command line, admin-ajax.php; an order, unless auto-purge says orders) shows that much later. Its page cache starts over.";
+    "A change that comes otherwise (another app, cron, the command line, admin-ajax.php; an order, unless orders empty it too) shows that much later. Its stored pages begin anew.";
 }
 
 // cacheTotals: the tiles, over the same window as the rows.
@@ -776,6 +776,16 @@ export function validateForm(form, { original = null, inScope = () => true, exis
     if (cover) warnings.push(`${host} is covered by ${cover}: a policy of its own replaces the wildcard's for this host.`);
   }
   return { errors, warnings };
+}
+
+// twinHost: a site's other name, www.x for x and x for www.x.
+export const twinHost = (h) => (h.startsWith("www.") ? h.slice(4) : `www.${h}`);
+
+// policyHost: whose policy decides for a host, by the list: its own, that of its other name (www.x and x), or a wildcard's.
+export function policyHost(host, entries, unloadable = []) {
+  const h = canonHost(host);
+  const has = new Set([...(entries || []).map((e) => canonHost(e && e.host)), ...(unloadable || []).map(canonHost)]);
+  return has.has(h) ? h : has.has(twinHost(h)) ? twinHost(h) : coveringWildcard(h, entries);
 }
 
 // coveringWildcard: the stored "*.suffix" policy the edge would apply to host

@@ -1081,6 +1081,8 @@ cPanel — every rule here exists because of that. Design + as-built:
   cases in `scripts/tests/fixtures/site_cache_cases.txt`; both repositories hold the same file (cfm-edge's CI compares it with
   this one's main: merge here first). `TestEdgeCacheFixture` writes the policy file's fixture (`-update-edge-parity`; REVIEW the diff,
   a changed key is a behaviour change).
+- **A scoped caller turns the page tier on only after a day's trial** (`siteCacheScopedPages`, in the daemon; static is free, an admin
+  needs none). The page speaks of Files and Pages, one step for each site; no number leaves it, only its place (Advanced, More, Tools).
 - **The cfm-admin page model is a pinned copy.** `site-cache-model.js`
   mirrors the daemon's host / TTL / recipe / cookie rules and the edge's
   reading of a TTL; `site-cache-model.test.js` and

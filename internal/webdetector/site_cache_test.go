@@ -399,7 +399,7 @@ func TestSiteCacheStore_ApplyMerges(t *testing.T) {
 func TestSiteCacheStore_ApplyScopeAttribution(t *testing.T) {
 	s := newSiteCacheTestStore(t)
 	on := &SiteCacheTierPatch{Enabled: boolPtr(true), Recipe: strPtr("micro_safe")}
-	got, err := s.Apply(SiteCachePatch{Host: "Alice.com", Micro: on}, true)
+	got, err := s.Apply(SiteCachePatch{Host: "Alice.com", Static: &SiteCacheTierPatch{Enabled: boolPtr(true), Recipe: strPtr("static_lean")}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1055,7 +1055,7 @@ func TestSiteCacheAPI_ScopedCanMutateOwnHost(t *testing.T) {
 	_, mux := newSiteCacheAPITestEngine(t)
 
 	// Scoped token for mysite.com may set its own host.
-	rr := doRequest(mux, scopedCtx("mysite.com"), http.MethodPost, "/api/v1/site-cache/set", siteCacheSetBody(t, "mysite.com"))
+	rr := doRequest(mux, scopedCtx("mysite.com"), http.MethodPost, "/api/v1/site-cache/set", []byte(`{"host":"mysite.com","static":{"enabled":true,"recipe":"static_lean"}}`))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("scoped set own host: expected 200, got %d body=%s", rr.Code, rr.Body.String())
 	}
@@ -1066,6 +1066,13 @@ func TestSiteCacheAPI_ScopedCanMutateOwnHost(t *testing.T) {
 	}
 	if len(res.Entry.ScopeHosts) != 1 || res.Entry.ScopeHosts[0] != "mysite.com" {
 		t.Fatalf("scope_hosts not stamped from token: %+v", res.Entry.ScopeHosts)
+	}
+
+	// …not its page cache before a trial of a day, whatever the body claims…
+	rr = doRequest(mux, scopedCtx("mysite.com"), http.MethodPost, "/api/v1/site-cache/set",
+		[]byte(`{"host":"mysite.com","pages_tried":true,"trial_since":"2020-01-01T00:00:00Z","micro":{"enabled":true,"recipe":"micro_safe"}}`))
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "trial of one day") {
+		t.Fatalf("scoped page cache without a trial: %d %s", rr.Code, rr.Body.String())
 	}
 
 	// …but NOT another tenant's host.
@@ -1081,7 +1088,7 @@ func TestSiteCacheAPI_ScopedCanMutateOwnHost(t *testing.T) {
 func TestSiteCacheAPI_SetMergesAndStampsHostOnly(t *testing.T) {
 	e, mux := newSiteCacheAPITestEngine(t)
 	ctx := scopedCtx("mysite.com", "tenant-other.com", "tenant-third.com")
-	full := []byte(`{"host":"mysite.com","static":{"enabled":true,"recipe":"static_lean","ttl":"7d"},"micro":{"enabled":true,"recipe":"micro_safe","ttl":"1s"},"strict_cookies":true,"auth_cookies":["sess"]}`)
+	full := []byte(`{"host":"mysite.com","static":{"enabled":true,"recipe":"static_lean","ttl":"7d"},"micro":{"enabled":false,"recipe":"micro_safe","ttl":"1s"},"strict_cookies":true,"auth_cookies":["sess"]}`)
 	if rr := doRequest(mux, ctx, http.MethodPost, "/api/v1/site-cache/set", full); rr.Code != http.StatusOK {
 		t.Fatalf("create: %d %s", rr.Code, rr.Body.String())
 	}

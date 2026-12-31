@@ -33,6 +33,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `/var/lib/cfm/edge-node.policy` for it. **Needs the cfm-edge of the same day**: upgrade both together.
 
 ### Changed
+- **The Site cache page is one list, with one step for each site.** It opens on what needs a look: copies that end too early, a plugin that opens a session for everyone, a site that is slow by itself. A click on a
+  site shows its switches in plain words (Files, Pages, how fresh, empty it when I save) and what they give. Every number and setting of the old page is still there: under "Why not more?", "More numbers" and
+  "Advanced" of the site, and under Tools (More, for who is no admin; the command that checks one address, which runs on the server, is shown to an admin only). A reseller or a site's owner sees their sites with the two switches in each row.
+- **A reseller or a site's owner can turn the page cache on only after a trial of one day** (Files need none). The daemon refuses it before that, through the API too. A site that has it on keeps it and, if its owner turns it off from now on, may turn it on
+  again; an admin needs no trial. **Before a downgrade:** an older daemon cannot read the policy of a site whose page cache was turned off since this version, and stores nothing of that site, its static files included.
 - **On a site whose first steps are cfm-edge's (`on` in `/etc/cfm-edge/cfm-flow.conf`) it now says of each request whether it would have sent it where the edge's Lua did** (its `NATIVE-FLOW.md`, step 5.3): the clearance, the WAF's verdict, an armed deny, the daemon's
   decision and the rules, in their order. The Lua decides; nothing changes for a visitor. `edge_health` `native-flow` counts and warns; `example.com off;` in
   `/etc/cfm-edge/cfm-middle.conf` and a reload leave a site out. **Needs the cfm-edge of the same day**: upgrade both together.
@@ -52,6 +57,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   own belongs in `cfm.ignore` or on the fleet's ignore list (`docs/ignore-list.md`); check that yours are there, with their IPv6 addresses, before you upgrade.
 
 ### Fixed
+- **A Site Cache preset no longer replaces a stored policy that this version cannot read** (after a downgrade), its cookie lists with it: it is refused, as turning a tier on is.
 - **Reading the history no longer holds up its writes.** While a long read ran (the WAF log, the event history, the hit rates), each new event waited for it, and with it a visitor
   who had just solved a challenge. Reads now have connections of their own; the hourly cleanup waits for them without stopping the writes.
 
