@@ -20,17 +20,24 @@ tree() { # a server whose plugin has no resellers' page yet
     chmod +x "$T/usr/local/cpanel/bin/register_appconfig"
 }
 upgrade() { : > "$T/registered"; sh "$T/refresh.sh" > "$T/out" 2>&1; }
+wrong() { grep -vxF "$CONF" "$T/registered" | wc -l | tr -d ' '; }
 state() { echo "$([ -x "$CGI" ] && echo cgi) $([ -f "$CONF" ] && echo conf) registered=$(wc -l < "$T/registered" | tr -d ' ') warned=$(grep -c WARNING "$T/out" || true)"; }
 
 tree; upgrade; ok "an upgrade adds the page" "$(state)" "cgi conf registered=1 warned=0"
+ok "it registers that entry, and names /~account/" "$(wrong) $(grep -c 'mod_userdir' "$T/out")" "0 1"
 upgrade;       ok "the next one leaves it registered" "$(state)" "cgi conf registered=0 warned=0"
 tree; printf '#!/bin/sh\nexit 1\n' > "$T/usr/local/cpanel/bin/register_appconfig"; upgrade
 ok "a failed registration is said, and tried again" "$(state)" "cgi  registered=0 warned=2"
+tree; echo "name=old" > "$CONF"; upgrade; ok "a changed entry is registered again" "$(state) $(wrong)" "cgi conf registered=1 warned=0 0"
+echo "name=old" > "$CONF"; printf '#!/bin/sh\nexit 1\n' > "$T/usr/local/cpanel/bin/register_appconfig"; upgrade
+ok "a failure there keeps the entry that worked" "$(state) $(cat "$CONF")" "cgi conf registered=0 warned=2 name=old"
 tree; rm "$T/usr/local/cpanel/base/cfm/lib/bootstrap.php"; upgrade
 ok "no plugin installed: nothing added" "$(state)" "  registered=0 warned=0"
-for f in install uninstall; do
-    ok "$f.sh handles the CGI and the AppConfig entry" \
-        "$(grep -c 'WHM_CGI_DIR/cfm_whm_reseller.cgi' $P/$f.sh) $(grep -cE '^ *(/usr/local/cpanel/bin/(un)?register_appconfig).*(cfm_whm_reseller.conf|RESELLER_CONF)' $P/$f.sh)" "1 1"
-done
+ok "it runs as nobody, for who may list accounts" "$(grep -E '^(user|acls)=' $P/appconfig/cfm_whm_reseller.conf | sort | tr '\n' ' ')" "acls=list-accts user=nobody "
+has() { if grep -qF -- "$2" "$P/$1"; then echo yes; else echo "no: $2"; fi; }
+for l in 'install -m 0755 lib/cfm_whm_reseller.cgi "$WHM_CGI_DIR/' 'install -m 0644 appconfig/cfm_whm_reseller.conf "$APP_DIR/' \
+    '/bin/register_appconfig "$APP_DIR/cfm_whm_reseller.conf"'; do ok "install.sh" "$(has install.sh "$l")" yes; done
+for l in 'rm -f "$WHM_CGI_DIR/cfm_whm_reseller.cgi"' 'rm -f "$RESELLER_CONF"' '/bin/unregister_appconfig "$RESELLER_CONF"'; do
+    ok "uninstall.sh" "$(has uninstall.sh "$l")" yes; done
 [ "$fail" = 0 ] && echo "OK: the resellers' page comes with the plugin"
 exit "$fail"

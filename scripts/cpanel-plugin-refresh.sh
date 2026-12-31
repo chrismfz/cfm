@@ -56,12 +56,18 @@ refresh lib/cfm_whm.cgi     "$WHM_CGI"             0755
 refresh lib/cfm_cpanel.cgi  "$CPANEL_CGI"          0755
 refresh lib/cfm_whm_reseller.cgi "$RESELLER_CGI" 0755
 if [ "$ok" = 1 ] && ! cmp -s "$SRC/appconfig/cfm_whm_reseller.conf" "$RESELLER_CONF"; then
+    _old="$(mktemp)" && cp "$RESELLER_CONF" "$_old" 2>/dev/null || : # empty: there was none
     refresh appconfig/cfm_whm_reseller.conf "$RESELLER_CONF" 0644
-    if ! timeout 60 /usr/local/cpanel/bin/register_appconfig "$RESELLER_CONF" </dev/null >/dev/null 2>&1; then
-        rm -f "$RESELLER_CONF" # so that the next upgrade tries again
-        echo "WARNING: CFM for resellers (WHM > Plugins) could not be registered"
+    if [ "$ok" = 1 ] && ! _err="$(timeout -k 5 60 /usr/local/cpanel/bin/register_appconfig "$RESELLER_CONF" </dev/null 2>&1)"; then
+        # As it was, so that a page that worked still does and the next upgrade tries again.
+        if [ -s "$_old" ]; then cat "$_old" > "$RESELLER_CONF"; else rm -f "$RESELLER_CONF"; fi
+        echo "WARNING: CFM for resellers (WHM > Plugins) could not be registered: $_err"
         ok=0
+    elif [ "$ok" = 1 ] && [ ! -s "$_old" ]; then
+        echo "CFM: resellers now have CFM in WHM > Plugins. https://<this server>/~account/ must not serve the"
+        echo "     accounts' files (WHM > Security Center > Apache mod_userdir Tweak, DefaultHost not excluded)."
     fi
+    rm -f "$_old"
 fi
 
 if [ "$ok" = 1 ]; then

@@ -56,11 +56,9 @@ install -m 0644 lib/cfm.png "$WHM_ICON_DIR/cfm.png"
 
 # AppConfig registration
 install -m 0644 appconfig/cfm_whm.conf    "$APP_DIR/cfm_whm.conf"
-install -m 0644 appconfig/cfm_whm_reseller.conf "$APP_DIR/cfm_whm_reseller.conf"
 install -m 0644 appconfig/cfm_cpanel.conf "$APP_DIR/cfm_cpanel.conf"
 
 /usr/local/cpanel/bin/register_appconfig "$APP_DIR/cfm_whm.conf"
-/usr/local/cpanel/bin/register_appconfig "$APP_DIR/cfm_whm_reseller.conf"
 /usr/local/cpanel/bin/register_appconfig "$APP_DIR/cfm_cpanel.conf"
 
 # Ensure feature exists in all feature lists
@@ -106,6 +104,15 @@ echo "[+] Installing Jupiter plugin icon/link..."
 if command -v /usr/local/cpanel/bin/sprite_generator >/dev/null 2>&1; then
     /usr/local/cpanel/bin/sprite_generator --theme "$CPANEL_THEME" || true
 fi
+
+# The resellers' page in WHM, last: a failure here must not cost the pages above.
+install -m 0644 appconfig/cfm_whm_reseller.conf "$APP_DIR/cfm_whm_reseller.conf"
+if ! /usr/local/cpanel/bin/register_appconfig "$APP_DIR/cfm_whm_reseller.conf"; then
+    rm -f "$APP_DIR/cfm_whm_reseller.conf" # the next upgrade tries again
+    echo "WARNING: CFM for resellers (WHM > Plugins) could not be registered"
+fi
+echo "[!] https://<this server>/~account/ must not serve the accounts' files: a page there could use an open"
+echo "    cfm-admin. WHM > Security Center > Apache mod_userdir Tweak, DefaultHost not excluded."
 
 echo "[+] Reloading cpsrvd..."
 /usr/local/cpanel/etc/init/startcpsrvd
