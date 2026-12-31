@@ -9,7 +9,7 @@
 //   cfm webtop waf clear <host>                       # back to defaults
 //   cfm webtop waf profiles                           # show available profiles
 //   cfm webtop waf engine [--hours 24 --limit 20 --top 10]  # WAF engine stats/events
-//   cfm webtop waf rules [--json]                     # cfm_waf rule registry (IDs + groups)
+//   cfm webtop waf rules [ID|word] [--json]           # the rules: number, name, what each does and looks for
 //   cfm webtop waf hit-rates [--hours N] [--host X] [--json] [--hint H]  # per-rule hit count + rate
 //
 // Profiles:  normal | attack | strict | off
@@ -35,6 +35,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -168,14 +169,21 @@ func runWAFHitRates(baseURL string, args []string) error {
 //
 // Usage:
 //   cfm webtop waf rules           # all rules, grouped by family
+//   cfm webtop waf rules 701       # one rule, or those with a word in name, group, family, default or description
 //   cfm webtop waf rules --json    # JSON for scripts
 func runWAFRules(baseURL string, args []string) error {
 	wantJSON := false
+	var find []string
 	for _, a := range args {
 		if a == "--json" || a == "-json" {
 			wantJSON = true
+		} else if strings.HasPrefix(a, "-") {
+			return fmt.Errorf("waf rules: unknown flag %s (cfm webtop waf rules [ID|word] [--json])", a)
+		} else {
+			find = append(find, a)
 		}
 	}
+	word := strings.ToLower(strings.Join(find, " "))
 
 	u := strings.TrimRight(baseURL, "/") + "/api/v1/waf/rules"
 	resp, err := clihttp.Get(u)
@@ -187,7 +195,7 @@ func runWAFRules(baseURL string, args []string) error {
 		return fmt.Errorf("waf rules HTTP %d", resp.StatusCode)
 	}
 
-	if wantJSON {
+	if wantJSON && word == "" {
 		_, err := io.Copy(os.Stdout, resp.Body)
 		return err
 	}
@@ -200,16 +208,32 @@ func runWAFRules(baseURL string, args []string) error {
 		return err
 	}
 
-	fmt.Printf("%-5s  %-32s  %-16s  %-25s  %s\n", "ID", "NAME", "GROUP", "REASON_FAMILY", "DEFAULT")
+	shown := slices.DeleteFunc(out.Rules, func(r WAFRule) bool { return !wafRuleHas(r, word) })
+	if len(shown) == 0 {
+		return fmt.Errorf("no WAF rule has %q in its number, name, group, family, default or description", word)
+	}
+	if wantJSON {
+		out.Rules = shown
+		return json.NewEncoder(os.Stdout).Encode(out)
+	}
+	fmt.Printf("%-5s  %-44s  %-16s  %-25s  %-15s  %s\n", "ID", "NAME", "GROUP", "REASON_FAMILY", "DEFAULT", "LOOKS FOR")
 	lastGroup := -1
-	for _, r := range out.Rules {
+	for _, r := range shown {
 		if r.Group != lastGroup {
 			fmt.Println()
 			lastGroup = r.Group
 		}
-		fmt.Printf("%-5d  %-32s  %-16s  %-25s  %s\n", r.ID, r.Name, r.GroupName, r.ReasonFamily, r.DefaultMode)
+		fmt.Printf("%-5d  %-44s  %-16s  %-25s  %-15s  %s\n", r.ID, r.Name, r.GroupName, r.ReasonFamily, r.DefaultMode, r.Description)
 	}
 	return nil
+}
+
+// wafRuleHas: the rule is the one of that number, or has the word (lower case).
+func wafRuleHas(r WAFRule, word string) bool {
+	if _, err := strconv.Atoi(word); err == nil {
+		return strconv.Itoa(r.ID) == word
+	}
+	return strings.Contains(strings.ToLower(strings.Join([]string{r.Name, r.GroupName, r.ReasonFamily, r.DefaultMode, r.Description}, " ")), word)
 }
 
 

@@ -36,6 +36,9 @@ type WAFRule struct {
 	GroupName    string `json:"group_name"`    // "injection", "upload", …
 	ReasonFamily string `json:"reason_family"` // canonical WAF_* prefix the rule emits
 	DefaultMode  string `json:"default_mode"`  // as shipped: `mode` in configs/cfm-waf.rules
+	// Description: what the rule looks for, `description` in configs/cfm-waf.rules. The
+	// operator's: handleWAFRules leaves it out for a scoped caller.
+	Description string `json:"description,omitempty"`
 	// HoldAutoblock (`hold` in configs/cfm-waf.rules): a block rule whose waf_security
 	// ban is held (the default for its RULE_<id> key is 0) while its family stays armed. For a
 	// rule whose edge 403 is right but whose ban can land on a legitimate
@@ -604,6 +607,7 @@ func withWAFModes(rules []WAFRule) []WAFRule {
 	for i := range rules {
 		if m, ok := wafModes[rules[i].ID]; ok {
 			rules[i].DefaultMode, rules[i].HoldAutoblock, rules[i].TagBlocks = m.mode, m.hold, m.tagBlocks
+			rules[i].Description = m.what
 		}
 	}
 	return rules
@@ -612,8 +616,9 @@ func withWAFModes(rules []WAFRule) []WAFRule {
 // Blocks: some hit of this rule, as shipped, is a block.
 func (r WAFRule) Blocks() bool { return r.DefaultMode == "block" || r.TagBlocks }
 
-// wafMode is what configs/cfm-waf.rules says of a rule's hit.
+// wafMode is what configs/cfm-waf.rules says of a rule and of its hit.
 type wafMode struct {
+	what      string // what the rule looks for, in words
 	mode      string
 	hold      bool
 	tagBlocks bool // one of its `modes` is block

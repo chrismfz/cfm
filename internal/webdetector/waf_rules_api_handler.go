@@ -14,7 +14,10 @@ import (
 // GET /api/v1/waf/rules
 //
 // Response: { "rules": [ {id, name, group, group_name, reason_family,
-//                         default_mode}, ... ], "groups": { "1": "path", ... } }
+//                         default_mode, description}, ... ], "groups": { "1": "path", ... } }
+//
+// description (what the rule looks for, and how far it reads) is the operator's: a scoped
+// caller gets the rules without it.
 func (e *Engine) handleWAFRules(w http.ResponseWriter, r *http.Request) {
 	if !RequireScopedOrAdmin(w, r) {
 		return
@@ -29,8 +32,14 @@ func (e *Engine) handleWAFRules(w http.ResponseWriter, r *http.Request) {
 		groups[itoa(digit)] = name
 	}
 
+	rules := WAFRules()
+	if IsScopedRequest(r) {
+		for i := range rules {
+			rules[i].Description = ""
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"rules":  WAFRules(),
+		"rules":  rules,
 		"groups": groups,
 	})
 }

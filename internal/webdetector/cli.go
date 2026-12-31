@@ -113,6 +113,7 @@ func printWebTopHelp() {
 	fmt.Println("                                            #   arms its challenge too when none is set; survives a reload")
 	fmt.Println("  cfm webtop attack off <H>                 # clear it (+ the challenge it armed), suppress auto re-entry for the holddown")
 	fmt.Println("  cfm webtop waf engine [--hours 24 --limit 20 --top 10]")
+	fmt.Println("  cfm webtop waf rules [ID|word] [--json]   # the WAF's rules: number, name, what each does and looks for")
 	fmt.Println("  cfm webtop waf exclude list")
 	fmt.Println("  cfm webtop waf exclude add <host|path> [--type host|path] [--rule N ...] [--scope host ...] [--country GR ...] [--asn AS15169 ...] [--mode off|logonly|challenge|challenge_click|block]")
 	fmt.Println("      # --mode: what the rules do there instead of being off (off = an exclude, the default); without --rule only logonly: the whole WAF")
