@@ -77,8 +77,9 @@ local function count(what)
   end
 end
 
--- skip_all: the whole WAF is off for this host and path; skip_ids: { [<id>] = true }, the rules that do not count, nil:
--- none; critical_only: only the CVE and webshell families do. ours: ip is the request's own client, and cfm-edge's
+-- skip_all: the whole WAF is off for this host and path; skip_ids: { [<number>] = true }, the rules that do not count or do
+-- another thing here, nil: none. The number is a rule's id, and above its 16 bits what it does (0: nothing); it goes back to
+-- cfm-edge as it is (cfm_waf_native_request.lua). critical_only: only the CVE and webshell families do. ours: ip is the request's own client, and cfm-edge's
 -- country and network decide here. Never raises.
 function _M.skip_for(host, uri, ours)
   local ok, all, ids, critical = pcall(ask, host, uri, ours)

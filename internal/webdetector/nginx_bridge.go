@@ -142,7 +142,7 @@ type NginxBridge struct {
 	// OTHER rule ids that matched the same request behind the headline
 	// (sanitizeAlsoRuleIDs; record-only, nothing enforces on them).
 	// Set via SetTriggerHook. Called without b.mu held.
-	OnTrigger func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string)
+	OnTrigger func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string, siteModes []string)
 
 	// OnWAFStats is called once per row of the snapshot pushed by Lua.
 	// Each call carries an absolute count for the (hour_unix, host) tuple;
@@ -475,6 +475,13 @@ type nginxIPMsg struct {
 	// abuse report to Cloudflare names. Record-only; kept only as a hostname
 	// (sanitizeCFWorker), anything else is dropped.
 	CFWorker string `json:"cf_worker,omitempty"`
+
+	// SiteModes are this request's hits whose rule does another thing on its
+	// site, "<rule>:<what it would have done>" (waf_site_mode.go), the
+	// headline's first. Kept only as that (sanitizeSiteModes). What is only the
+	// site's keeps no decision on the address: it would hold for every site of
+	// the server.
+	SiteModes siteModeList `json:"site_modes,omitempty"`
 }
 
 // sanitizeCFWorker keeps a CF-Worker value only when it is a plausible
@@ -1216,7 +1223,7 @@ func (b *NginxBridge) BlockIP(ip string, ttl time.Duration) {
 // SetTriggerHook registers a callback that fires whenever an external push
 // (POST /nginx/ip) sets a new IP decision. Use this to log WAF trigger events
 // to cfm.challenges.log with enrichment from the webdetector engine.
-func (b *NginxBridge) SetTriggerHook(fn func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string)) {
+func (b *NginxBridge) SetTriggerHook(fn func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string, siteModes []string)) {
 	if b == nil {
 		return
 	}
@@ -1308,7 +1315,7 @@ func (b *NginxBridge) dispatchHook(fn func()) {
 	}
 }
 
-func (b *NginxBridge) triggerHook() func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string) {
+func (b *NginxBridge) triggerHook() func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string, siteModes []string) {
 	b.hooksMu.RLock()
 	defer b.hooksMu.RUnlock()
 	return b.OnTrigger
@@ -2848,7 +2855,8 @@ func (b *NginxBridge) challengePageExemptClient(ip, host, ua, next string, now t
 	// challenge, a client policy or a CHALLENGE feed (LIST_CHALLENGE) holds is
 	// challenged at next again, so sending it there bounced it between the two
 	// until the page's redirect breaker stepped in.
-	if b.ChalExcludeHot == nil || ipAction == "challenge" || GeoPolicyActionForIP(ip) != "" ||
+	_, siteChallenge := siteModeNotes.get(challengeV2MarkKey(ip, host), now) // it leaves no decision on the address
+	if b.ChalExcludeHot == nil || ipAction == "challenge" || siteChallenge || GeoPolicyActionForIP(ip) != "" ||
 		proxyipfilter.CheckChallenge(ip).Enforce {
 		return "", false
 	}
@@ -2963,7 +2971,15 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 	// logonly is a "dry-run audit" action:
 	// - it should be logged (via OnTrigger hook)
 	// - but it MUST NOT create an active IP decision in the bridge
-	if msg.Action != "logonly" && !wafTest {
+	// Nor must what a rule does for this site only (waf_site_mode.go): the edge has
+	// answered this request itself, and a decision on the address is every site's.
+	// (The marks above say how a challenge is solved, not who gets one.)
+	siteModes := sanitizeSiteModes(msg.SiteModes)
+	siteOwn := siteModeOwn(msg.Action, msg.WAFRuleID, siteModes)
+	if siteOwn && storeAction == "challenge" && !wafTest {
+		siteModeNotes.put(challengeV2MarkKey(msg.IP, msg.Host), strconv.Itoa(msg.WAFRuleID), time.Now())
+	}
+	if msg.Action != "logonly" && !wafTest && !siteOwn {
 		b.mu.Lock()
 		b.ipState[msg.IP] = b.pushedIPEntryLocked(msg.IP, storeAction, time.Now().Add(ttl), reason, msg.WAFRuleID)
 		b.mu.Unlock()
@@ -2981,7 +2997,7 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 		also := sanitizeAlsoRuleIDs([]int(msg.AlsoRuleIDs), wafRuleID)
 		cfw := sanitizeCFWorker(msg.CFWorker)
 		b.dispatchHook(func() {
-			onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also, cfw)
+			onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also, cfw, siteModes)
 		})
 	}
 

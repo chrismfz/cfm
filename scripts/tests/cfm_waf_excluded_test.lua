@@ -52,6 +52,8 @@ say = { 402, 415, critical = true }
 local all, skip, critical = x.skip_for("a.gr", "/x", true)
 eq("rules and critical", got(all, skip, critical), "false 402,415 true")
 eq("what it is asked", told.host .. told.uri .. told.flags .. tostring(told.sizes), "a.gr/x1true")
+say = { 1 * 65536, 402 + 5 * 65536 }
+eq("what a rule does here stays above its number", got(x.skip_for("a.gr", "/")), "false 65536,328082 false")
 say = { 404 }
 x.skip_for("b.gr", "/", false)
 eq("an answer outlives the next question", ids(skip), "402,415")
@@ -64,7 +66,7 @@ say = {}
 eq("nothing", got(x.skip_for("a.gr", "/")), "false - false")
 for _ = 1, 129 do x.skip_for("a.gr", "/") end
 local s = x.stats()
-eq("the counts", ("%s %d %d %d %d"):format(s.by, s.all, s.critical, s.rules, s.neither), "native 1 2 1 128")
+eq("the counts", ("%s %d %d %d %d"):format(s.by, s.all, s.critical, s.rules, s.neither), "native 1 2 2 128")
 
 -- ── the real cfm.lua ─────────────────────────────────────────────────────────
 do

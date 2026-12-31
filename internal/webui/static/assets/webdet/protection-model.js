@@ -14,7 +14,7 @@
 // group's requests, so nothing here is counted from a sample.
 
 import { fmtCount, fmtPct, share } from "./traffic-model.js";
-import { EXCLUDE_TTLS, tenantKeptFamily } from "./excludes-model.js";
+import { EXCLUDE_TTLS, tenantKeptFamily, excludeEntryURL } from "./excludes-model.js";
 
 const str = (v) => (v === null || v === undefined ? "" : String(v));
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -186,13 +186,24 @@ export function uriPath(uri) {
 // enforces: it expires (ttl, one of EXCLUDE_TTLS), and it is never offered
 // for a rule of TENANT_KEPT_FAMILIES (the CVE band among them: only an
 // operator's exclude can name a CVE rule).
-export function excludeOffer(row, { scoped, ttl } = {}) {
+//
+// watch (the operator's): the same narrow entry with the rule set to only log
+// there instead of off. null where the hit only logged already.
+export function excludeOffer(row, { scoped, ttl, watch } = {}) {
   if (!row) return null;
   const id = num(row.waf_rule_id);
   const path = uriPath(row.uri);
   const host = str(row.host).trim().toLowerCase();
   if (id <= 0 || !host || path === "/" || /[*?\[\]\\]/.test(path) || path.includes("..")) return null;
   const q = new URLSearchParams({ type: "path", value: path, rule_ids: String(id), scope_hosts: host });
+  if (watch) {
+    if (scoped || tier(row) === "logonly") return null;
+    return {
+      path, host, ruleID: id, watch: true,
+      url: excludeEntryURL({ type: "path", value: path, rule_ids: [id], scope_hosts: [host] }, "logonly"),
+      confirm: `WAF rule ${id} only logs for ${path} on ${host}?\n\nNobody is stopped there by this one rule, and the WAF log goes on saying what it would have done, until the entry is changed or removed (Exceptions page).`,
+    };
+  }
   if (!scoped) {
     return {
       path, host, ruleID: id,

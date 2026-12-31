@@ -20,6 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **A WAF rule can do another thing on one site or path** (`docs/waf.md`, "Another mode for one site"): `cfm webtop waf exclude add shop.gr --rule 701 --mode logonly`, or
+  `challenge`, `challenge_click`, `block`; also on the page (Exceptions), where an entry that is there is changed in its row, an old exclude to `only log` for one. Until now a rule could only be switched off for a site. `--mode logonly` without a rule has the
+  whole WAF only log there. Each such hit says in `cfm.waf.log` what the rule would have done (`site_modes`), so an exclude that may no longer be needed can be tried without stopping
+  anybody. A rule that refuses only on one site bans nobody, one that blocks everywhere bans there too; who solves a challenge set for one site is through. The operator's only. It needs the
+  cfm-edge that comes with this release (engine 24), which the package asks for.
+
 ### Changed
 - **Keeping a POST that meets a challenge, and putting it back when it is solved, moves into cfm-edge** (its `NATIVE-FLOW.md`, step 4), in memory of its own:
   what waits there can no longer take room from bans and decisions. Nothing changes yet: the edge's Lua does it, cfm-edge does it too and says whether it

@@ -121,6 +121,9 @@ func edgeExcludesRow(e excludeEntry) []byte {
 	case e.KeepCritical:
 		what = "critical"
 	}
+	if e.Mode != "" {
+		what = e.Mode
+	}
 	row := fmt.Appendf(nil, "e %s %s %d %d %d %d %d %s\n", e.Type, what, max(e.ExpiresUnix, 0), len(rules), len(scope), len(e.CountryIn), len(e.ASNIn), edgeExcludesText(e.Value))
 	for _, id := range rules {
 		row = fmt.Appendf(row, "r %d\n", id)

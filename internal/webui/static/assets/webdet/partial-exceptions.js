@@ -27,7 +27,7 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
   <h2>WAF exceptions</h2>
   <p class="muted" v-if="!exExcludesShown">This session cannot manage excludes.</p>
   <template v-else>
-  <p class="muted" v-if="!isScoped">A request that matches is not checked by the rules named. Prefer the narrowest: one rule on one path beats the whole WAF on a host. Widest entries are listed first.</p>
+  <p class="muted" v-if="!isScoped">A request that matches is not checked by the rules named. Prefer the narrowest: one rule on one path beats the whole WAF on a host. Widest entries are listed first.<br>Not sure that a rule is in the way, or still is? Set it to <b>only log</b> there: nobody is stopped, and the WAF log says what it would have done. An entry on a path counts before one on a host; of two alike, the one that does less.</p>
   <p class="muted" v-else>For a request of your own site that the WAF stops by mistake: let it through one rule, on your site or on one path of it, for 24 hours or 7 days. Without a rule, a host entry switches your site's WAF off ({{ exKeptNote() }}). The server's administrator is told of each change.</p>
   <div class="toolbar wrap ex-add">
     <label class="muted" for="ex-waf-type">Let through</label>
@@ -46,6 +46,12 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
       <label class="muted" for="ex-waf-clients">from</label>
       <input id="ex-waf-clients" class="input" style="width: 11rem" type="text" v-model.trim="wafExcludeClients" placeholder="everyone (or GR, AS15169)" title="Country codes and ASNs: only clients of these skip the rules. Needs rule IDs, never the CVE or webshell ones. With both a country and an ASN, a client must match both." />
     </template>
+    <template v-if="!isScoped">
+      <label class="muted" for="ex-waf-mode">there</label>
+      <select id="ex-waf-mode" class="input" v-model="wafExcludeMode" aria-label="What the rules do there" title="off: not checked. only log: checked, logged, nobody is stopped. refuse: 403 on this site; a rule that does so only here bans nobody.">
+        <option v-for="m in wafSiteModes" :key="m.key" :value="m.key">{{ m.label }}</option>
+      </select>
+    </template>
     <template v-if="!isScoped || wafExcludeRules">
       <label class="muted" for="ex-waf-ttl">for</label>
       <select id="ex-waf-ttl" class="input" v-model="wafExcludeTTL" aria-label="How long the exclude lasts">
@@ -57,17 +63,23 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
   </div>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Lets through</th><th>Skips</th><th>Where</th><th>Added</th><th>Expires</th><th></th></tr></thead>
+      <thead><tr><th>For</th><th>Rules</th><th>There</th><th>Where</th><th>Added</th><th>Expires</th><th></th></tr></thead>
       <tbody>
         <tr v-for="row in exWAFRows" :key="'w-' + row.type + '-' + row.value + '-' + (row.rule_ids || []).join('.') + '-' + (row.scope_hosts || []).join('.') + '-' + exClients(row)">
           <td><span class="muted">{{ row.type }}</span> <code>{{ row.value }}</code></td>
-          <td><span class="pill" :class="exSkips(row).whole ? 'warn' : ''">{{ exSkips(row).text }}</span></td>
+          <td><span class="pill" :class="exSkips(row).whole && !row.mode ? 'warn' : ''">{{ exSkips(row).text }}</span></td>
+          <td class="pt-nowrap">
+            <select v-if="exModes(row).length" class="input" :value="row.mode || ''" @change="setExcludeMode(row, $event.target.value, $event)" :aria-label="'What the rules do for ' + row.value" title="Changes this entry in place; its expiry stays.">
+              <option v-for="m in exModes(row)" :key="m.key" :value="m.key">{{ m.label }}</option>
+            </select>
+            <template v-else>{{ exDoes(row) }}</template>
+          </td>
           <td>{{ exWhere(row) }} <span v-if="exClients(row)" class="pill info">only {{ exClients(row) }}</span></td>
           <td class="muted pt-nowrap" :title="row.created_at || ''">{{ exWhen(row) || '–' }} <span v-if="exBy(row)" class="pill info">{{ exBy(row) }}</span></td>
           <td class="pt-nowrap"><span v-if="exExpires(row).text" class="pill" :class="exExpires(row).soon ? 'warn' : ''">{{ exExpires(row).text }}</span><span v-else class="muted">never</span></td>
           <td class="pt-nowrap"><button type="button" class="btn-quiet btn-sm" @click="removeExclude('waf', row)">Remove</button></td>
         </tr>
-        <tr v-if="!exWAFRows.length"><td colspan="6" class="muted">{{ wafExcludes.length ? 'No WAF exception matches.' : 'No WAF exception.' }}</td></tr>
+        <tr v-if="!exWAFRows.length"><td colspan="7" class="muted">{{ wafExcludes.length ? 'No WAF exception matches.' : 'No WAF exception.' }}</td></tr>
       </tbody>
     </table>
   </div>

@@ -1610,7 +1610,8 @@ if waf_runs then
       -- Visibility for operators tuning per-vhost rule exclusions. Sorted
       -- output makes the header diffable across requests.
       local ids = {}
-      for id in pairs(skip_rule_ids) do ids[#ids+1] = id end
+      -- (what the rule does here stands above its 16 bits, 0: it is off; the number 0 is for all of them)
+      for id in pairs(skip_rule_ids) do ids[#ids+1] = id % 65536 .. (id > 65535 and "=" .. math.floor(id / 65536) or "") end
       table.sort(ids)
       ngx.header["X-CFM-WAF-Skip-Rules"] = table.concat(ids, ",")
     end
@@ -1795,7 +1796,8 @@ if waf_runs then
         -- cooldown: a test run wants every hit in cfm.waf.log (the daemon
         -- keeps no state for it and logs it "test":true).
         if waf.should_push and ((_bridge_cfg.waf_test_ips or {})[ip]
-                                or waf.should_push(SH, ip, reason, waf_action, waf_rule_id)) then
+                                or waf.should_push(SH, ip, reason, waf_action, waf_rule_id,
+                                                       waf.site_own and waf.site_own(waf_action, waf_rule_id, waf_hits))) then
           -- Forensic fields (UA / Referer / Content-Type) are always
           -- attached. The single cfm.waf.log now emits one JSON record
           -- per trigger carrying everything Go knows: timestamp, action,
@@ -1837,6 +1839,7 @@ if waf_runs then
           -- encode an empty table as an object).
           local also = waf.also_rule_ids and waf.also_rule_ids(waf_hits, waf_rule_id)
           if also and #also > 0 then push.also_rule_ids = also end
+          push.site_modes = waf.site_modes and waf.site_modes(waf_hits, waf_rule_id) or nil
           -- CF-Worker (the Cloudflare zone whose Worker made the request,
           -- what an abuse report to Cloudflare names): attached only when
           -- rule 337 matched, i.e. the edge itself placed the peer in its
@@ -1952,7 +1955,13 @@ if waf_runs then
       elseif waf_action == "block" then
         ngx.header["X-CFM-Action"] = converted_from_challenge and "block_pc" or "block"
         ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
-        observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
+        if waf.site_own and waf.site_own(waf_action, waf_rule_id, waf_hits) then
+          -- The operator set this rule to refuse on this site: like a traffic
+          -- rule's block, its 403s count for no ban (rule_block_403.go).
+          ngx.var.cfm_upstream = "cfm_block_rule"
+        else
+          observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
+        end
       else -- challenge tier: "challenge", "challenge_v2" or "challenge_click" (only reachable
            -- when clearance_allow == false). They all serve the SAME challenge
            -- page here — the v2 rung difference bites at verify, keyed on the
