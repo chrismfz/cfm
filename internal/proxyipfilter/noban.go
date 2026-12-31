@@ -162,7 +162,7 @@ func publishGraceLocked() {
 	if len(elems) == 0 {
 		delete(locals, UnblockGraceLabel)
 	} else {
-		locals[UnblockGraceLabel] = &source{label: UnblockGraceLabel, noban: true, t: buildTable(elems)}
+		locals[UnblockGraceLabel] = &source{label: UnblockGraceLabel, noban: true, grace: true, t: buildTable(elems)}
 	}
 	publishLocked()
 }
@@ -195,13 +195,17 @@ func NoBan(ip string) []string {
 
 // NoBanOverlaps reports whether the ignore list holds any address of p: an
 // IPv6 client's /64 ban must not take a listed neighbour with it
-// (firewall.SetClientNetExempt).
+// (firewall.SetClientNetExempt). The unblock grace is not asked: it holds the
+// client's whole /64, so no address of it can bring the ban about, and as a
+// guard it would make every counter and rate limit of that /64 count per
+// address (firewall.CountKey): an anonymous unblock would free a client
+// rotating inside it from the login limits.
 func NoBanOverlaps(p netip.Prefix) bool {
 	if !p.IsValid() {
 		return false
 	}
 	for _, s := range cur.Load().nobans {
-		if s.t.overlaps(p) {
+		if !s.grace && s.t.overlaps(p) {
 			return true
 		}
 	}

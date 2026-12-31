@@ -92,6 +92,11 @@ func RunUnblock(args []string, be firewall.Backend, cfgDir string, tableExists f
 		fmt.Fprintln(os.Stderr, "unblock error:", err)
 		return 1
 	}
+	// The daemon has the client on the ignore list since the WAF step, the last
+	// one. A detector may have banned it again while fail2ban and imunify were
+	// asked, and the list lifts no ban: once more, now that none can follow.
+	_ = be.RemoveBlock(ip)
+	_, _ = firewall.RemoveClientNet(be, ip)
 	// The persisted TTL ban goes too, or a daemon started later (it may be
 	// stopped now, or its force-unblock above may have failed) restores it.
 	// The client's /64 too: an automatic ban of an IPv6 client takes it.

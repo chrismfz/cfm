@@ -114,8 +114,8 @@ func TestGraceUnblocked(t *testing.T) {
 			t.Errorf("NoBan(%s) = %s, want %s", ip, got, want)
 		}
 	}
-	if !NoBanOverlaps(netip.MustParsePrefix("2001:db8:1:2::/64")) {
-		t.Error("its /64 can be banned")
+	if NoBanOverlaps(netip.MustParsePrefix("2001:db8:1:2::/64")) {
+		t.Error("the grace guards its /64: its counters would go per address")
 	}
 	if Allows("192.0.2.1") != nil {
 		t.Error("the grace is an allow: it would open every port")

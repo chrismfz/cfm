@@ -63,6 +63,8 @@ type source struct {
 	challenge bool
 	// noban: a source of the ignore list (noban.go), neither a block nor an allow source.
 	noban bool
+	// grace: the noban source is the unblock grace, which guards no /64 (NoBanOverlaps).
+	grace bool
 	t     table
 }
 
