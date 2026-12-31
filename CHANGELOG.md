@@ -20,7 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **Keeping a POST that meets a challenge, and putting it back when it is solved, moves into cfm-edge** (its `NATIVE-FLOW.md`, step 4), in memory of its own:
+  what waits there can no longer take room from bans and decisions. Nothing changes yet: the edge's Lua does it, cfm-edge does it too and says whether it
+  would have put back the same (`edge_health` `native-post`). For one site cfm-edge does it with `example.com on;` in `/etc/cfm-edge/cfm-post.conf` and a
+  reload; the site then gets the address byte for byte as the visitor sent it. **Needs the cfm-edge of the same day**: upgrade both together.
 
 ## 2026.12.31
 
