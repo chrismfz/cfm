@@ -1625,7 +1625,7 @@ func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, 
 		Method:    method,
 		Path:      uri,
 		Action:    action,
-		SiteOnly:  siteModeRaised(action, wafRuleID, siteModes),
+		SiteOnly:  action == "block" && siteModeOwn(action, wafRuleID, siteModes),
 		UserAgent: ua,
 	})
 }

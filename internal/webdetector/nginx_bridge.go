@@ -477,9 +477,10 @@ type nginxIPMsg struct {
 	CFWorker string `json:"cf_worker,omitempty"`
 
 	// SiteModes are this request's hits whose rule does another thing on its
-	// site, "<rule>:<what it would have done>" (waf_site_mode.go). Kept only as
-	// that (sanitizeSiteModes). A block that is only the site's keeps no
-	// decision on the address: it would hold for every site of the server.
+	// site, "<rule>:<what it would have done>" (waf_site_mode.go), the
+	// headline's first. Kept only as that (sanitizeSiteModes). What is only the
+	// site's keeps no decision on the address: it would hold for every site of
+	// the server.
 	SiteModes siteModeList `json:"site_modes,omitempty"`
 }
 
@@ -2969,9 +2970,15 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 	// logonly is a "dry-run audit" action:
 	// - it should be logged (via OnTrigger hook)
 	// - but it MUST NOT create an active IP decision in the bridge
-	// - nor must a block that is only this site's (waf_site_mode.go)
+	// Nor must what a rule does for this site only (waf_site_mode.go): the edge has
+	// answered this request itself, and a decision on the address is every site's.
+	// (The marks above say how a challenge is solved, not who gets one.)
 	siteModes := sanitizeSiteModes(msg.SiteModes)
-	if msg.Action != "logonly" && !wafTest && !siteModeRaised(msg.Action, msg.WAFRuleID, siteModes) {
+	siteOwn := siteModeOwn(msg.Action, msg.WAFRuleID, siteModes)
+	if siteOwn && storeAction == "challenge" && !wafTest {
+		siteModeNotes.put(challengeV2MarkKey(msg.IP, msg.Host), strconv.Itoa(msg.WAFRuleID), time.Now())
+	}
+	if msg.Action != "logonly" && !wafTest && !siteOwn {
 		b.mu.Lock()
 		b.ipState[msg.IP] = b.pushedIPEntryLocked(msg.IP, storeAction, time.Now().Add(ttl), reason, msg.WAFRuleID)
 		b.mu.Unlock()

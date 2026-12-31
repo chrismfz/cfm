@@ -338,6 +338,9 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 		return false
 	}
 	changed := false
+	if s.waf && s.modeEndProblem(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, CountryIn: countries, ASNIn: asns, Mode: opt.Mode, ExpiresUnix: opt.ExpiresUnix}) != nil {
+		return false
+	}
 	s.mu.Lock()
 	defer s.unlockAndSave(&changed)
 	if s.unread != nil {
@@ -610,6 +613,24 @@ func (s *excludeStore) Get(t, v string, scope map[string]struct{}, ruleIDs []int
 		return excludeEntry{}, false
 	}
 	return e, true
+}
+
+// modeEndProblem: this add would change the mode of an entry without an end, and give
+// it one. When it ends the entry is gone, and with it what it was before.
+func (s *excludeStore) modeEndProblem(e excludeEntry) error {
+	if e.ExpiresUnix <= 0 {
+		return nil
+	}
+	if e.Type == "host" {
+		e.ScopeHosts = scopeHostsForValue(e.Value, e.ScopeHosts)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	old, there := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]
+	if there && old.Mode != e.Mode && old.ExpiresUnix == 0 {
+		return errors.New("this entry is there already and does not expire: at the end of the time given it would be gone, not as it was. Change its mode without a time, and change it back")
+	}
+	return nil
 }
 
 // modeStands: removing (type, value, scope, rules) would take an entry with a mode.

@@ -410,14 +410,20 @@ function _M.also_rule_ids(hits, headline_id)
 end
 
 -- The hits whose rule does another thing on this site than elsewhere, "<rule>:<what it would have done>" ("none": nothing,
--- or another rule's block stood before it); nil: there is none. The daemon logs them, and bans nobody for a block that is
--- only the site's (waf_site_mode.go).
-function _M.site_modes(hits)
+-- or it does not say); nil: there is none. The headline's stands first: the daemon goes by it, and keeps what is only the
+-- site's from the address and from its firewall (waf_site_mode.go).
+function _M.site_modes(hits, headline_id)
   local out
   for _, h in ipairs(type(hits) == "table" and hits or {}) do
-    if h.was and #(out or {}) < ALSO_RULE_IDS_MAX then
+    if h.was then
       out = out or {}
-      out[#out + 1] = tostring(h.waf_rule_id) .. ":" .. h.was
+      local s = tostring(h.waf_rule_id) .. ":" .. h.was
+      if h.waf_rule_id == headline_id then
+        table.insert(out, 1, s)
+        out[ALSO_RULE_IDS_MAX + 1] = nil
+      elseif #out < ALSO_RULE_IDS_MAX then
+        out[#out + 1] = s
+      end
     end
   end
   return out

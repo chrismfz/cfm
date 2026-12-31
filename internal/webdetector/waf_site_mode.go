@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const modeExcludePrefix = "mode-"
@@ -117,7 +118,7 @@ func siteModeNote(e excludeEntry) string {
 // ── What the edge says of a hit ─────────────────────────────────────────────
 
 // siteModeWas is one hit whose rule does another thing on its site: the rule, and what
-// it would have done without that. "none": nothing, or another rule's block stood before it.
+// it would have done without that. "none": nothing.
 var siteModeWas = regexp.MustCompile(`^([1-9][0-9]{2,4}):(none|logonly|challenge|challenge_v2|challenge_click|block)$`)
 
 const maxSiteModes = 16
@@ -167,16 +168,29 @@ func payloadSiteModes(v any) []string {
 	return nil
 }
 
-// siteModeRaised: the edge refused this request by rule id only because its site says
-// so. It bans nobody: a mistake on one site must not cost a visitor the whole server.
-func siteModeRaised(action string, id int, siteModes []string) bool {
-	if action != "block" {
-		return false
-	}
+// siteModeOwn: rule id does this to the request only because its site says so;
+// elsewhere it does more, less or nothing. What it does is for that site: the bridge
+// keeps no decision on the address (it would be every site's of the server), and a
+// block bans nobody.
+func siteModeOwn(action string, id int, siteModes []string) bool {
 	for _, s := range siteModes {
 		if m := siteModeWas.FindStringSubmatch(s); m != nil && m[1] == fmt.Sprint(id) {
-			return m[2] != "block"
+			was := siteModeWords[m[2]] // "none" is no word: ""
+			return siteModeRank[was] != siteModeRank[siteModeWords[action]]
 		}
 	}
 	return false
+}
+
+// siteModeNotes: the WAF rule that a site has challenge there challenged (ip, host).
+// The decision that a WAF challenge else leaves on the address says so in src=; this
+// one leaves none.
+var siteModeNotes = pairTTLStore[string]{
+	m:          map[string]time.Time{},
+	vals:       map[string]string{},
+	ttl:        challengeV2MarkTTL,
+	maxKeys:    challengeV2MarkMaxKeys,
+	minRefresh: time.Minute,
+	sweepEvery: time.Second,
+	fullMsg:    "[challenge] site-set WAF challenge note store full (%d) — new solves lose src=waf:<id> until pressure drops",
 }

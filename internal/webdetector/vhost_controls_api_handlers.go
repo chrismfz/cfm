@@ -258,11 +258,11 @@ func vhostLiveRuleCount(rules []TrafficRule, host string, now time.Time) int {
 
 // filterWholeWAFEntries returns only entries that exclude the whole WAF
 // (RuleIDs empty). Rule-scoped entries are dropped — they don't disable the
-// WAF for the host, they just suppress specific rule IDs.
+// WAF for the host, they just suppress specific rule IDs; nor does one with a mode.
 func filterWholeWAFEntries(entries []excludeEntry) []excludeEntry {
 	out := make([]excludeEntry, 0, len(entries))
 	for _, e := range entries {
-		if len(e.RuleIDs) == 0 {
+		if len(e.RuleIDs) == 0 && e.Mode == "" {
 			out = append(out, e)
 		}
 	}

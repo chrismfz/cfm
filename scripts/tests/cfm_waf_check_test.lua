@@ -125,7 +125,11 @@ check({ skip_rule_ids = { [402 + 5 * 65536] = true, [65536] = true } })
 eq("a site's own modes", table.concat(told.skips, ","), "65536,328082")
 say = { hits = { { 701, LOG, 600, "WAF_SSRF:FILE", 4 }, { 402, BLOCK, 10, "WAF_UPLOAD_CONTENT:X", 1 }, { 612, LOG, 600, "WAF_FETCH_METADATA:X" } }, head = 2, cleared = BLOCK, cleared_head = 2 }
 eq("the site's own block", check(), "402 block 10 WAF_UPLOAD_CONTENT:X")
-eq("what each would have done", table.concat(waf.site_modes(last[4]), ","), "701:challenge_v2,402:none")
+eq("what each would have done", table.concat(waf.site_modes(last[4], last[5]), ","), "402:none,701:challenge_v2")
+local many = {}
+for i = 1, 20 do many[i] = { waf_rule_id = 300 + i, was = "block" } end
+local named = waf.site_modes(many, 320)
+eq("the headline is never the one left out", #named .. named[1] .. named[16], "16320:block315:block")
 
 -- a worker keeps nothing of the requests before
 say = { hits = {}, notes = { { 10036, "callback=system" }, { 10034, "x" } } }

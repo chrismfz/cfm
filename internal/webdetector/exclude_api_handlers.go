@@ -584,8 +584,12 @@ func (e *Engine) wafExcludeWritable(w http.ResponseWriter, typ, value string, sc
 	}
 	typ, value, _ = e.wafExcludes.normalize(typ, value)
 	countries, asns, _ := normalizeExcludeClient(opt.CountryIn, opt.ASNIn)
-	x := excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope), RuleIDs: normalizeRuleIDs(ruleIDs), By: opt.By, KeepCritical: opt.KeepCritical, CountryIn: countries, ASNIn: asns, Mode: opt.Mode}
+	x := excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope), RuleIDs: normalizeRuleIDs(ruleIDs), By: opt.By, KeepCritical: opt.KeepCritical, CountryIn: countries, ASNIn: asns, Mode: opt.Mode, ExpiresUnix: opt.ExpiresUnix}
 	if err := wafExcludeProblem(x); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return false
+	}
+	if err := e.wafExcludes.modeEndProblem(x); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return false
 	}

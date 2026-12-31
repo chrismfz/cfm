@@ -77,6 +77,9 @@ func TestSiteMode_WhatCounts(t *testing.T) {
 	if e := get(); e.Mode != "logonly" || e.ExpiresUnix != was.ExpiresUnix || !e.CreatedAt.Equal(was.CreatedAt) {
 		t.Errorf("changed to %+v, was %+v", e, was)
 	}
+	if s.AddEntry("host", "b.gr", nil, nil, excludeOpts{Mode: "logonly", ExpiresUnix: 4_000_000_000}) {
+		t.Error("an entry without an end got one with its new mode: at the end it would be gone")
+	}
 	if !s.AddEntry("host", "end.gr", nil, []int{402}, excludeOpts{ExpiresUnix: 4_100_000_000}) || get().ExpiresUnix != 4_100_000_000 || get().Mode != "" {
 		t.Errorf("a change with an end of its own: %+v", get())
 	}
@@ -198,6 +201,9 @@ func TestSiteModeAPI(t *testing.T) {
 	if l := e.WAFExcludeList(); len(l) != 1 || l[0].Mode != "block" {
 		t.Fatalf("%+v", l)
 	}
+	if b := add("type=mode-host&value=t1.gr&rule_ids=701&mode=logonly&ttl=24h", 400); !strings.Contains(b, "does not expire") {
+		t.Errorf("why not: %s", b)
+	}
 	// a site's owner neither writes, sees nor takes it back
 	for _, q := range []string{"type=mode-host&value=t1.gr&rule_ids=701&mode=logonly&ttl=24h", "type=host&value=t1.gr&rule_ids=701&mode=logonly&ttl=24h", "type=mode-host&value=t1.gr"} {
 		call(e.handleWAFExcludeAdd, scopedReq("POST", base+"add?"+q, "t1.gr"), 403)
@@ -261,13 +267,21 @@ func TestSiteMode_AHit(t *testing.T) {
 	for _, c := range []struct {
 		action, modes string
 		want          []string
-		raised        bool
+		own           bool
 	}{
+		// a challenge set for one site must not be every site's
+		{"challenge_v2", `["701:none"]`, []string{"701:none"}, true},
+		{"challenge_v2", `["701:logonly"]`, []string{"701:logonly"}, true},
+		{"challenge_click", `["701:challenge_v2"]`, []string{"701:challenge_v2"}, true},
+		{"challenge_v2", `["701:block"]`, []string{"701:block"}, true},
+		{"challenge_v2", `["701:challenge_v2"]`, []string{"701:challenge_v2"}, false},
+		{"challenge_v2", `["701:challenge"]`, []string{"701:challenge"}, false},
+		{"challenge_v2", `[]`, nil, false},
 		{"block", `["701:challenge_v2","402:block"]`, []string{"701:challenge_v2", "402:block"}, true},
 		{"block", `["701:none"]`, []string{"701:none"}, true},
 		{"block", `["701:block"]`, []string{"701:block"}, false},
 		{"block", `["402:logonly"]`, []string{"402:logonly"}, false}, // another rule's
-		{"logonly", `["701:block"]`, []string{"701:block"}, false},
+		{"logonly", `["701:block"]`, []string{"701:block"}, true},
 		{"block", `["701:teapot","x",7,"0701:none"," 701:none"]`, nil, false},
 		{"block", `"701:none"`, nil, false}, // no list: the push still counts
 		{"block", `null`, nil, false},
@@ -285,12 +299,17 @@ func TestSiteMode_AHit(t *testing.T) {
 		b.mu.Lock()
 		_, kept := b.ipState["203.0.113.72"]
 		b.mu.Unlock()
-		if want := c.action == "block" && !c.raised; kept != want {
+		if want := c.action != "logonly" && !c.own; kept != want {
 			t.Errorf("%s %s: a decision on the address: %v", c.action, c.modes, kept)
 		}
-		if r := siteModeRaised(c.action, 701, got); r != c.raised {
-			t.Errorf("%s %s: raised %v", c.action, c.modes, r)
+		if o := siteModeOwn(c.action, 701, got); o != c.own {
+			t.Errorf("%s %s: only the site's: %v", c.action, c.modes, o)
 		}
+		// a challenge is still asked as one, and its solve says what challenged it
+		if src := strings.Join(b.challengeSources("", "203.0.113.72", "a.gr", "GR", 1), ","); strings.HasPrefix(c.action, "challenge") != (src == "waf:701") {
+			t.Errorf("%s %s: src=%s", c.action, c.modes, src)
+		}
+		siteModeNotes.delete(challengeV2MarkKey("203.0.113.72", "a.gr"))
 	}
 
 	e := newTenantWAFEngine(t)
