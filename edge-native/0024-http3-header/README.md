@@ -22,7 +22,7 @@ The goal is an edge without Lua (cfm-edge `NATIVE-FLOW.md`, step 6: what stands 
 ## Where it lives now
 
 cfm-edge: `modules/cfm_cache/src/hosts.rs` reads and matches, `modules/ngx_cfm/src/http3.rs` has `cfm_http3` (the list) and `cfm_alt_svc` (where it is said). The daemon writes
-`/var/lib/cfm/http3.policy` (`internal/webdetector/edge_http3.go`). It decided at once, without a comparison: there is one question with a yes or no, both sides run the same
+`/var/lib/cfm/http3.policy` (`internal/webdetector/edge_http3.go`). First in the cfm-edge built after 1.31.11-20261231.125900, which CFM's packages ask for. It decided at once, without a comparison: there is one question with a yes or no, both sides run the same
 questions (`edge_http3.asks`), and in doubt a visitor is on HTTP/2.
 
 ## Behaviour kept and changed

@@ -23,7 +23,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Changed
 - **HTTP/3 for a site (`cfm webtop http3`) is cfm-edge's to say** (`edge-native/0024-http3-header`): the edge's Lua no longer adds the header, nor asks the daemon for the
   list every minute. A change is in force within about two seconds. `edge_health` `native-http3` warns where cfm-edge does not have the list. **Needs a cfm-edge with `cfm_http3`**:
-  upgrade both together.
+  upgrade both together (the packages ask for it).
+- **A list of sites with HTTP/3 that the daemon cannot read is not an empty one any more**: the edge goes on with the sites it has, nothing is saved over the file, and
+  `edge_health` says so. A URL, or letters that are not ASCII, are refused as a site's name; they never matched.
 
 ## 2026.12.31
 
