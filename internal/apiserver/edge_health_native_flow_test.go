@@ -35,6 +35,11 @@ func TestNativeFlowFinding(t *testing.T) {
 		{name: "one end in ten million", stats: is(`,"middle":true,"middle_same":10000000,"middle_differ":1,"middle_at":1799999000`), sev: "warn", text: "sent 1 requests elsewhere"},
 		{name: "another end yesterday", stats: is(`,"middle":true,"middle_same":4000,"middle_differ":3,"middle_at":1799900000`), sev: "ok", text: "4000 had the same end and 3 not"},
 		{name: "another fact too often", stats: is(`,"middle":true,"middle_same":4000,"middle_fact":5`), sev: "warn", text: "sent 5 requests elsewhere"},
+		{name: "all the way", stats: is(`,"middle":true,"get_site":7,"get_challenge":2,"get_refused":1,"left_body":4,"left_hit":3,"left_pages":5,"left_waf_settings":6`), sev: "ok",
+			text: "it had 10 itself (to the site 7, to the challenge 2, refused 1), and left cfm.lua those with a body (4), a hit of the WAF (3) or a site with kept pages (5)"},
+		{name: "all the way, failed", stats: is(`,"middle":true,"get_site":7,"get_failed":2`), sev: "warn", text: "failed on 2 requests of its own, which passed"},
+		{name: "all the way, without the lists", stats: is(`,"middle":true,"get_site":1000,"left_lists":150`), sev: "warn", text: "left 150 requests to cfm.lua because it does not have what it needs (switches 0, lists 150,"},
+		{name: "all the way, without them at the start", stats: is(`,"middle":true,"get_site":100000,"left_lists":150`), sev: "ok", text: "it had 100000 itself"},
 		{name: "a list it does not have", stats: is(`,"differ":0,"none":4,"none_at":1799999000`), sev: "warn", text: "was asked 4 times about bans"},
 		{name: "one it did not have yesterday", stats: is(`,"differ":0,"none":4,"none_at":1799900000`), sev: "ok", text: "15 requests"},
 	} {

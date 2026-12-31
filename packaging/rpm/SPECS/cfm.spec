@@ -35,10 +35,10 @@ Requires(pre): shadow-utils
 # 19:00 UTC takes a node's own WAF settings (engine 22). Its verdict on a request is the only one. The one after 22:35 UTC
 # has cfm_waf_excludes, the one after 2026-12-31 00:38 UTC cfm_flow front, and the one after 13:11 UTC that day cfm_http3 and cfm_ask, which
 # the edge config needs. The one after 13:32 UTC has the WAF's engine 23, which five of the rules need, the one after 16:05 UTC cfm_post, which the
-# edge config needs, and the one after 17:45 UTC engine 24, which reads what a rule does on one site, and the one after
-# 19:13 UTC cfm_middle, which the edge config needs. Only where cfm-edge is installed; dnf then upgrades
+# edge config needs, and the one after 17:45 UTC engine 24, which reads what a rule does on one site, the one after
+# 19:13 UTC cfm_middle, and the one after 20:15 UTC cfm_node, which the edge config needs. Only where cfm-edge is installed; dnf then upgrades
 # both together.
-Conflicts: cfm-edge < 1.31.11-20261231.191300
+Conflicts: cfm-edge < 1.31.11-20261231.201500
 # In one transaction cfm-edge goes first: %%post's config deploy looks at the
 # installed binary, and nothing runs it again after a refusal.
 OrderWithRequires: cfm-edge

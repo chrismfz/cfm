@@ -820,6 +820,9 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
 - The rest of the way (cfm-edge's step 5.3) is compared for every host whose first steps are cfm-edge's: `middle_same`, and `middle_differ` / `middle_fact` / `middle_short`, where
   cfm-edge would have sent the request elsewhere, found out something else itself, or would have asked something that `cfm.lua` never did. `warn` for any other end or question in the last hour, and for another fact above one in a thousand;
   `middle_differ` in the edge's error log has what was known and both ends.
+- Where a host has `on` in `/etc/cfm-edge/cfm-middle.conf` (step 5.4), a GET or HEAD is cfm-edge's to its end: `get_site`, `get_challenge`, `get_refused`. `left_…` says why others were
+  `cfm.lua`'s. `warn`: one failed and passed (`get_failed`), or more than one in twenty was left because cfm-edge lacks something (`left_switches`: `/var/lib/cfm/edge-node.policy`;
+  `left_lists`, `left_token`, `left_waf_settings`, `left_excludes`, `left_verdict`).
 
 ### X. Asking this daemon (`native-ask`)
 
