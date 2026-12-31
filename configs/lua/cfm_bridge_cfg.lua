@@ -134,7 +134,7 @@ end
 -- Canonical accessor for the bridge auth token (sibling file to the bridge
 -- config, written by the daemon on start — internal/detectors/manager.go).
 -- One load+validate implementation for every edge consumer (cfm.lua,
--- cfm_panel.lua, cfm_purge.lua, cfm_h3_config.lua) so the validity rule
+-- cfm_panel.lua, cfm_purge.lua) so the validity rule
 -- (string, ≥32 chars) and the freshness policy live in exactly one place.
 -- 10s TTL: a daemon-side token rotation converges everywhere within 10s
 -- without an nginx reload; a missing file (daemon not started yet) is
@@ -166,7 +166,7 @@ _M.TOKEN_PATH = TOKEN_PATH
 -- compare a caller-presented token against ours, and the daemon may purge
 -- immediately after rotating a weak token at startup — serving the 10s-old
 -- cached value there would 403 a perfectly fresh credential. Outbound
--- consumers (cfm.lua, cfm_panel, cfm_h3_config) must keep using token();
+-- consumers (cfm.lua, cfm_panel) must keep using token();
 -- calling this per request would reintroduce the loadfile-per-request cost
 -- the cache exists to remove.
 function _M.refresh_token()

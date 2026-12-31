@@ -104,14 +104,12 @@ Aliases:
 
 Supported vhost patterns:
   example.com                                 exact host
-  *.cdn.example.com                           wildcard one-level suffix
+  *.cdn.example.com                           every host below it
 
 Anything else (` + "`?`, `[abc]`, `cdn.*.example.com`" + `, multiple '*') is
-rejected — the Lua matcher cannot honor those patterns and we refuse to
-hold any pattern the Lua data path cannot match.
+rejected: cfm-edge would not match them.
 
-Propagation: changes take effect within ~CFM_H3_REFRESH_SEC seconds
-(default 60s) without an nginx reload.
+A change takes effect within about two seconds, without a reload.
 
 Same scope rules as WAF/Challenge: admin tokens can manage any host,
 scoped tokens only their own. The cfm-admin web UI exposes the same

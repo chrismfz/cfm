@@ -5400,9 +5400,8 @@ func (e *Engine) HTTP3OverrideList() []http3OverrideEntry {
 	return e.http3Overrides.List()
 }
 
-// HTTP3OverrideHosts returns just the host strings, sorted. Used by the
-// /nginx/h3/config bridge endpoint so Lua workers can refresh their cache
-// without parsing entry metadata.
+// HTTP3OverrideHosts returns just the host strings, sorted: what the edge gets
+// (edge_http3.go).
 func (e *Engine) HTTP3OverrideHosts() []string {
 	if e == nil || e.http3Overrides == nil {
 		return nil
