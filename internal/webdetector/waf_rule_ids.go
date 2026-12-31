@@ -592,7 +592,8 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 10048, Name: "rule_cve_wp_batch_guest", ReasonFamily: "WAF_CVE"},
 	// 10049: Advanced Popup Creator for PrestaShop (CVE-2023-27032): the fields that go
 	// into its SQL, with more in them than its own script sends. Block since its first day
-	// (2026-12-31), 403 only: the ban is held per rule. A mistake costs a visitor one popup.
+	// (2026-12-31), 403 only: the ban is held per rule. A mistake costs a visitor the popup and,
+	// as every WAF block does, block_ttl_sec (10 s) of 403s for the address on the node.
 	{ID: 10049, Name: "rule_cve_advancedpopupcreator", ReasonFamily: "WAF_CVE"},
 })
 

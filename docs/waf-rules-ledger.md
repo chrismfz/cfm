@@ -264,7 +264,7 @@ who met a challenge and left.
 | 609 | `header_flood` | challenge_v2 | 2026-05-09 / 2026-09-23 | 1 | 1 | 0 | 0 | 2026-12-26 | A few hits in 30 days of logs, all scanners testing long headers. The challenge stays. | keep |
 | 612 | `fetch_metadata_missing` | logonly | 2026-09-03 / 2026-09-03 | 227,814 (+11,490) | 45,322 | 1,848 | 0 | 2026-12-27 | A signal for the challenge, not an attack: in-app browsers, readers and monitors have no such headers either (1 848 GR/CY). Never enforce it alone. | measure |
 | 613 | `content_type_repeated` | block, ban held | 2026-12-22 / 2026-12-22 | 0 | 0 | 0 | 0 | none | Exact; new (2026-12-22). Ban held. | keep |
-| 614 | `unanswered` | challenge_v2 | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28), a challenge from the start by the operator's decision: what the engine could not be asked must not pass once the Lua is gone. The engine left no rule unanswered on 16.4 M requests (three nodes, a week). A hit is an attack or a fault of ours: read its evidence line. | wait |
+| 614 | `unanswered` | challenge_v2 | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28), a challenge from the start by the operator's decision: what the engine could not be asked must not pass once the Lua is gone. The engine left no rule unanswered on 16.4 M requests (three nodes, a week). A hit is an attack or a fault of ours: read its evidence line. Since 2026-12-31 it also answers for 10049, the first rule on the arguments that blocks: a body made to spend their budget (2 M) with the word `referrer` in it is challenged, on any site. No body that people send came near in the tests; look for `WAF_UNREAD:BUDGET` after the release. | wait |
 
 ### 7xx server-side requests
 
@@ -329,7 +329,7 @@ who met a challenge and left.
 | 10046 | `cve_wbw_product_filter` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the vendor's fix. No hit yet. | wait |
 | 10047 | `cve_ppom_file_path` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the vendor's fix. No hit yet. | wait |
 | 10048 | `cve_wp_batch_guest` | logonly | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31): who sends WordPress's batch route a POST without a login. 199 such requests in 13 days on one node before it; who sent them was not read. 10011 and 10042 block the exploit. | wait |
-| 10049 | `cve_advancedpopupcreator` | block, ban held | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the module's own code and script. Block at once, the operator's decision of that day: the hole was being tried, and a mistake costs a visitor one popup. No hit yet. | wait |
+| 10049 | `cve_advancedpopupcreator` | block, ban held | 2026-12-31 / 2026-12-31 | 0 | 0 | 0 | 0 | none | New (2026-12-31), from the module's own code and script. Block at once, the operator's decision of that day: the hole was being tried, and a mistake costs a visitor the popup and, as every WAF block, about 10 s of 403s for the address on the node. The module has to be updated all the same. No hit yet. | wait |
 
 ## Retired
 
