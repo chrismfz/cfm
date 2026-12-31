@@ -20,7 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **On a site whose first steps are cfm-edge's (`on` in `/etc/cfm-edge/cfm-flow.conf`) it now says of each request whether it would have sent it where the edge's Lua did** (its `NATIVE-FLOW.md`, step 5.3): the clearance, the WAF's verdict, an armed deny, the daemon's
+  decision and the rules, in their order. The Lua decides; nothing changes for a visitor. `edge_health` `native-flow` counts and warns; `example.com off;` in
+  `/etc/cfm-edge/cfm-middle.conf` and a reload leave a site out. **Needs the cfm-edge of the same day**: upgrade both together.
 
 ## 2026.12.31
 
