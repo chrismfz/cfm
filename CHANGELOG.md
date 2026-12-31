@@ -36,6 +36,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The WAF log and `cfm webtop waf` answer about four times faster, and pages opened together share one answer.** Identical requests within 5 seconds (10 for the Dashboard's counts) get the
   same one, so the newest hit can be that old. An answer is shared only between users who see the same vhosts. A site owner's request reads only their own vhosts' events: 5 ms where it took
   1.5 s. Fifteen site owners at once: 0.13 s of CPU, was 32 s.
+- **A reseller with most of a node's vhosts gets the WAF log and its counts at the cost of the operator's.** Their events were looked up site by site, which for so many costs more than
+  reading them all: with 95 % of the vhosts 0.69 s of CPU, now 0.52 s. A site owner with a few vhosts is served as before.
 - **The WebDetector page of a site owner sums the traffic of its own vhosts, not the node's** (`webdet/top-short`), the list of vhosts (`webdet/vhosts`) sums none, and the operator's page walks the addresses of the window once
   for its two lists, not twice.
 
