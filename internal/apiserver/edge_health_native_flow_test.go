@@ -30,6 +30,8 @@ func TestNativeFlowFinding(t *testing.T) {
 		{name: "good", stats: is(`,"differ":0,"front_failed":0,"failed":7`), sev: "ok", text: "first steps of 15 requests (to the site 3, refused by a ban 5, by a user agent's rule 1, by a fingerprint's 2, on to cfm.lua 4), cfm.lua did with the same result as cfm-edge's for 9"},
 		{name: "a difference", stats: is(`,"differ":2,"front_failed":1`), sev: "warn", text: "something else than cfm.lua with 2 requests"},
 		{name: "a failure", stats: is(`,"differ":0,"front_failed":1`), sev: "warn", text: "failed on 1 requests"},
+		{name: "the middle", stats: is(`,"middle":true,"middle_same":9000,"middle_fact":4`), sev: "ok", text: "9000 had the same end and 4 not"},
+		{name: "the middle differs", stats: is(`,"middle":true,"middle_same":4000,"middle_differ":3,"middle_fact":1,"middle_short":2`), sev: "warn", text: "sent 6 requests elsewhere than cfm.lua did (another end 3, another fact 1, another question 2)"},
 		{name: "a list it does not have", stats: is(`,"differ":0,"none":4,"none_at":1799999000`), sev: "warn", text: "was asked 4 times about bans"},
 		{name: "one it did not have yesterday", stats: is(`,"differ":0,"none":4,"none_at":1799900000`), sev: "ok", text: "15 requests"},
 	} {

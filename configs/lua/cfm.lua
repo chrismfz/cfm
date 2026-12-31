@@ -1492,10 +1492,26 @@ end
 -- (FP_POLICY = 0 reaches this Lua and cfm-edge's list some seconds apart: nothing to compare then)
 if CFG.fp_policy then took((lockdown_held and "held:" or "on:") .. fp_action) end
 
+-- NATIVE: what this request's end is made of, as it is learnt, for cfm-edge, which says at the end where it would have sent it (`cfm_middle`, its
+-- NATIVE-FLOW.md step 5.3; modules/cfm_flow/src/middle.rs has the words). $cfm_middle is empty where nothing is compared, and nil with an older conf.
+local learnt = ngx.var.cfm_middle
+if learnt == "" then learnt = nil end
+local function note(word)
+  if not learnt then return end
+  learnt = learnt .. " " .. word
+  ngx.var.cfm_middle = learnt
+end
+if learnt then
+  if CFG.fp_policy then note("p") end
+  if not CFG.fail_open then note("z") end
+  if (_bridge_cfg.waf_test_ips or {})[ip] then note("T") end
+end
+
 -- ── POST resume ──────────────────────────────────────────────────────────────
 try_apply_post_resume(ip, host)
 if ngx.ctx.cfm_resumed_post then
   pcall(strip_cdn_bust_arg) -- the replay's stored query (see the pre-step)
+  note("B")
 end
 method = ngx.req.get_method() or method
 uri    = ngx.var.uri          or uri
@@ -1548,6 +1564,7 @@ if panel_hosts and panel_hosts.is_session_api and panel_hosts.is_proxy_panel_hos
    and panel_hosts.proxy_hosts_reach_panel
    and panel_hosts.is_proxy_panel_host(host) and panel_hosts.is_session_api(uri)
    and panel_hosts.proxy_hosts_reach_panel(nil, SH) then
+  note("P")
   ngx.header["X-CFM-Bypass"] = "panel-api"
   log_route(ngx.INFO, "bypass=panel-api host=" .. host .. " uri=" .. uri)
   ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
@@ -1577,6 +1594,7 @@ if clearance_ok and SH and tables_ok then
     end
   end
 end
+note(clearance_ok and "c=y" or clearance_status == "revoked" and "c=r" or "c=n")
 if CFG.debug_headers then ngx.header["X-CFM-Clearance"] = clearance_status end
 -- A resumed POST (challenge replay) holding valid clearance is treated EXACTLY
 -- like any cleared client: the WAF still runs unconditionally in Step 2 (a solved
@@ -1604,12 +1622,14 @@ local waf_allow_action
 -- upload through just because the client is browser-capable.
 -- A crawler a vhost lockdown held at Step 0 skips it (see there).
 local waf_runs = not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled()
+if not waf_runs then note("w=off") end
 if waf_runs then
   -- the whole WAF off; the numbers of rules that do not count ({ [<id>] = true }, nil: none); a site's owner
   -- switched its WAF off, so only the CVE / webshell families count. Not known: every rule runs.
   local skip_all, skip_rule_ids, waf_critical_only
   if wx_ok then skip_all, skip_rule_ids, waf_critical_only = wx.skip_for(host, uri, native_ok and native.ours and native.ours(ip)) end
   if skip_all then
+    note("w=ex")
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
   else
     if CFG.debug_headers and waf_critical_only then ngx.header["X-CFM-WAF-Critical-Only"] = "1" end
@@ -1637,7 +1657,7 @@ if waf_runs then
         log_ev(ngx.WARN, "[cfm] header_lines=over_max action=", refuse_headers and "block" or "logonly",
                " ip=", ip, " host=", host, " uri=", uri)
       end
-      if refuse_headers then return exit_refused(431) end
+      if refuse_headers then note("w=hdr") return exit_refused(431) end
     end
     local req_body    = get_req_body_for_waf(uri, method, CFG.waf_body_max_len)
     -- cfm-edge's body facts ($cfm_body_facts, ngx_cfm): complete once the body
@@ -1703,12 +1723,14 @@ if waf_runs then
       log_ev(ngx.ERR, "[cfm] waf_error request_id=", ngx.var.request_id or "-", " ip=", ip,
              " host=", host, " uri=", uri, " err=", tostring(hit))
       waf_allow_action = "waf_error"
+      note("w=er")
       ngx.ctx.cfm_no_micro = true  -- uninspected: never micro-cached
       hit = false
     elseif hit == nil then
       -- cfm-edge gave no verdict: the request passes, and cfm_waf counts and logs it
       -- (edge_health `waf-native-rules`). Under fail_closed too: that is for an error.
       waf_allow_action = "waf_no_verdict"
+      note("w=nv")
       ngx.ctx.cfm_no_micro = true
       waf_ran = false
     else
@@ -1717,6 +1739,7 @@ if waf_runs then
       -- maybe_flush_waf_insp piggybacks on the request to push the snapshot
       -- to Go without needing an init_worker timer.
       waf_insp_incr(host)
+      if not hit then note("w=cl") end
     end
     maybe_flush_waf_insp()
     -- A WAF test address ([webdetector] WAF_TEST_IPS) is told the verdict:
@@ -1771,12 +1794,14 @@ if waf_runs then
       -- Step 3 then blocks or challenges costs a scan that was not needed,
       -- the same trade as a challenge-tier hit.)
       local waf_challenge_tier = (waf_action == "challenge" or waf_action == "challenge_v2" or waf_action == "challenge_click")
+      note((waf_challenge_tier and "w=C" or waf_action == "block" and "w=B" or "w=L") .. (converted_from_challenge and "c" or ""))
       if clamav_ok and waf_action ~= "block"
          and not (waf_challenge_tier and ngx.ctx.cfm_resumed_post) then
         -- notify() returns non-nil ONLY when the vhost runs in inline mode and
         -- the bridge answered block=true (infected, not sig-ignored, not
         -- dry-run). Every failure inside is fail-open (nil) by contract.
         local cv = clamav.notify(ip, reason, waf_action, waf_rule_id)
+        note(cv and cv.block and "s=1" or "s=0")
         if cv and cv.block then
           ngx.header["X-CFM-Action"] = "clam_block"
           log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..
@@ -1891,8 +1916,11 @@ if waf_runs then
       -- its cookie.
       local abh = waf_action == "logonly" and converted_from_challenge
         and waf.hits_auth_burst and waf.hits_auth_burst(waf_hits)
-      if abh and not (ngx.ctx.cfm_resumed_post and SH
-                      and SH:add("abrs|" .. count_key(ip), 1, waf.auth_window_sec and waf.auth_window_sec() or 20)) then
+      if abh then note("x=b") end
+      local spared = abh and ngx.ctx.cfm_resumed_post and SH
+                      and SH:add("abrs|" .. count_key(ip), 1, waf.auth_window_sec and waf.auth_window_sec() or 20)
+      if abh and ngx.ctx.cfm_resumed_post then note(spared and "l=1" or "l=0") end
+      if abh and not spared then
         reason, ttl, waf_rule_id = abh.reason, abh.ttl or ttl, abh.waf_rule_id
         push_and_log_waf_hit()
         -- The push and its waf_logonly line say logonly (no ban); this line
@@ -1920,6 +1948,7 @@ if waf_runs then
         local okp, peer, addr = pcall(function() return ngx.var.realip_remote_addr, ngx.var.remote_addr end)
         local proxied = okp and peer and peer ~= "" and addr and peer ~= addr
         if not proxied then
+          note("x=k")
           local ruri = ngx.var.request_uri or uri or "/"
           local path, q = ruri:match("^([^?]*)%??(.*)$")
           path = (path or "/"):gsub("^[/\\]+", "/")
@@ -1958,6 +1987,7 @@ if waf_runs then
         if not waf_hits or #waf_hits == 0 then identity_only = false end
       end
       if identity_only then
+        note("x=i")
         -- Not a decision and nothing flagged in the payload: as no hit.
       elseif waf_action == "logonly" then
         -- Not a decision: Steps 2b-4 decide (see waf_allow_action).
@@ -1968,6 +1998,7 @@ if waf_runs then
         ngx.header["X-CFM-Action"] = converted_from_challenge and "block_pc" or "block"
         ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
         if waf.site_own and waf.site_own(waf_action, waf_rule_id, waf_hits) then
+          note("x=o")
           -- The operator set this rule to refuse on this site: like a traffic
           -- rule's block, its 403s count for no ban (rule_block_403.go).
           ngx.var.cfm_upstream = "cfm_block_rule"
@@ -1985,6 +2016,7 @@ if waf_runs then
           return exit_refused(CFG.block_code)
         end
         local rtok, rerr = store_post_resume(ip, host, ngx.var.request_uri or uri, method)
+        note(rtok and "k=1" or "k=0")
         if rtok then
           -- This return leaves the branch before the shared fallthrough, so
           -- push+log NOW: a body-carried challenge_v2 hit must still write
@@ -2019,6 +2051,7 @@ if waf_runs then
       -- nothing): scan the upload.
       if clamav_ok then
         local cv = clamav.notify(ip, nil, not waf_ran and "off" or (waf_critical_only or skip_rule_ids) and "partial" or "none")
+        note(cv and cv.block and "s=1" or "s=0")
         if cv and cv.block then
           ngx.header["X-CFM-Action"] = "clam_block"
           log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..
@@ -2079,6 +2112,7 @@ if clearance_allow then
         end,
       })
     end)
+    note(ok_ipp and ipp_act == "deny" and "d=1" or "d=0")
     if ok_ipp and ipp_act == "deny" then
       ngx.header["X-CFM-Action"] = "policy_deny"
       ngx.var.cfm_upstream = "cfm_block_policy"; ngx.var.cfm_pass = ""
@@ -2166,7 +2200,9 @@ local qs_raw    = ngx.var.args or ""
 local plain_target = require("cfm_decision").plain_target(ngx.var.request_uri, uri, qs_raw)
 -- Refused by the edge itself: the same 403 and label the daemon's policy_deny
 -- gets below, without asking it (edge_client_deny above).
-if edge_client_deny(country) then
+local edge_denies = edge_client_deny(country)
+note(edge_denies and "d=1" or "d=0")
+if edge_denies then
   ngx.header["X-CFM-Action"] = "block"
   ngx.var.cfm_upstream = "cfm_block_policy"; ngx.var.cfm_pass = ""
   log_route(ngx.WARN, "block ip=" .. ip .. " host=" .. host .. " policy_deny=edge")
@@ -2187,6 +2223,11 @@ local rule_action      = d.rule_action       or nil
 local rule_id          = d.rule_id           or ""
 local throttle_profile = d.throttle_profile  or ""
 local cache_flag       = d._cache and " cache=1" or ""
+if learnt then
+  local l = { block = "b", challenge = "c", throttle = "t" }
+  note("q=" .. (l[ip_action] or "a") .. (l[vh_action] or "a") .. (l[rule_action or ""] or "a") .. (d.policy_deny == true and "p" or "") ..
+    (not d._cache and d.clrrv == 0 and "f" or ""))
+end
 
 if CFG.debug_headers then
   ngx.header["X-CFM-IP"] = ip; ngx.header["X-CFM-Host"] = host
@@ -2236,6 +2277,7 @@ if ip_action == "challenge" or vh_action == "challenge" or rule_action == "chall
     return exit_refused(CFG.block_code)
   end
   local rtok, rerr = store_post_resume(ip, host, ngx.var.request_uri or uri, method)
+  note(rtok and "k=1" or "k=0")
   if rtok then
     ngx.header["X-CFM-Action"] = "challenge_resume"; ngx.header["Cache-Control"] = "no-store"
     set_resume_upstream()
@@ -2252,6 +2294,7 @@ end
 -- [R1] Throttle
 if rule_action == "throttle" and rules_ok then
   local wait = rules.wait(d, host, ip)
+  note(wait and "t=1" or "t=0")
   if wait then
     ngx.header["X-CFM-Action"] = "throttle"
     ngx.header["Retry-After"] = tostring(wait)
@@ -2298,6 +2341,7 @@ if not ok then
     " uri=", uri_v,
     " policy=", (CFG.fail_open and "fail_open" or "fail_closed"),
     " stack=", tostring(err))
+  if (ngx.var.cfm_middle or "") ~= "" then ngx.var.cfm_middle = "" end -- nothing to compare
   if CFG.fail_open then
     ngx.var.cfm_upstream = "cfm_apache"
     ngx.var.cfm_pass     = origin_pass_for(ngx.var.scheme)
