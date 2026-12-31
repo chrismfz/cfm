@@ -294,6 +294,22 @@ func TestEdgeExcludes_ThroughTheEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// a node that never had one: its empty list has a number too
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	e = engine()
+	e.nginxBridge.writeEdgeExcludes(context.Background(), file, time.Now())
+	r := httptest.NewRequest(http.MethodGet, "/nginx/waf/excludes?client=1", nil)
+	r.Header.Set("X-CFM-Token", "tok")
+	expect("an empty list", 200, `"seq":1`)(call(e.nginxBridge.handleWAFExcludes, r))
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	// repaired: what is added is in the file, and the edge's Lua is told its number
 	e = engine()
 	expect("one", 200, "ok")(call(e.handleWAFExcludeAdd, adminReq("POST", add+"type=host&value=a.gr")))

@@ -33,6 +33,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Fixed
 - **`cfm edge check` said OK over all while cfm-edge had none of its tables (bans, denies) or sent the daemon no line of its requests.** The two checks had their line, but
   with a severity that nothing knew, so neither the summary nor `whats_wrong` showed them.
+- `edge_health` `native-waf-excludes` warned on a node that never had an exclude ("never had the same list").
 
 ## 2026.12.30
 

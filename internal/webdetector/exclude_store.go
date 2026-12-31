@@ -170,6 +170,9 @@ func nextWAFExcludeStore(path string, prev *excludeStore) *excludeStore {
 	} else {
 		s.load()
 	}
+	if s.version.Load() == 0 { // no file yet: an empty list is one too
+		s.version.Store(excludeVersions.Add(1))
+	}
 	return s.ownSaver(saver)
 }
 
