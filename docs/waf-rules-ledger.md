@@ -81,7 +81,7 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
   a week after it is on the nodes, `FILE` and `ABS` first. Attackers and visitors apart: file managers, page builders and
   backup plugins send a path of their own, and those sites get an exclude or the tag stays. A tag without a visitor goes to
   `block` with the ban held; `CLIMB` last.
-- **448 (a body that no POST sent):** new and logonly, same release. It names the rules that would have hit (`WAF_BODY_METHOD:<method>:<ids>`),
+- **448 (a body that no POST sent):** new and logonly, same release. It names the rules that would have found something (`WAF_BODY_METHOD:<method>:<ids>`; more than would act, `docs/waf.md`),
   and its evidence line their tags. Read it a week later, by method and by rule: if the hits are attacks, the rules named read these methods
   themselves and 448 stays as the check for the rest; if editors and apps send them, it says which rules must not.
 - **10046, 10047, 10048:** new and logonly, same release. 10046 and 10047 match what the vendors' own fixes refuse, so a

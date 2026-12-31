@@ -100,6 +100,15 @@ do
     r = post{ method = m, cl = "24", ct = "application/octet-stream" }
     check(r.ok and r.reads == 0, m .. " with a binary body: not read (" .. desc(r) .. ")")
   end
+  -- the engine is told of that body, one before 23 is not: its rules would act on it
+  for _, version in ipairs{ 23, 22 } do
+    engine.version = version; engine.back()
+    r = post{ method = "DELETE", cl = "3", body = "a=b" }
+    check(r.ok and engine.told.q.body == (version == 23 and "a=b" or ""), "DELETE, engine " .. version .. ": told of " .. engine.told.q.body)
+    r = post{ method = "PUT", cl = "3", body = "a=b" }
+    check(r.ok and engine.told.q.body == "a=b", "PUT, engine " .. version .. ": told of its body as ever")
+  end
+  engine.version = 23; engine.back()
   r = H.run{ method = "DELETE", uri = "/checkout", body = "a=b", fail_open = false, read_body_error = "no",
              headers = { ["content-type"] = FORM, ["user-agent"] = "Mozilla/5.0" }, vars = { http_content_type = FORM, http_content_length = "3" } }
   check(r.ok and r.exited == nil and r.action == "allow", "DELETE whose body cannot be read, under fail_closed: goes on (" .. desc(r) .. ")")

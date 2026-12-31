@@ -1362,7 +1362,8 @@
   "rev": 1, "tag": "F_LIST", "tags": ["WAF_CVE", "CVE-2026-112866"], "engine_min": 23, "phase": "request",
   "legs": [
    {"where": [{"t": "args_post", "key": ["re:^generalSettings\\[[^\\]]*\\]\\[settings\\]\\[f_list\\]$"]}], "match": [{"op": "rx", "v": "[\\s\\\"'`(),;<>=*/\\\\|&#@!]"}]},
-   {"where": [{"t": "args_post", "key": ["generalSettings"]}], "match": [{"op": "rx", "v": "\"f_list\"\\s*:\\s*\"(?:[^\"\\\\]|\\\\.)*?(?:[\\s'`(),;<>=*/|&#@!]|\\\\[\"\\'\\\\]|\\\\u00[0-7])"}]}]},
+   {"where": [{"t": "args_post", "key": ["generalSettings"]}], "match": [{"op": "rx", "v": "\"f_list\"\\s*:\\s*\"(?:[^\"\\\\]|\\\\.)*?(?:[\\s'`(),;<>=*/|&#@!]|\\\\[\"\\'\\\\bfnrt]|\\\\u00[0-7])"}]},
+   {"where": [{"t": "args_post", "key": ["generalSettings"]}], "match": [{"op": "rx", "v": "\\\\u00(?:[46][0-9a-fA-F]|[57][0-9aA]|5[fF]|3[0-9])"}]}]},
  {"id": 10047, "name": "rule_cve_ppom_file_path", "mode": "logonly",
   "description": "PPOM for WooCommerce: an uploaded file named by a path (CVE-2026-104801)",
   "cfm": {"pos": 5160, "say": "WAF_CVE:CVE_2026_104801:PPOM:{tag}"},

@@ -27,6 +27,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   becomes of each is decided from its hits (`docs/waf-rules-ledger.md`). They need the cfm-edge that comes with this release (engine 23), which the package asks for.
 
 ### Changed
+- **Asking the daemon for its decision on a request moves into cfm-edge** (its `NATIVE-FLOW.md`, step 3), with the copies of the answers and the breaker.
+  Nothing changes yet: the edge's Lua asks, cfm-edge says whether it would have asked the same, and `edge_health` `native-ask` warns of a difference. For
+  one site cfm-edge asks with `example.com on;` in `/etc/cfm-edge/cfm-ask.conf` and a reload; a connection that the daemon had just closed then costs no answer any
+  more. The panel ports stay with the Lua. **Needs the cfm-edge of the same day**: upgrade both together.
 - **HTTP/3 for a site (`cfm webtop http3`) is cfm-edge's to say** (`edge-native/0024-http3-header`): the edge's Lua no longer adds the header, nor asks the daemon for the
   list every minute. A change is in force within about two seconds. `edge_health` `native-http3` warns where cfm-edge does not have the list. **Needs a cfm-edge with `cfm_http3`**:
   upgrade both together (the packages ask for it).

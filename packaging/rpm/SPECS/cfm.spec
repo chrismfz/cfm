@@ -33,10 +33,10 @@ Requires(pre): shadow-utils
 # each request: over an older one the daemon hears of none. The one
 # after 2026-12-30 17:00 UTC hands over every upload for its scan that nobody waits for, and the one after
 # 19:00 UTC takes a node's own WAF settings (engine 22). Its verdict on a request is the only one. The one after 22:35 UTC
-# has cfm_waf_excludes, and the one after 2026-12-31 00:38 UTC cfm_flow front, which the edge config needs. The one after 13:15 UTC that day (engine 23)
-# gives the body of a DELETE or a GET to rule 448 alone: an older one would let every rule act on it. Only where cfm-edge is installed; dnf then
-# upgrades both together.
-Conflicts: cfm-edge < 1.31.11-20261231.131500
+# has cfm_waf_excludes, the one after 2026-12-31 00:38 UTC cfm_flow front, and the one after 13:11 UTC that day cfm_http3 and cfm_ask, which
+# the edge config needs. The one after 13:32 UTC has the WAF's engine 23, which five of the rules need. Only where cfm-edge is installed; dnf then upgrades
+# both together.
+Conflicts: cfm-edge < 1.31.11-20261231.133200
 # In one transaction cfm-edge goes first: %%post's config deploy looks at the
 # installed binary, and nothing runs it again after a refusal.
 OrderWithRequires: cfm-edge

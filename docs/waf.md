@@ -3542,17 +3542,19 @@ stylesheet that names `../../a.png` is none.
 | `ABS` | the absolute path of `/etc/passwd`, `/etc/shadow`, `/proc/self/…` or a `wp-config.php` |
 | `CLIMB`, `COOKIE_CLIMB` | climbs twice or more in a row, to a name that begins with a letter (`../../x`; an empty date such as `../../2026` is none), and is no `http(s):` URL |
 
-The first of `FILE`, `ABS`, `CLIMB`, then the cookies'. It stands behind every other rule, so its hits are those that nothing else blocked.
+The first of `FILE`, `ABS`, `CLIMB`, then the cookies'. It is recorded behind every other rule, so it never heads a request that another one refused, but it is logged next to it: for its burn-in count the hits without a block.
 **Will be hits though nobody attacks:** a file manager, a page builder or a backup plugin that sends relative paths of its own (`../../../assets/x.png` alone in a field).
 
 ### A body that no POST sent (448) — `WAF_BODY_METHOD`, `logonly`
 
 Since 2026-12-31. Many rules on a body are for a POST's. `rule_body_other_method` measures what a step to other methods would mean: where a PUT, PATCH,
-DELETE, GET or any other request has a body, cfm-edge asks the rules once more as if a POST had sent it, and logs which would have hit
+DELETE, GET or any other request has a body, cfm-edge asks the rules once more as if a POST had sent it, and logs which would have found something
 and had not:
 
 - `WAF_BODY_METHOD:<method>:<ids>`, at most eight ids; the method is `PUT`, `PATCH`, `DELETE`, `GET`, `HEAD`, `OPTIONS` or `OTHER`;
 - an evidence line `rule=448 method=… as_post=<id>:<tag>,… len=<bytes>`.
+
+The list is the most there can be: what lets a hit of a rule on a body go by for a POST (on an installer, in `/wp-admin/`, by another rule's hit) is not asked here.
 
 It changes nothing else: no rule it names acts, a request that is blocked already is not asked about, nor is one where the site's owner
 switched the WAF off. The rules that count (501, 502, 512) and an excluded rule are not named. The rules that read uploads and whole bodies are asked only

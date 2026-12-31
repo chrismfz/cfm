@@ -725,15 +725,14 @@ becomes of a hit in its `judge.rs`, and how a body reaches the engine in
     check, so it is listed with 329's block through `also_rule_ids`). A chunked or large upload is refused on the
     upload route and off the read list (a renamed route, 10040's case)
     (`cfm_waf_cve_e2e_test.lua` pins both).
-
----
-
 - **10046, 10047** (2026-12-31): written from the vendors' code before and after the fix (3.4.6 and 3.4.7,
   34.0.10 and 34.0.11, from downloads.wordpress.org): what the fixed version refuses, and nothing else. Data alone: cfm-edge's
   `args*` targets read a field by its name as PHP registers it (its `NATIVE-WAF.md`, "Engine 23"), a JSON body's too. Tests: cfm-edge's
   `modules/cfm_waf/tests/args.rs`.
-- **10048** (2026-12-31): no mark of an exploit, so never armed. WordPress core and WooCommerce blocks send a batch as a
-  logged-in user or with a nonce; a guest without either is what the log is to show.
+- **10048** (2026-12-31): no mark of an exploit, so never armed. WordPress's own editor sends a batch as a logged-in
+  user, with a nonce; who else does is what the log is to show. WooCommerce's cart has a batch route of its own, which this is not.
+
+---
 
 ## 3. Removed — vBulletin `runMaths()` (CVE-2026-61511), block rule 10015, and its successor 10043
 

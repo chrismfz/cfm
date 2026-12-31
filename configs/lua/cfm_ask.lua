@@ -1,0 +1,98 @@
+-- /var/lib/cfm/lua/cfm_ask.lua (CFM-managed canonical location)
+--
+-- cfm-edge asks the daemon for its decision on a request (`cfm_ask`, its NATIVE-FLOW.md, step 3), and keeps the answers: what
+-- cfm_decision.lua's Client:get does. cfm.lua still says when, and what follows. By host, $cfm_ask_mode (cfm-edge.conf):
+--   on        cfm-edge asks; get() has its answer.
+--   compare   Client:get asks. compare() has cfm-edge say whether it would have asked the same, and kept the answer or not.
+--   (else)    neither: also an older cfm-edge or config.
+--
+-- The panel ports (cfm_panel.lua) ask through Client:get alone.
+
+local _M = {}
+
+local cjson = require "cjson.safe"
+
+local BUF  = 65536 -- the most cfm-edge takes of an answer
+local WAIT = 11    -- seconds; cfm-edge wakes the request long before (`timeout=`, 10 s at the most)
+
+local C, ffi, semaphore, get_request -- C: false where this cfm-edge has none
+local buf, len, id
+local spare -- a semaphore that nobody waits on and nobody posts
+
+local function start()
+  C = false
+  local ok_f, f = pcall(require, "ffi")
+  local ok_s, s = pcall(require, "ngx.semaphore")
+  local ok_b, b = pcall(require, "resty.core.base")
+  if not (ok_f and ok_s and ok_b) or type(b) ~= "table" or not b.get_request then return end
+  -- declared twice in one worker is an error, and no harm
+  pcall(f.cdef, [[
+    int cfm_ask_start_v1(void *r, void *sem, uint64_t *id);
+    int cfm_ask_take_v1(uint64_t id, unsigned char *out, size_t cap, size_t *len);
+    int cfm_ask_open_v1(void);
+    int cfm_ask_compare_v1(void *r, const unsigned char *target, size_t target_len,
+      const unsigned char *body, size_t body_len, int kept);
+  ]])
+  local found = pcall(function()
+    return f.C.cfm_ask_start_v1, f.C.cfm_ask_take_v1, f.C.cfm_ask_open_v1, f.C.cfm_ask_compare_v1
+  end)
+  if not found then return end
+  ffi, semaphore, get_request = f, s, b.get_request
+  buf, len, id = f.new("unsigned char[?]", BUF), f.new("size_t[1]"), f.new("uint64_t[1]")
+  C = f.C
+end
+
+local function native()
+  if C == nil then start() end
+  return C
+end
+
+local WHY = { [-1] = "timeout", [-2] = "connect", [-3] = "breaker_open", [-6] = "no_answer", [-7] = "no_answer" }
+
+-- Never compiled. For its socket nginx may have to close a connection that lingers, and the end of that request runs the log
+-- phase's Lua: from a compiled FFI call that is a crash (LuaJIT: no callback into Lua), from the interpreter it is none.
+local function ask()
+  if not native() then return nil end
+  local sem = spare or semaphore.new()
+  spare = nil
+  if not sem or not sem.sem then return nil end
+  local rc = C.cfm_ask_start_v1(get_request(), sem.sem, id)
+  if rc < 0 then return nil end
+  local n = ffi.new("uint64_t", id[0]) -- other requests come in between
+  -- one that was not woken may be posted yet: it is not used again
+  if rc ~= 0 or sem:wait(WAIT) then spare = sem end
+  local v = C.cfm_ask_take_v1(n, buf, BUF, len)
+  -- it has no token (Client:get reads the file its own way, and says it loudly), or no connection to spare: the Lua asks
+  if v == -4 or v == -8 then return nil end
+  if v == -5 then return false, "http " .. tonumber(len[0]) end
+  if v < 0 then return false, WHY[v] or "unknown" end
+  local obj = cjson.decode(ffi.string(buf, len[0]))
+  if type(obj) ~= "table" then return false, "decode_failed" end
+  if v == 1 then obj._cache = true end
+  return obj
+end
+if jit and jit.off then jit.off(ask, true) end
+
+-- The daemon's decision on this request. nil: cfm-edge was not asked, or could not. false and why: there is none.
+function _M.get()
+  if ngx.var.cfm_ask_mode ~= "on" then return nil end
+  local ok, obj, why = pcall(ask)
+  if not ok then
+    ngx.log(ngx.ERR, "[cfm] cfm_ask: ", tostring(obj))
+    return nil
+  end
+  return obj, why
+end
+
+-- `target` was asked, `body` came, and was kept or not.
+function _M.compare(target, body, kept)
+  if ngx.var.cfm_ask_mode ~= "compare" or not native() then return end
+  C.cfm_ask_compare_v1(get_request(), target, #target, body, #body, kept and 1 or 0)
+end
+
+-- Is the daemon left alone just now, for it did not answer?
+function _M.open()
+  return native() and C.cfm_ask_open_v1() == 1 or false
+end
+
+return _M

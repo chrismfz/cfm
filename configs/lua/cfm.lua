@@ -1085,7 +1085,10 @@ end
 -- exist. CFG is passed BY REFERENCE: cfm_decision reads cfg.token live and
 -- mutates it in place on a token rotation, exactly as the inline get_decision
 -- did (so this file's other bridge RPCs pick up the fresh token too).
+local ask_ok, ask = pcall(require, "cfm_ask")
 decision = require("cfm_decision").new(CFG, {
+  -- (with FP_POLICY = 0 the client's fingerprint is left out of the question; cfm-edge would say it)
+  edge         = ask_ok and type(ask) == "table" and CFG.fp_policy and ask or nil,
   shdict       = SH,
   is_static    = is_static_asset_uri,
   real_ip      = real_ip,
