@@ -43,7 +43,7 @@ different. cfm-edge's `modules/cfm_log/tests` holds 40,000 of this Lua's lines.
 
 ## Rollback
 
-**First choice: install the previous CFM package.** It runs on the same cfm-edge, with this Lua, and its conf has no `cfm_log`.
+**First choice: install the previous CFM package.** It runs with the cfm-edge of its own day, with this Lua, and its conf has no `cfm_log`. (A cfm-edge of after 2026-12-31 does not tell the names of a form's fields.)
 
 To bring the Lua back in a new release:
 1. `configs/lua/log-cfm.lua`, and its name in `CFM_LUA_MANIFEST` (`scripts/install-edge.sh`) and `internal/apiserver/edge_health_reload.go`.

@@ -93,24 +93,14 @@ local function _decisions_scan(d)
   local all_keys = d:get_keys(25000)
   local total    = #all_keys
 
-  local cnt_snap_ips  = 0
-  local cnt_snap_vhosts = 0
-  local cnt_snap_rules = 0
-  local cnt_snap_waf_excludes = 0
-  local cnt_snap_ts = 0
-  local cnt_snap_lock = 0
+  local cnt_decision  = 0
   local cnt_resume    = 0
   local cnt_ok_touch  = 0
   local cnt_waf_push  = 0
   local cnt_other     = 0
 
   for _, k in ipairs(all_keys) do
-    if     k == "snap_ips"            then cnt_snap_ips  = cnt_snap_ips + 1
-    elseif k == "snap_vhosts"         then cnt_snap_vhosts = cnt_snap_vhosts + 1
-    elseif k == "snap_rules"          then cnt_snap_rules = cnt_snap_rules + 1
-    elseif k == "snap_waf_excludes"   then cnt_snap_waf_excludes = cnt_snap_waf_excludes + 1
-    elseif k == "snap_ts"             then cnt_snap_ts = cnt_snap_ts + 1
-    elseif k == "snap_lock"           then cnt_snap_lock = cnt_snap_lock + 1
+    if     k:sub(1, 2) == "d|" or k:sub(1, 3) == "ds|" then cnt_decision = cnt_decision + 1
     elseif k:sub(1, 3) == "pr|"       then cnt_resume    = cnt_resume    + 1
     elseif k:sub(1, 9) == "ok_touch|" then cnt_ok_touch  = cnt_ok_touch  + 1
     elseif k:sub(1, 8) == "wafpush|"  then cnt_waf_push  = cnt_waf_push  + 1
@@ -122,12 +112,7 @@ local function _decisions_scan(d)
     total_keys  = total,
     keys_capped = (total >= 25000),
     key_breakdown = {
-      snapshot_ips            = cnt_snap_ips,
-      snapshot_vhosts         = cnt_snap_vhosts,
-      snapshot_rules          = cnt_snap_rules,
-      snapshot_waf_excludes   = cnt_snap_waf_excludes,
-      snapshot_ts             = cnt_snap_ts,
-      snapshot_lock           = cnt_snap_lock,
+      decision_cache_entries  = cnt_decision,
       post_resume_entries     = cnt_resume,
       solved_ip_touch_entries = cnt_ok_touch,
       waf_push_cooldowns      = cnt_waf_push,
@@ -145,24 +130,6 @@ local function decisions_stats(d)
 
   local scan = cached_scan("decisions", d, _decisions_scan)
 
-  -- waf_excludes is cheap (one get + decode of a small list), so keep it fresh.
-  local snap_ts = tonumber(d:get("snap_ts") or "0") or 0
-  local snap_waf_excludes = cjson.decode(d:get("snap_waf_excludes") or "[]") or {}
-  local wx_hosts, wx_paths = {}, {}
-  if type(snap_waf_excludes) == "table" then
-    for _, e in ipairs(snap_waf_excludes) do
-      local t = tostring(e.type or ""):lower()
-      local v = tostring(e.value or ""):lower()
-      if v ~= "" then
-        if t == "host" then
-          wx_hosts[#wx_hosts + 1] = v
-        elseif t == "path" then
-          wx_paths[#wx_paths + 1] = v
-        end
-      end
-    end
-  end
-
   return {
     capacity_bytes = cap,
     free_bytes     = free,
@@ -171,11 +138,6 @@ local function decisions_stats(d)
     total_keys     = scan.total_keys,
     keys_capped    = scan.keys_capped,
     key_breakdown = scan.key_breakdown,
-    waf_excludes = {
-      refresh_age_s = snap_ts > 0 and math.floor(ngx.time() - snap_ts) or nil,
-      host_rules    = wx_hosts,
-      path_rules    = wx_paths,
-    },
   }
 end
 

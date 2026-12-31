@@ -93,6 +93,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-uploads":         "uploads that cfm-edge could not hand over for their ClamAV scan, or none is",
 	"native-http3":           "the sites that offer HTTP/3: a list that cfm-edge does not have",
 	"native-flow":            "a request's first steps, where cfm-edge's answer is not cfm.lua's, or it failed",
+	"native-ask":             "how the edge asks the daemon: cfm-edge would ask something else than its Lua, failed, or has no token",
 	"native-cache":           "cfm-edge's own Site Cache rules are missing, old, or say something else than the Lua's",
 }
 

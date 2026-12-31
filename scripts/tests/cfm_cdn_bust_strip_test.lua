@@ -18,7 +18,7 @@ local function check(cond, msg)
 end
 
 local set_calls, set_arg
-_G.ngx = { var = {}, req = {
+_G.ngx = { var = {}, ctx = {}, req = {
   set_uri_args = function(v)
     local t = type(v)
     if t ~= "string" and t ~= "number" and t ~= "table" then
@@ -71,6 +71,10 @@ check(run("cfm_nc=x", "x", "/a//b", "/a/b") == false and set_calls == 0, "a merg
 check(run("cfm_nc=x", "x", "/a/./b", "/a/b") == false and set_calls == 0, "a dot-segment path keeps cfm_nc")
 check(run("expires=1&signature=ab&cfm_nc=x", "x", "/email/verify/7/9f") == true and set_arg == "expires=1&signature=ab",
   "a plain signed path is stripped")
+-- A kept form that is sent on: nginx makes the target anew anyway, and the pair goes whatever the path.
+ngx.ctx.cfm_resumed_post = true
+check(run("a=1&cfm_nc=x", "x", "/%CE%B1", "/\206\177") == true and set_arg == "a=1", "a resumed form's cfm_nc goes")
+ngx.ctx.cfm_resumed_post = nil
 -- No query, or the gate closed: no work at all.
 check(run(nil, nil) == false and set_calls == 0, "no query")
 check(run("", "") == false and set_calls == 0, "empty query")

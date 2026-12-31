@@ -5267,7 +5267,6 @@ func (e *Engine) WAFExcludeList() []excludeEntry {
 	if e == nil || e.wafExcludes == nil {
 		return nil
 	}
-	// The edge polls this list every few seconds: the sweeper of expired entries.
 	e.wafExcludes.PurgeExpired()
 	return e.wafExcludes.List()
 }
@@ -5280,6 +5279,9 @@ func (e *Engine) WAFExcludeList() []excludeEntry {
 func (e *Engine) wafObservationExcluded(host, path, reason string) bool {
 	if e == nil || e.wafExcludes == nil {
 		return false
+	}
+	if strings.Contains(path, "%") || strings.Contains(path, "//") || strings.Contains(path, "/.") {
+		path = "/" // as it was sent; an entry on a path is for a plain one (cfm-edge's excludes.rs), one on the host stays
 	}
 	skipAll, _, criticalOnly := e.wafExcludes.MatchWAFDecision(host, path)
 	return skipAll || (criticalOnly && !WAFFamilyKeptForTenant(reason))

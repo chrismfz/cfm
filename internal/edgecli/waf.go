@@ -19,8 +19,7 @@ import (
 // running edge. `default` (install-edge.sh and every package deploy) turns it
 // on where nothing was decided: no file at all.
 //
-// The engine blocks nothing itself: cfm_waf.lua asks it (a body rule through
-// $cfm_waf_hits, one on the request through cfm_waf_native_request.lua) and acts on its hits.
+// The engine says what is done with a request, too; cfm_waf.lua asks it once and does it.
 // No rule has anything behind it: with the engine off there is no WAF.
 //
 // The drop-in is the state, the operator's "off" included; there is no
@@ -54,9 +53,8 @@ const wafOffText = wafOffMarker + ` (CFM, cfm-edge NATIVE-WAF.md).
 
 func wafDropInText() string {
 	return wafMarker + ` (CFM, cfm-edge NATIVE-WAF.md).
-# cfm-edge's native WAF engine reads CFM's rules and says which of them a request
-# hits; it decides nothing (cfm_waf.lua does). Off: cfm edge waf off, and then no
-# WAF rule runs. A cfm-edge without the engine refuses cfm_waf_rules: the edge's
+# cfm-edge's native WAF engine: CFM's rules, which of them a request hits, and what is
+# done about it. Off: cfm edge waf off, and then no WAF rule runs. A cfm-edge without the engine refuses cfm_waf_rules: the edge's
 # start and the package deploy remove this file then (cfm-edge-waf-guard.sh).
 cfm_waf_rules ` + wafRulesFile + `;
 `
@@ -118,8 +116,7 @@ const wafUsage = `Usage: cfm edge waf [status]
   default   what install-edge.sh and the package deploy run: turn it on only
             where nothing was decided (no file) and cfm-edge has the engine;
             test the config, never reload
-The engine blocks nothing itself: cfm_waf.lua acts on its hits (modes, excludes,
-bans). With it off no WAF rule runs: there is no WAF (docs/waf.md).
+The engine is the whole WAF: with it off no rule runs (docs/waf.md).
 `
 
 func runWaf(args []string, d deps) int {

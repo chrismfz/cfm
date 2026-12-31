@@ -20,18 +20,44 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-### Fixed
-- **An unblocked client is not banned again for 65 minutes.** An unblock lifted the ban and left the node's detectors free to ban the client again: a customer on earth
-  whose mail program still had the old password was out again 3 minutes after the unblock. Only an address on a `BLOCK` feed got a timed allow, and a GR/CY client's soft ban
-  never reaches one. Every unblock (unblock.myip.gr, cfm-web, the API, `cfm unblock`) now puts the client on the ignore list for that long: no port is opened, and the WAF,
-  manual bans and the block feeds still apply. `ip_locate` shows it as `no_ban: unblock grace` (`docs/ignore-list.md`).
+### Added
+- **ManageWP and the exit1.dev uptime monitor are no longer challenged for how they visit** (tickets 188782, 794934): their published addresses (90 and 4) are in the
+  shipped `webdetector_challenge_exclude.txt`. ManageWP syncs all the sites of an account from one address, which read as a scan (`CHALLENGE_UNIQHOSTS_IP`), and neither
+  can solve a challenge. A vhost-wide challenge is lifted for them too, except in lockdown. The WAF and the bans still apply, and so does a challenge from a WAF rule, a
+  country / ASN policy or a `CHALLENGE` feed. A node whose `/etc/cfm/webdetector_challenge_exclude.txt` was edited keeps its own file: copy sections 5c and 5d and
+  restart cfm.
 
 ### Changed
+- **Asking the daemon for its decision on a request moves into cfm-edge** (its `NATIVE-FLOW.md`, step 3), with the copies of the answers and the breaker.
+  Nothing changes yet: the edge's Lua asks, cfm-edge says whether it would have asked the same, and `edge_health` `native-ask` warns of a difference. For
+  one site cfm-edge asks with `example.com on;` in `/etc/cfm-edge/cfm-ask.conf` and a reload; a connection that the daemon had just closed then costs no answer any
+  more. The panel ports stay with the Lua. **Needs the cfm-edge of the same day**: upgrade both together.
 - **HTTP/3 for a site (`cfm webtop http3`) is cfm-edge's to say** (`edge-native/0024-http3-header`): the edge's Lua no longer adds the header, nor asks the daemon for the
   list every minute. A change is in force within about two seconds. `edge_health` `native-http3` warns where cfm-edge does not have the list. **Needs a cfm-edge with `cfm_http3`**:
   upgrade both together (the packages ask for it).
 - **A list of sites with HTTP/3 that the daemon cannot read is not an empty one any more**: the edge goes on with the sites it has, nothing is saved over the file, and
   `edge_health` says so. A URL, or letters that are not ASCII, are refused as a site's name; they never matched.
+
+### Fixed
+- **An unblocked client is not banned again for 65 minutes.** An unblock lifted the ban and left the node's detectors free to ban the client again: a customer on earth
+  whose mail program still had the old password was out again 3 minutes after the unblock. Only an address on a `BLOCK` feed got a timed allow, and a GR/CY client's soft ban
+  never reaches one. Every unblock (unblock.myip.gr, cfm-web, the API, `cfm unblock`) now puts the client on the ignore list for that long: no port is opened, and the WAF,
+  manual bans and the block feeds still apply. `ip_locate` shows it as `no_ban: unblock grace` (`docs/ignore-list.md`).
+- **tbi bank's answer about a loan (`/tbi_status_update_<n>.php`) reaches the shop while the whole site is challenged.** It comes from a server, which
+  can solve nothing, and was lost. The challenge leaves it out, as it does PayPal's and Stripe's; the WAF still reads it. **A node with a WAF exclude for this
+  path needs it no longer**: rule 201 lets such an answer pass since 2026.12.04.
+- **cfm-admin's dashboard shows the edge's `cfm_decisions` counts again** (cached decisions, solved addresses, kept forms, WAF pushes): it asked for them
+  under names that the edge does not have, and showed `-`. Its box with the WAF excludes is gone: the edge's Lua has no list since 2026.12.31
+  (`cfm webtop waf exclude list`, and Excludes in cfm-admin).
+- **A form sent to an address with Greek (or any encoded) letters gets there after a challenge.** The edge keeps a challenged form and sends it on when
+  the visitor has passed; it encoded such an address twice, and the site answered that there is no such page.
+
+### Security
+- **A WAF exclude for a path counts only for a request whose path is as the client sent it** (cfm-edge decides; **needs the next cfm-edge release**). For
+  any other, one with a doubled slash among them, the rules run.
+
+### Removed
+- What nothing asks for since 2026.12.31: the bridge's `/nginx/waf/excludes`, and a key that the panel ports set and nothing read.
 
 ## 2026.12.31
 

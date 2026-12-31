@@ -31,7 +31,7 @@ _G.log_route = function() end
 _G.cjson = { decode = function(s) return assert(load("return " .. s))() end }
 _G.ngx = {
   INFO = 1, HTTP_POST = "POST",
-  var = { arg_cfm_rt = "tok1" },
+  var = { arg_cfm_rt = "tok1", uri = "/" },
   ctx = {},
   decode_base64 = function(s) return s end,
   req = {
@@ -41,7 +41,7 @@ _G.ngx = {
     set_method = function(m) method = m end,
     set_header = function() end,
     set_body_data = function(b) body_data = b end,
-    set_uri = function(u) uri = u end,
+    set_uri = function(u, jump, binary) assert(jump == false and binary == true); uri = u end,
     set_uri_args = function(v)
       local t = type(v)
       if t ~= "string" and t ~= "number" and t ~= "table" then
@@ -68,6 +68,16 @@ uri_args, ngx.ctx = nil, {}
 store["pr|tok1"] = '{ ip = "203.0.113.4", host = "a.gr", uri = "/index.php?route=x", body_b64 = "a=1" }'
 ok, res = pcall(try_apply, "203.0.113.4", "a.gr")
 check(ok and res == true and uri == "/index.php" and uri_args == "route=x", "a resume with a query keeps it")
+
+-- The path as nginx read it: the carrier's own is left alone, another one is put in its place decoded.
+uri, ngx.ctx, ngx.var.uri = nil, {}, "/\206\177/x"
+local kept = '{ ip = "203.0.113.4", host = "a.gr", uri = "/%CE%BF/x?a=1", path = "/\206\177/x", body_b64 = "a=1" }'
+store["pr|tok1"] = kept
+ok, res = pcall(try_apply, "203.0.113.4", "a.gr")
+check(ok and res == true and uri == nil and uri_args == "a=1", "the carrier's path is the POST's: " .. tostring(uri))
+ngx.ctx, ngx.var.uri, store["pr|tok1"] = {}, "/", kept
+ok, res = pcall(try_apply, "203.0.113.4", "a.gr")
+check(ok and res == true and uri == "/\206\177/x", "another path is put back decoded: " .. tostring(uri))
 
 if fails > 0 then
   io.stderr:write(("post-resume uri args tests: %d FAILED\n"):format(fails))

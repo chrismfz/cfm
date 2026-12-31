@@ -61,7 +61,7 @@ To put it back in a release:
 1. `configs/lua/cfm_waf_detectors.lua`: `original/cfm_waf_detectors.lua`, whole, with what changed in the file since `7cafadb2`.
 2. `configs/lua/cfm_waf.lua`: the four sites as in `fragments.lua`, in the place of `native_req.upload_words` and `upload_ext`; `det.roundcube_upload(…) or
    native_req.wordpress_media(ctx)` becomes `det.upload_chance_let_go(body, headers, raw_uri, args, ctx.host)`.
-3. `configs/lua/cfm_waf_native_request.lua`: `[333]` as there. The rest may stay: nobody calls it.
+3. `configs/lua/cfm_waf_native_request.lua`: `[333]` as there. The rest may stay: nobody calls it (and cfm-edge has not had `cfm_waf_upload_v1` and `cfm_waf_fields_v1` since 2026-12-31).
 4. `configs/lua/log-cfm.lua`: the three pieces, in the place of `FORM_NAMES` / `FORM_ASK`, `form_names` and what `form_field` does with them.
 5. The tests, the three that live on over those that are there.
 
