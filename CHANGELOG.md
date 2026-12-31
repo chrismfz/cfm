@@ -21,6 +21,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **Three new WAF rules that only log** (`docs/waf.md`, "A backdoor's cookie, a program uploaded"). 449: a cookie that carries PHP, a shell's command or
+  the name of a PHP function, also in base64 or hex: a hit means that somebody expects a backdoor on that site. 450: a program uploaded that is no PHP (`.py`,
+  `.so`, an ELF file under any name, a script by its first line). 451: such a script saved through a form's field, as a file manager does. None refuses
+  or challenges anyone; what becomes of each is decided from its hits (`docs/waf-rules-ledger.md`). They run on the engine that is on the nodes already (23).
 - **A WAF rule can do another thing on one site or path** (`docs/waf.md`, "Another mode for one site"): `cfm webtop waf exclude add shop.gr --rule 701 --mode logonly`, or
   `challenge`, `challenge_click`, `block`; also on the page (Exceptions), where an entry that is there is changed in its row, an old exclude to `only log` for one. Until now a rule could only be switched off for a site. `--mode logonly` without a rule has the
   whole WAF only log there. Each such hit says in `cfm.waf.log` what the rule would have done (`site_modes`), so an exclude that may no longer be needed can be tried without stopping

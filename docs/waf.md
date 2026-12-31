@@ -3612,6 +3612,39 @@ It changes nothing else: no rule it names acts, a request that is blocked alread
 switched the WAF off. The rules that count (501, 502, 512) and an excluded rule are not named. The rules that read uploads and whole bodies are asked only
 where the edge holds the whole body (under 32 KB). HTTP/2 and HTTP/3 requests without a Content-Length, and chunked ones, are not read.
 
+### A backdoor's cookie, a program uploaded (449, 450, 451) — all `logonly`
+
+Since 2026-12-31. Three steps of one attack that no rule read: a shell that takes its orders from a cookie, and a root exploit in Python or as
+an ELF file that a file manager puts beside it.
+
+**449, `rule_cookie_command`, `WAF_COOKIE_COMMAND:<tag>`.** Looks once through the `Cookie` header of any request, as it was sent. The name of the
+cookie says nothing, for each backdoor has its own; the value does. The first of these that is there is told:
+
+| Tag | In the header |
+|---|---|
+| `COUNT` | a cookie whose value is `array2` to `array40`: a family wants the number of cookies among them (`array11`) |
+| `FUNC`, `B64_FUNC` | a cookie whose value begins with the name of a PHP function (`shell_exec`, `gzinflate`, `base64_`, …) or is `eval`, `assert`, `popen` or a piece (`64_`, `create_`, `e_function`); or such a name in base64. `system`, `function`, `decode` and `base` as they are do not count: themes and settings use them |
+| `PHP`, `B64_PHP`, `B64B64_PHP`, `HEX_PHP` | PHP (`<?php`, `eval(`, `$_POST[`, `base64_decode`, …), plain, in base64, in base64 twice, in hex |
+| `SHELL`, `B64_SHELL`, `B64B64_SHELL` | a shell's words (`/dev/tcp`, `/bin/bash`, `wget http`, `python3 -c`, …) |
+
+A hit is first of all **a site to look at**: whoever sends such a cookie expects the shell to be there. **Not covered:** a value that is XORed with a
+key (several published backdoors do, and nothing tells it from a session), one with its letters as `%xx`, base64 in the URL's alphabet, a function's name cut
+where none of the pieces above is left (`crea` and `te_function`). The hit does not say which cookie it was. Samples: Sucuri's "Assemble the Cookies" (2020)
+and the family with `array11`, reported again in 2025.
+
+**It undoes no encoding, on purpose.** Every visitor has cookies. A draft that decoded each one took the engine from 7.6 to 16.7 µs on a shop's page and from 23
+to 79 µs with 2.8 KB of cookies; this one looks for the words as base64 writes them, at each of the three places they can stand, and takes 8.9 and 29 µs.
+
+**450, `rule_upload_program`, `WAF_UPLOAD_PROGRAM:<tag>`.** A file part of a multipart POST that is `ELF` or `SCRIPT` (`#!` and an interpreter) by its first bytes,
+whatever its name, or else by its name: `NAME_PY` (`.py`, `.pyc`, `.pyw`, `.pyz`), `NAME_SO` (`.so`, `.ko`), `NAME_SH` (`.bash`, `.zsh`, `.ksh`), `NAME_RB`, `NAME_ELF` (`.elf`,
+`.run`, `.appimage`). 401 blocks `.sh`, `.pl`, `.cgi` and `.exe` before it. **Not covered:** a file inside an archive, one that begins past the first 32 KB of the body, one sent in
+pieces (each piece but the first has no such start).
+
+**451, `rule_script_field`, `WAF_SCRIPT_FIELD:<tag>`.** The same file saved through a form's field or a JSON body, as elFinder's `cmd=put` does: `SCRIPT` where the value begins with `#!` and
+an interpreter, `B64_SCRIPT` and `B64_ELF` where it does so in base64. A script further down in a text is none. A Python file without a `#!` line is not seen here.
+
+All three are recorded behind every rule that stops a request, so they are logged next to one that did. Tests: cfm-edge's `modules/cfm_waf/tests/programs.rs`.
+
 ### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
 
 Since 2026-12-29. A backdoor that came in through a plugin's hole is put where a site keeps its files and is run by its address. Its name

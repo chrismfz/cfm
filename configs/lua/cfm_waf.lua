@@ -364,6 +364,10 @@ local PUSH_KEY_KEEPS_TAG = {
   -- Rules 105 and 448, both logonly: five tags (what the path is, and where it stood), and the request's method, seven.
   WAF_TRAVERSAL_FIELD = true,
   WAF_BODY_METHOD = true,
+  -- Rules 449, 450 and 451, logonly: ten tags (what the cookie holds, and how), seven (what the file is) and three.
+  WAF_COOKIE_COMMAND = true,
+  WAF_UPLOAD_PROGRAM = true,
+  WAF_SCRIPT_FIELD = true,
 }
 
 -- Families whose push window is longer than push_cooldown_sec. Rule 530's

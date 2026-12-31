@@ -746,7 +746,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, reads, bodyMax, engine int
 // waf_body_max_len.
 const nativeReadsHead = 2048
 
-var nativeReads = map[int]int{401: 0, 403: 8192, 405: 8192, 412: 64, 414: 0, 415: 16384, 417: 0, 444: 0, 446: 0}
+var nativeReads = map[int]int{401: 0, 403: 8192, 405: 8192, 412: 64, 414: 0, 415: 16384, 417: 0, 444: 0, 446: 0, 450: 0}
 
 var nativeBodyMaxRE = regexp.MustCompile(`(?m)^\s*waf_body_max_len\s*=\s*tonumber\(os\.getenv\("CFM_WAF_BODY_MAX_LEN"\) or "(\d+)"\)`)
 
@@ -1596,7 +1596,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		"329", "333", "338", "440", "530", "10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009", "10010", "10011", "10013",
 		"10014", "10016", "10017", "10018", "10019", "10020", "10021", "10022", "10024", "10025", "10026", "10027", "10028", "10029", "10030", "10031",
 		"10033", "10034", "10036", "10037", "10038", "10039", "10040", "10041", "10042", "10043", "10044", "10045",
-		"105", "448", "10046", "10047", "10048"}
+		"105", "448", "449", "450", "451", "10046", "10047", "10048"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

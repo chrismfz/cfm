@@ -98,6 +98,10 @@ check(push(sh4, IP, "WAF_PHP_DIR:UPLOADS", "logonly") == false, "447: the same o
 check(push(sh4, IP, "WAF_TRAVERSAL_FIELD:FILE", "logonly") and push(sh4, IP, "WAF_TRAVERSAL_FIELD:CLIMB", "logonly"), "105: each tag pushes")
 check(push(sh4, IP, "WAF_BODY_METHOD:PUT:301", "logonly") and push(sh4, IP, "WAF_BODY_METHOD:DELETE:301,404", "logonly"), "448: each method pushes")
 check(push(sh4, IP, "WAF_BODY_METHOD:PUT:404", "logonly") == false, "448: the same method again does not, whatever it would meet")
+-- 449 to 451: by what was found
+check(push(sh4, IP, "WAF_COOKIE_COMMAND:COUNT", "logonly") and push(sh4, IP, "WAF_COOKIE_COMMAND:B64_PHP", "logonly"), "449: each tag pushes")
+check(push(sh4, IP, "WAF_UPLOAD_PROGRAM:NAME_PY", "logonly") and push(sh4, IP, "WAF_UPLOAD_PROGRAM:ELF", "logonly"), "450: each tag pushes")
+check(push(sh4, IP, "WAF_SCRIPT_FIELD:SCRIPT", "logonly") and push(sh4, IP, "WAF_SCRIPT_FIELD:SCRIPT", "logonly") == false, "451: the same tag again does not")
 -- Other families are unaffected: the score/tag suffix is still dropped.
 check(push(sh4, IP, "WAF_BAD_UA:emptyua:score=6", "logonly") == true, "other family: first hit pushes")
 check(push(sh4, IP, "WAF_BAD_UA:othertag:score=4", "logonly") == false, "other family: tag/score still collapsed")
