@@ -3725,22 +3725,11 @@ func (e *Engine) DebugDump() string {
 	return string(b)
 }
 
-// isLocalInterfaceIP returns true if ip is assigned to any local interface.
+// isLocalInterfaceIP reports whether ip is one of this node's own addresses,
+// by core.IsSelfIP, the list the ban sink asks too. Any other address to be
+// left alone belongs on the ignore list (docs/ignore-list.md).
 func isLocalInterfaceIP(ip net.IP) bool {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return false
-	}
-	for _, a := range addrs {
-		_, n, err := net.ParseCIDR(a.String())
-		if err != nil || n == nil {
-			continue
-		}
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return core.IsSelfIP(ip.String())
 }
 
 // scoreIPSimple: basic heuristic score για IPs.
@@ -4701,7 +4690,7 @@ func (e *Engine) emitIPBlocks(now time.Time, out chan<- core.Alert) {
 			// seen in the window is (its busiest ones, maxClientAddrs). A new
 			// one keeps the /64's count up and is challenged on the next emit.
 			for _, other := range row.Addrs {
-				if other != row.IP && (noBanSource(other) == "" || e.clientOnLockedVhost(other, "")) {
+				if other != row.IP && !core.IsSelfIP(other) && (noBanSource(other) == "" || e.clientOnLockedVhost(other, "")) {
 					e.nginxBridge.ChallengeIPWithReason(other, ttl, blockReason)
 				}
 			}
