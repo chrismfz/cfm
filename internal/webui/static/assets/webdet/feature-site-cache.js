@@ -49,6 +49,7 @@ import {
   withTracking,
   bytesText,
 } from "./site-cache-model.js";
+import { pagesOnPatch } from "./site-cache-overview-model.js";
 import {
   SC_RECIPES,
   scRecipe,
@@ -69,7 +70,6 @@ export const siteCacheMixin = {
       scForm: emptyForm(),
       scEditHost: "",
       scOriginal: null,
-      scMode: "editor",
       scQuick: "",
       scVhostFilter: "",
       scSearch: "",
@@ -88,6 +88,7 @@ export const siteCacheMixin = {
       scHistoryLoaded: false,
       scGain: [],
       scGainHours: 0,
+      scGainLoaded: false,
       scGainError: "",
       scRecipes: SC_RECIPES,
       scRecipeKey: "",
@@ -201,7 +202,7 @@ export const siteCacheMixin = {
     // still being typed can parse to the stored one): what the resync must not
     // throw away.
     scFormDirty() {
-      if (!this.scOriginal) return false;
+      if (!this.scOriginal) return JSON.stringify(this.scForm) !== JSON.stringify({ ...emptyForm(), host: this.scForm.host });
       return JSON.stringify(this.scForm) !== JSON.stringify(formFromEntry(this.scOriginal));
     },
     // The policy being edited changed ("changed") or went ("gone") since the
@@ -270,7 +271,7 @@ export const siteCacheMixin = {
     // the debug stamp (it answers only the box and the operator's own IPs).
     scCookieCheckText() {
       return this.isScoped
-        ? "Is your site's login / cart cookie on the auth list (the editor's auth cookies), or strict cookies on? Otherwise ask the server operator to check it first."
+        ? "A login or a cart of WordPress, WooCommerce and the other usual apps is known, and gets no copy. Does the site have one of its own making? Then put its cookie under Advanced first, or ask the server operator."
         : "Checked with the debug stamp that its logged-in and cart pages bypass (runbook §7)?";
     },
     // Who serves an armed micro tier from cache, for the confirm dialogs.
@@ -360,6 +361,7 @@ export const siteCacheMixin = {
         const payload = await this.fetchJSON("v1/site-cache/candidates");
         this.scGain = this.extractRows(payload, "rows");
         this.scGainHours = Number((payload && payload.hours) || 0);
+        this.scGainLoaded = true;
         this.scGainError = "";
       } catch (err) {
         this.scGainError = `Could not load who would gain: ${this.formatApiError(err)}`;
@@ -383,21 +385,24 @@ export const siteCacheMixin = {
       });
     },
     endSCTrial(host) {
-      if (!window.confirm(`End the trial of ${host}? Its numbers go; nothing changes for its visitors.`)) return;
+      if (!window.confirm(`End the trial of ${host}? Its numbers go; nothing changes for its visitors.` +
+        (this.isScoped && !this.scEntries.some((e) => e.host === host && e.static && e.static.enabled) ? " Its pages can then be turned on only after another trial of a day." : ""))) return;
       return this.runSCAction("End the trial", async () => {
         await this.postJSON("v1/site-cache/set", { host, trial: false });
         return `The trial of ${host} is over.`;
       });
     },
-    // The page cache on, as the preset "normal" has it; what the trial's policy says of cookies stays.
-    turnOnSCTrial(host) {
-      const p = PRESETS.normal;
+    // The page cache on, with the times it had or as the preset "normal" has them; what the policy says of cookies stays.
+    turnOnSCTrial(host, entry = null) {
+      const patch = pagesOnPatch(host, entry);
+      const p = patch.preset ? PRESETS[patch.preset] : { ttl: entry.micro.ttl, stale: entry.micro.stale, autoPurge: entry.auto_purge };
       const idle = this.scCacheOff || this.scMicroMode === "dryrun";
-      const node = idle ? "The page cache is switched off on this node now. Once it is on again" : this.scMicroNodeText;
-      if (!window.confirm(`${node}: anonymous pages of ${host} will be served from cache for ${p.ttl}, and the old copy for up to ${p.stale} more ` +
-        `while a new one is fetched; they go when the owner saves (WordPress). ${this.scCookieCheckText}`)) return;
+      const node = idle ? "The page cache is switched off on this node now. Once it is on again, " : this.scMicroMode === "enforced" ? "" : `${this.scMicroNodeText}, `;
+      if (!window.confirm(`${node}pages of ${host} are stored for visitors who are not logged in and have no cart, for ${durationText(microSeconds(p.ttl))}` +
+        (p.stale ? `, and the old copy for up to ${durationText(microSeconds(p.stale))} more while a new one is fetched` : "") +
+        `${p.autoPurge ? "; they go when the owner saves (WordPress)" : ""}. ${this.scCookieCheckText}`)) return;
       return this.runSCAction("Turn on", async () => {
-        await this.postJSON("v1/site-cache/set", { host, preset: "normal" });
+        await this.postJSON("v1/site-cache/set", patch);
         return idle
           ? `The policy of ${host} is saved. Nothing is cached while the page cache is switched off on this node.`
           : `The page cache of ${host} is on. The edge applies it in about 2 s.`;
@@ -534,9 +539,6 @@ export const siteCacheMixin = {
     },
 
     // ── Editor ───────────────────────────────────────────────────────────
-    setSCMode(mode) {
-      this.scMode = mode;
-    },
     resetSCForm() {
       this.scFormEpoch += 1;
       this.scForm = emptyForm();
@@ -560,17 +562,14 @@ export const siteCacheMixin = {
       const pristine = JSON.stringify({ ...this.scForm, host: "" }) === JSON.stringify(emptyForm());
       if (!pristine || canonHost(this.scForm.host) !== canonHost(this.allowedVhosts[0])) return;
       const row = this.scExistingForNew;
-      if (row) this.editSC(row, { scroll: false });
+      if (row) this.editSC(row);
     },
-    editSC(row, { scroll = true, check = true, mode = true } = {}) {
+    editSC(row, { check = true } = {}) {
       this.scFormEpoch += 1;
       this.scForm = formFromEntry(row.entry);
       this.scEditHost = row.host;
       this.scOriginal = row.entry;
       if (check) this.scCheckHost = row.host;
-      if (mode) this.scMode = "editor";
-      if (!scroll) return;
-      try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { /* non-fatal */ }
     },
     // After a fresh list: an editor with no unsaved change follows the stored
     // policy — reloaded when it changed (Turn off from the table, a recipe,
@@ -581,11 +580,11 @@ export const siteCacheMixin = {
       if (!this.scEditHost || this.scFormDirty) return;
       const row = this.scRows.find((r) => r.host === this.scEditHost);
       if (!row) this.resetSCForm();
-      else if (this.scEditStale === "changed") this.editSC(row, { scroll: false, check: false, mode: false });
+      else if (this.scEditStale === "changed") this.editSC(row, { check: false });
     },
     reloadSCEdit() {
       const row = this.scRows.find((r) => r.host === this.scEditHost);
-      if (row) this.editSC(row, { scroll: false });
+      if (row) this.editSC(row);
     },
     // Turning the micro tier on where this node enforces it — or may: the
     // page cannot always tell — serves anonymous pages from cache at once.
@@ -705,8 +704,7 @@ export const siteCacheMixin = {
     },
     checkSC(host) {
       this.scCheckHost = host;
-      this.scMode = "editor";
-      try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { /* non-fatal */ }
+      this.openSCTool("check");
     },
     async copySCCurl() {
       try {
@@ -756,7 +754,6 @@ export const siteCacheMixin = {
         }
         this.actionMsg = `Applied "${this.scSelectedRecipe.title}" to ${done.join(", ")}. The edge applies it in about 2 s.`;
         this.scRecipeKey = "";
-        this.scMode = "editor";
       } catch (err) {
         const partial = done.length ? ` (applied to ${done.join(", ")} before the failure)` : "";
         this.actionMsg = `Recipe failed: ${this.formatApiError(err)}${partial}`;
@@ -784,16 +781,6 @@ export const siteCacheMixin = {
   },
 
   mounted() {
-    // ?vhost=<host> / ?host=<host> deep link: filter the list to the policies
-    // that apply to that vhost (its own, or a wildcard covering it).
-    try {
-      const q = new URLSearchParams(window.location.search);
-      const v = (q.get("vhost") || q.get("host") || "").trim().toLowerCase();
-      if (v) {
-        this.scVhostFilter = v;
-        this.scCheckHost = v;
-      }
-    } catch (e) { /* non-fatal */ }
     this.applySCScopedDefault();
   },
 };

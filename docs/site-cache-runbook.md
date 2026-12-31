@@ -96,14 +96,18 @@ To see the current values, use:
 ## 3. Arming a vhost
 
 Three ways to manage policies:
-- the cfm-admin **Site cache** page (Policy), which also has recipes,
-  the debug-stamp command for one URL, and the hit counts;
+- the cfm-admin **Site cache** page (Policy): one row and one step for each site; a click on a site has its switches
+  ("Files" is Tier A, "Pages" Tier B) and, under Advanced, every setting below. Tools has the recipes, the debug-stamp command for one
+  URL and the counts;
 - the admin CLI `cfm webtop site-cache …` (alias `cache`), which can also set
   a custom micro TTL (5 s to 24 h) and the static TTL label;
 - the API at `/api/v1/site-cache/*`.
 
 A scoped cPanel token manages its own vhosts through the page or the API.
-Purge all is admin only.
+Purge all is admin only. A site's owner or a reseller turns **Files** on freely, and **Pages** only after the site was on trial for a
+day (§7a), or where they were on before; the daemon refuses it otherwise. An admin needs no trial.
+A policy whose Pages were turned off carries a mark for this (`pages_tried`) that an older daemon cannot read: after a downgrade such a site
+caches nothing, its static files included, until the upgrade.
 
 ```bash
 cfm webtop site-cache set shop.example --static static_lean            # Tier A
@@ -270,8 +274,8 @@ location. That is normal for HTML while Tier B is in dry run or declines it.
 
 ## 5. Reading the stats
 
-**One site:** cfm-admin → Site cache → "See one site". Any part of the name finds it ("enautilia" finds `e-nautilia.gr`), and every
-name in the page's lists opens it too; the address (`?site=<host>`) can be sent to somebody. One card has:
+**One site:** cfm-admin → Site cache → "Find a site". Any part of the name finds it ("enautilia" finds `e-nautilia.gr`), and every
+name in the page's lists opens it too; the address (`?site=<host>`) can be sent to somebody. In front: the next step, the switches and what it gives. Folded below:
 
 - **what it gives:** people served a copy, the site's time and the data saved, hits and misses of people, bots and static files, by the
   hour or the day, over 24 hours to 30 days;
@@ -318,12 +322,12 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
   common one), or the
   location is misconfigured.
 - **By tier:** `site-cache history`.
-- **What next?** The same command, and cfm-admin's "Sites with the page cache", say of each site whether it gains and what could be done:
-  copies that live longer (a "Set" button: 5 minutes, then 1 hour), a cookie to ignore, a plugin that opens a session for everyone, or a site that
+- **What next?** The same command, and cfm-admin's "Need a look", say of each site whether it gains and what could be done:
+  copies that live longer (a "Keep them 5 min" button: 5 minutes, then 1 hour), a cookie to ignore, a plugin that opens a session for everyone, or a site that
   nobody asked for here in a week. It reads the pages people opened over the last 48 hours, only since the policy last changed, and waits a day after a change or a purge by hand. In
   the first 30 days after the upgrade the totals over 7 and 30 days still count what scripts fetched as pages, and show less than there was.
-- **Which cookies keep the pages out:** `site-cache history <host>`, or cfm-admin's Site Cache page under "What the cache
-  gave", by name (never a value; `*` is a random part, "other" what had no room). "The visitor sent it": such a request is not
+- **Which cookies keep the pages out:** `site-cache history <host>`, or cfm-admin's Site cache page under Tools, "Cookies in
+  the way", by name (never a value; `*` is a random part, "other" what had no room). "The visitor sent it": such a request is not
   asked of the cache. "The page set it": the answer is not stored. Next to a known one of ads or statistics
   the page has a button that adds it to the vhost's tracking cookies, and the cache starts over. Any other name may be a login: find
   out what it is, then list it by hand (§3). A request counts under the first such
@@ -412,7 +416,7 @@ anything wrong was cached, also purge the affected vhost, or `purge --all`.
 ## 7a. Which site next: candidates and trials
 
 ```bash
-cfm webtop site-cache candidates            # or cfm-admin, "Would gain most"; MCP site_cache_candidates
+cfm webtop site-cache candidates            # or cfm-admin, "Worth a trial" and Tools; MCP site_cache_candidates
 cfm webtop site-cache trial shop.example    # judge its pages, store none
 cfm webtop site-cache trial shop.example off
 ```

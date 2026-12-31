@@ -1,16 +1,13 @@
-// Site Cache page, one site: find it by any part of its name and see only it (site-cache-site-model.js words the card).
-// It reads; every button is one of feature-site-cache.js, whose lists stay as they are below.
+// Site Cache page, one site: its numbers (site-cache-site-model.js words them). Every button is one of
+// feature-site-cache.js or feature-site-cache-overview.js.
 
-import { canonHost, hostError, windowText } from "./site-cache-model.js";
-import { CHART_OF, chartView, countText, knownSites, pickSites, pctText, siteActions, siteReport } from "./site-cache-site-model.js";
+import { canonHost, hostError, policyHost, windowText } from "./site-cache-model.js";
+import { CHART_OF, chartView, countText, pctText, siteActions, siteReport } from "./site-cache-site-model.js";
 
 export const siteCacheSiteMixin = {
   data() {
     return {
       scSite: "", // the site the card shows, "" for none
-      scSiteTyped: "",
-      scSiteOpen: false, // the list of names under the field
-      scSiteIndex: 0,
       scSiteHours: 24,
       scSiteWindow: 24, // of the numbers on the card: another one may be on its way
       scSiteHistory: null,
@@ -24,19 +21,11 @@ export const siteCacheSiteMixin = {
   },
 
   computed: {
-    scSiteNames() {
-      return knownSites({ entries: this.scEntries, history: this.scHistory, gain: this.scGain, vhosts: this.knownVhosts, inScope: (h) => this.scInScope(h) });
-    },
-    scSitePicks() { return pickSites(this.scSiteTyped, this.scSiteNames); },
-    // One press away: the sites with the page cache on or on trial, the most asked for first.
-    scSiteShort() {
-      const pages = new Map((this.scAdvice || []).map((a) => [a.host, Number(a.pages || 0)]));
-      return this.scSiteNames.filter((s) => s.kind === "on" || s.kind === "trial")
-        .sort((a, b) => (pages.get(b.host) || 0) - (pages.get(a.host) || 0) || a.host.localeCompare(b.host)).slice(0, 12);
-    },
     scReport() {
-      if (!this.scSite || !this.scSiteHistory) return null;
-      return siteReport(this.scSite, { history: this.scSiteHistory, gain: this.scSiteGain, entries: this.scEntries, unloadable: this.scUnloadable, switches: this.scSwitches, scoped: this.isScoped });
+      if (!this.scSite) return null;
+      // Without the numbers the settings are still there: whose they are is then looked up in the list.
+      const history = this.scSiteHistory || (this.scSiteError ? { policy: policyHost(this.scSite, this.scEntries, this.scUnloadable) } : null);
+      return history && siteReport(this.scSite, { history, gain: this.scSiteGain, entries: this.scEntries, unloadable: this.scUnloadable, switches: this.scSwitches, scoped: this.isScoped });
     },
     scReportCan() { return this.scReport ? siteActions(this.scReport, { inScope: this.scInScope(this.scReport.policy || this.scSite) }) : {}; },
     scSiteBars() {
@@ -58,24 +47,15 @@ export const siteCacheSiteMixin = {
         return undefined;
       }
       if (h !== this.scSite) Object.assign(this, { scSite: h, scSiteHistory: null, scSiteGain: null, scSiteAt: 0 });
-      Object.assign(this, { scSiteTyped: h, scSiteOpen: false, scSiteError: "" });
-      this.scSiteURL(h);
+      Object.assign(this, { scTool: "", scSiteError: "", actionMsg: "" });
+      this.scURL();
       try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { /* non-fatal */ }
       return this.refreshSCSite();
     },
     closeSCSite() {
       this.scSiteSeq += 1; // an answer on its way is nobody's
-      Object.assign(this, { scSite: "", scSiteTyped: "", scSiteOpen: false, scSiteHistory: null, scSiteGain: null, scSiteError: "" });
-      this.scSiteURL("");
-    },
-    // ?site= : the card can be reloaded, and its link sent to somebody.
-    scSiteURL(host) {
-      try {
-        const u = new URL(window.location.href);
-        for (const k of ["site", "vhost", "host"]) u.searchParams.delete(k);
-        if (host) u.searchParams.set("site", host);
-        window.history.replaceState(null, "", u);
-      } catch (e) { /* non-fatal */ }
+      Object.assign(this, { scSite: "", scSiteHistory: null, scSiteGain: null, scSiteError: "", actionMsg: "" });
+      this.scURL();
     },
     async refreshSCSite() {
       const host = this.scSite;
@@ -99,58 +79,16 @@ export const siteCacheSiteMixin = {
       }
     },
 
-    // ── The field ────────────────────────────────────────────────────────
-    scSiteFocus() {
-      if (this.scSiteTyped === this.scSite) this.scSiteTyped = ""; // the whole list, not the one site that is open
-      this.scSiteIndex = 0;
-      this.scSiteOpen = true;
-    },
-    scSiteInput() {
-      if (!this.scSite) this.scSiteError = "";
-      this.scSiteIndex = 0;
-      this.scSiteOpen = true;
-    },
-    scSiteBlur() {
-      this.scSiteOpen = false;
-      if (!this.scSiteTyped) this.scSiteTyped = this.scSite;
-    },
-    scSiteMove(step) {
-      const n = this.scSitePicks.length;
-      this.scSiteOpen = true;
-      if (n) this.scSiteIndex = (this.scSiteIndex + step + n) % n;
-    },
-    // Enter: the highlighted one, else the name as typed: a small or new site is on no list.
-    scSiteEnter() {
-      const pick = this.scSitePicks[this.scSiteIndex];
-      const typed = canonHost(this.scSiteTyped);
-      if (!pick && !typed) return undefined;
-      const whole = this.scSiteIndex === 0 && pick && pick.host !== typed.replace(/^www\./, "") && typed.includes(".") && !hostError(typed) && /\.[a-z]{2,}$/.test(typed);
-      return this.openSCSite(pick && !whole ? pick.host : this.scSiteTyped);
-    },
-
     // ── Its buttons ──────────────────────────────────────────────────────
-    scSiteEditor() {
-      this.$nextTick(() => {
-        const el = document.getElementById("sc-editor");
-        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-    },
-    editSCSite() {
-      const row = this.scRows.find((r) => r.host === this.scReport.policy);
-      if (row) this.editSC(row, { scroll: false });
-      this.scSiteEditor();
-    },
-    newSCSite() {
-      this.resetSCForm();
-      this.scMode = "editor";
-      this.scForm.host = this.scSite;
-      this.scCheckHost = this.scSite;
-      this.scSiteEditor();
-    },
-    checkSCSite() {
-      this.scCheckHost = this.scSite;
-      this.scMode = "editor";
-      this.scSiteEditor();
+    // Its settings in full: the editor is always that of the open site (feature-site-cache-overview.js scEditorKey).
+    async openSCEditor(host) {
+      this.scAdvanced = true;
+      await this.openSCSite(host);
+      await this.$nextTick();
+      const el = document.getElementById("sc-advanced");
+      if (!el) return;
+      el.scrollIntoView({ block: "start" });
+      el.querySelector("summary").focus({ preventScroll: true });
     },
     // A cause's button, by the daemon's step; the policy is the one the numbers are of.
     ignoreSCCause(c) {
@@ -164,11 +102,4 @@ export const siteCacheSiteMixin = {
     },
   },
 
-  mounted() {
-    try {
-      const q = new URLSearchParams(window.location.search);
-      const h = canonHost(q.get("site") || q.get("vhost") || q.get("host") || "");
-      if (h && !hostError(h)) Object.assign(this, { scSite: h, scSiteTyped: h });
-    } catch (e) { /* non-fatal */ }
-  },
 };

@@ -174,7 +174,10 @@ func (e *Engine) handleSiteCacheGet(w http.ResponseWriter, r *http.Request) {
 // an edited entry back cannot clear them (it keeps them — the safe direction);
 // and it always carries both tiers' "enabled", so for a NEW host with both
 // false it creates an opt-out.
-// generation / created_at / scope_hosts in a body are ignored: server-managed.
+// generation / created_at / scope_hosts / pages_tried in a body are ignored: server-managed.
+//
+// A scoped token may turn the page cache on only after the site was on trial for a day (or had it on before):
+// siteCacheScopedPages. The static files, a trial, and every change while it is on need nothing.
 func (e *Engine) handleSiteCacheSet(w http.ResponseWriter, r *http.Request) {
 	if e == nil {
 		writeJSON(w, http.StatusServiceUnavailable, siteCacheResultResponse{Error: "engine unavailable"})

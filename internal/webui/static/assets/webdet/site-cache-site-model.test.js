@@ -1,7 +1,7 @@
 // One site's card: what is found by a part of its name, and what the daemon's numbers say.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chartView, knownSites, niceTop, pctText, pickSites, siteActions, siteReport } from "./site-cache-site-model.js";
+import { chartView, knownSites, niceTop, pctText, siteActions, siteReport } from "./site-cache-site-model.js";
 
 const on = (host, micro = { enabled: true, ttl: "2m", stale: "10m" }, more = {}) => ({ host, static: { enabled: true }, micro, ...more });
 const off = { host: "out.gr", static: { enabled: false }, micro: { enabled: false } };
@@ -12,19 +12,12 @@ const row = {
 };
 const tile = (r, key) => { const t = r.tiles.find((x) => x.key === key); return t && [t.value, t.sub]; };
 
-test("a site is found by any part of its name, however it is spelled", () => {
+test("every site once, by the name that has its settings", () => {
   const sites = knownSites({
     entries: [on("e-nautilia.gr"), on("static.gr", { enabled: false }), off, on("www.own.gr")],
     gain: [{ host: "gains.gr" }, { host: "try.gr", trial: {} }], history: [{ host: "e-nautilia.gr" }], vhosts: ["www.nautilia.gr", "www.e-nautilia.gr", "own.gr", "WWW.Own.gr", ""],
   });
   assert.deepEqual(sites.map((s) => `${s.host}:${s.kind}`), ["e-nautilia.gr:on", "static.gr:static", "out.gr:off", "www.own.gr:on", "gains.gr:gain", "try.gr:trial", "nautilia.gr:none", "own.gr:none"]);
-  const hosts = (q) => pickSites(q, sites).map((s) => s.host);
-  assert.deepEqual(hosts("enautilia"), ["e-nautilia.gr"]);
-  assert.deepEqual(hosts("NAUTILIA"), ["nautilia.gr", "e-nautilia.gr"]);
-  assert.deepEqual(hosts("e-nautilia.gr"), ["e-nautilia.gr"]);
-  assert.deepEqual(hosts("www.nautilia.gr"), []); // (a whole name on no list is looked up as typed)
-  assert.equal(hosts("")[0], "e-nautilia.gr");
-  assert.deepEqual(hosts("nosuch"), []);
 });
 
 test("a site with the page cache on: one share everywhere, whole pages only", () => {
@@ -60,7 +53,7 @@ test("a site without the page cache: the most it could give, and its data only w
   assert.deepEqual([r.kind, r.pill, tile(r, "pct"), tile(r, "time")[0], tile(r, "bytes")[0], tile(r, "takes")[0]], ["none", "no policy", ["up to 63 %", "of 200 pages of people, 50 of bots"], "up to 1.3 h", "up to 310.0 MB", "0.8 s"]);
   assert.deepEqual(tile(at({ ...cand, saved_bytes: null }), "bytes"), ["-", "not all measured yet"]);
   assert.match(at(null).say, /No numbers .* the last day/);
-  assert.deepEqual([siteActions(r).trial, siteActions(r).create, siteActions(r).purge, siteActions(r, { inScope: false }).trial], [true, true, false, false]);
+  assert.deepEqual([siteActions(r).trial, siteActions(r).purge, siteActions(r, { inScope: false }).trial], [true, false, false]);
   // only its static files: what they gave, next to what pages could
   const st = at(cand, { policy: "a.gr", rows: [{ host: "a.gr", static: row.static }], sites: [] }, [on("a.gr", { enabled: false })]);
   assert.deepEqual([st.kind, st.covered, tile(st, "savedBytes"), tile(st, "pct")[0]], ["static", "a.gr", ["56.0 GB", "static files"], "up to 63 %"]);
@@ -92,10 +85,10 @@ test("one cookie, sent and set: two rows, each its own", () => {
 
 test("a policy that is not on the list yet, a name that is no site's, a caller with www. alone", () => {
   const r = siteReport("a.gr", { history: { policy: "a.gr", rows: [], sites: [] }, gain: { rows: [] } });
-  assert.deepEqual([r.kind, siteActions(r).create, siteActions(r).trial], ["unloaded", false, false]);
+  assert.deepEqual([r.kind, siteActions(r).trial], ["unloaded", false]);
   const mail = siteReport("mail.a.gr", { history: { policy: "", rows: [], sites: [] }, gain: { no_site: true, rows: [] } });
   assert.match(mail.say, /no site's name/);
-  assert.deepEqual([siteActions(mail).create, siteActions(mail).trial], [false, false]);
+  assert.deepEqual([siteActions(mail).trial], [false]);
   const names = (inScope) => knownSites({ vhosts: ["www.own.gr"], inScope }).map((s) => s.host);
   assert.deepEqual([names(() => true), names((h) => h === "www.own.gr")], [["own.gr"], ["www.own.gr"]]);
 });
@@ -105,7 +98,7 @@ test("under a wildcard with static files only: whose numbers they are, and the w
     gain: { hours: 3, rows: [{ host: "a.w.gr", people: 10, people_could: 5, avg_ms: 500, saved_seconds: 9, saved_bytes: 1e6 }] } });
   assert.match(r.coveredText, /this site alone/);
   assert.match(r.say, /a policy of its own first/);
-  assert.deepEqual([tile(r, "time"), siteActions(r).trial, siteActions(r).create], [["up to 9 s", "in the last 3 h"], false, true]);
+  assert.deepEqual([tile(r, "time"), siteActions(r).trial], [["up to 9 s", "in the last 3 h"], false]);
 });
 
 test("a trial just begun has nothing to say, not zeros", () => {
@@ -118,7 +111,7 @@ test("a trial just begun has nothing to say, not zeros", () => {
 test("a wildcard's policy: said, edited, and no trial under it", () => {
   const r = siteReport("a.b.gr", { history: { policy: "*.b.gr", rows: [], sites: [] }, entries: [on("*.b.gr")] });
   assert.equal(r.covered, "*.b.gr");
-  assert.deepEqual([siteActions({ ...r, kind: "static" }).trial, siteActions(r).edit, siteActions(r).create], [false, true, true]);
+  assert.deepEqual([siteActions({ ...r, kind: "static" }).trial], [false]);
 });
 
 test("a trial: where its pages went", () => {
@@ -134,7 +127,7 @@ test("a trial: where its pages went", () => {
   assert.deepEqual(r.causes.map((c) => [c.name, c.pages]), [["A part of a file", 100], ["The first request of a page", 62], ["Cookie PHPSESSID", 12], ["Several cookies", 3], ["The WAF had a hit", 3]]);
   assert.equal(r.causes.reduce((a, c) => a + c.pages, r.causesOf.copies), r.causesOf.pages);
   assert.deepEqual([r.causesOf.pages, r.causesOf.copies], [250, 70]);
-  assert.deepEqual([siteActions(r).turnOn, siteActions(r).trial], [true, false]);
+  assert.deepEqual([siteActions(r).endTrial, siteActions(r).trial], [true, false]);
 });
 
 test("the bars: people's without the bots', in parts, under a round top", () => {
