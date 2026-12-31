@@ -32,7 +32,7 @@ typedef struct {
   cfm_waf_str_t client, peer, facts;
   uint32_t client_flags, reserved2;
 } cfm_waf_request_t;
-typedef struct { uint32_t id, action, ttl, reserved; cfm_waf_str_t reason; } cfm_waf_ruling_t;
+typedef struct { uint32_t id, action, ttl, was; cfm_waf_str_t reason; } cfm_waf_ruling_t;
 typedef struct { uint32_t id, reserved; cfm_waf_str_t text; } cfm_waf_note_t;
 typedef struct {
   uint32_t size, flags;
@@ -55,6 +55,8 @@ int cfm_waf_node_v1(const char *name, size_t name_len, const char *value, size_t
 function _M.cdef(f) pcall(f.cdef, CDEF) end -- a second cdef throws
 
 local ACTION = { "logonly", "challenge", "challenge_v2", "challenge_click", "block" }
+-- `was`: the site sets what the rule does, and this is what it would have done. 0 (also of an engine before 24): it does not.
+local WAS = { "none", "logonly", "challenge", "challenge_v2", "challenge_click", "block" }
 local COUNTS = { [501] = 1, [502] = 2, [512] = 4 } -- in `uncounted`
 
 local CFG, own, silent -- cfm_waf.lua's settings, those of the node's own that are the engine's, its native_silent
@@ -204,6 +206,7 @@ local function host_flags(host)
   return (ph.is_proxy_panel_host(host) and 2 or 0) + (disk and 4 or 0)
 end
 
+-- as cfm_waf_excluded.lua has them: a rule's number, and above its 16 bits what it does on this site
 local function skip_ids(skip)
   local ids = {}
   for id in pairs(skip or {}) do ids[#ids + 1] = id end
@@ -212,7 +215,7 @@ local function skip_ids(skip)
 end
 
 -- The verdict on a request; ctx: cfm_waf.check's. line: the hits on its body, as $cfm_waf_hits or
--- cfm_waf_body_v1 has them; nil: none. { hits = { { reason, ttl, action, waf_rule_id } }, in the order they
+-- cfm_waf_body_v1 has them; nil: none. { hits = { { reason, ttl, action, waf_rule_id, was } }, in the order they
 -- were found; head = <that one of them, or nil>; cleared = { <the headline's>, <its action>, <it was a
 -- challenge> }; notes = { { id, text } }, what is to be logged of a rule; failed: the judge fell over, and this is
 -- the strongest action of what hit }. nil, why: none, and why.
@@ -242,7 +245,7 @@ function _M.decide(ctx, line)
   local v = { hits = {}, notes = {}, failed = o.failed ~= 0 }
   for i = 0, o.hits - 1 do
     local x = o.hit[i]
-    v.hits[i + 1] = { reason = str(x.reason.data, x.reason.len), ttl = x.ttl, action = ACTION[x.action] or "block", waf_rule_id = x.id }
+    v.hits[i + 1] = { reason = str(x.reason.data, x.reason.len), ttl = x.ttl, action = ACTION[x.action] or "block", waf_rule_id = x.id, was = WAS[x.was] }
   end
   v.head = v.hits[o.head]
   if v.head then v.cleared = { v.hits[o.cleared_head], ACTION[o.cleared], o.turned ~= 0 } end

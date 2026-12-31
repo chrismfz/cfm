@@ -102,7 +102,7 @@ func nativeWAFExcludesFinding(ctx context.Context, engine string, now time.Time,
 	case n.Panics > 0:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge fell over on %d questions about the WAF's excludes in the worker that was asked: every WAF rule ran for those requests", n.Panics), ev, edgeLog)
 	}
-	entries := n.Loaded.All + n.Loaded.Critical + n.Loaded.Rules
+	entries := n.Loaded.All + n.Loaded.Critical + n.Loaded.Rules + n.Loaded.Modes
 	if level != "critical" {
 		return sev.add(check, "ok", fmt.Sprintf("cfm-edge has the daemon's %d WAF excludes; the edge still runs an older Lua, which decides by a list of its own", entries), ev, "")
 	}

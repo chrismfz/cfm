@@ -173,7 +173,7 @@ const (
 	tmOutCached      = iota // a cfm_apache* location answered without its upstream: a static / micro cache hit
 	tmOutChallenge          // the challenge: cfm.lua sent the client to it, or the client loaded /__cfm_challenge or posted /__cfm_verify (the page's pixel, resource and trap GETs are tmOutOtherEdge)
 	tmOutBlocked            // cfm_block (+ cfm_block_policy): a WAF block, an IP / edge ban, a fingerprint or client policy deny, a UA emergency rule
-	tmOutRuleBlocked        // cfm_block_rule: a traffic rule's block
+	tmOutRuleBlocked        // cfm_block_rule: a traffic rule's block, or a WAF rule's that only its site has at block (waf_site_mode.go)
 	tmOutRateLimited        // a 429 the edge answered itself (no upstream)
 	tmOutRedirect           // cfm_redirect
 	tmOutOtherEdge          // any other edge answer (the panel proxies, the challenge page's pixel GET)

@@ -199,6 +199,9 @@ func wafExcludeProblem(e excludeEntry) error {
 	case !utf8.ValidString(e.Value) || strings.ContainsRune(e.Value, utf8.RuneError):
 		return errors.New("the value is not valid UTF-8")
 	}
+	if err := siteModeProblem(e); err != nil {
+		return err
+	}
 	scope := scopeThatCounts(e)
 	if len(scope) > wafExcludeScopeMax {
 		return fmt.Errorf("it covers %d sites, more than the %d that one exclude may: name some of them (scope_hosts)", len(scope), wafExcludeScopeMax)

@@ -664,7 +664,9 @@ exemption. A review of the rules on fleet evidence is `/waf-review`
 (cPanel) token's whole-WAF exclude is stored `keep_critical`; at the edge it is
 `critical_only` (the WAF runs, cfm-edge's judge keeps those families), never
 `skip_all`. Its rule excludes are one rule, never of those families, with an
-expiry (`docs/waf.md` "What a site owner may write"). The family list has
+expiry (`docs/waf.md` "What a site owner may write"). What the operator sets a rule to do on one site (an entry's
+`mode`, `waf_site_mode.go`) stays that site's: it leaves no decision on the address, bans
+nobody and counts for no 403 detector (`siteModeOwn`); a new consumer of WAF hits checks it too. The family list has
 three copies: Go's and the page model's, pinned by
 `TestWAFTenantKeptFamilies_Parity`, and `KEPT_FAMILIES` in cfm-edge's `judge.rs`, whose tests read Go's.
 

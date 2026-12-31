@@ -86,6 +86,12 @@ func excludesAndAsks(rnd *rand.Rand, n, asks int) (*excludeStore, [][4]string) {
 				opt.ASNIn = []uint32{6799, 4294967294}
 			}
 		}
+		// a third with a mode; what a site's owner may not write is refused, and just not there
+		if rnd.Intn(3) == 0 && opt.By == "" && !opt.KeepCritical {
+			if opt.Mode = one("logonly", "challenge_v2", "challenge_click", "block"); len(ids) == 0 {
+				opt.Mode = "logonly"
+			}
+		}
 		s.AddEntry(typ, v, scope, ids, opt) // one that is refused is just not there
 	}
 	var out [][4]string
@@ -120,7 +126,7 @@ func excludesFixture(s *excludeStore, asks [][4]string) (policy, answers []byte)
 	esc := func(v string) string { return strings.ReplaceAll(url.PathEscape(v), "%2F", "/") }
 	for _, a := range asks {
 		asn, _ := strconv.ParseUint(a[3], 10, 32)
-		all, ids, critical := s.MatchWAFClient(a[0], a[1], a[2], uint32(asn))
+		all, ids, critical := s.MatchWAFModes(a[0], a[1], a[2], uint32(asn))
 		want := "all"
 		if !all {
 			var l []int
@@ -128,7 +134,11 @@ func excludesFixture(s *excludeStore, asks [][4]string) (policy, answers []byte)
 				l = append(l, id)
 			}
 			slices.Sort(l)
-			want = strings.Trim(strings.ReplaceAll(fmt.Sprint(l), " ", ","), "[]")
+			var said []string
+			for _, id := range l {
+				said = append(said, strings.TrimSuffix(fmt.Sprint(id, "=", ids[id]), "="))
+			}
+			want = strings.Join(said, ",")
 			if critical {
 				want += "+critical"
 			}
@@ -141,10 +151,15 @@ func excludesFixture(s *excludeStore, asks [][4]string) (policy, answers []byte)
 // The file as the daemon writes it, and what it excludes for requests: cfm-edge has both
 // (modules/cfm_waf/tests/excludes/) and must say the same.
 func TestEdgeExcludesFixture(t *testing.T) {
-	policy, answers := excludesFixture(excludesAndAsks(rand.New(rand.NewSource(30)), 90, 700))
+	policy, answers := excludesFixture(excludesAndAsks(rand.New(rand.NewSource(33)), 90, 700))
 	said := map[string]int{}
 	for _, l := range strings.Split(strings.TrimSuffix(string(answers), "\n"), "\n") {
 		said[l[strings.LastIndexByte(l, '\t')+1:]]++
+	}
+	for _, m := range []string{"0=", "=logonly", "=challenge_v2", "=challenge_click", "=block"} {
+		if strings.Count(string(answers), m) < 5 {
+			t.Errorf("too little of %s in it", m)
+		}
 	}
 	if said["all"] < 30 || said["+critical"] < 5 || said[""] < 100 || len(said) < 20 {
 		t.Errorf("too little in it: %v", said)

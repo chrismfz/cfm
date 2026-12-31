@@ -32,6 +32,7 @@ type WAFHitEvent struct {
 	Method    string
 	Path      string // request URI
 	Action    string // verbatim edge action: logonly / challenge / challenge_v2 / block (informational)
+	SiteOnly  bool   // a block only because its site says so (waf_site_mode.go): never a ban
 	UserAgent string
 }
 

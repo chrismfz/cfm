@@ -356,7 +356,7 @@ func TestVerify_WAFRuleClickAsksEvenWithInput(t *testing.T) {
 	const ip, host = "198.51.100.40", "shop.example"
 	b := NewNginxBridge("/tmp/cfm-test-wafclick.sock", "tok", time.Minute, time.Minute)
 	got := make(chan string, 1)
-	b.SetTriggerHook(func(_, action, _ string, _ time.Duration, _, _, _ string, _ int, _, _, _, _ string, _ []int, _ string) {
+	b.SetTriggerHook(func(_, action, _ string, _ time.Duration, _, _, _ string, _ int, _, _, _, _ string, _ []int, _ string, _ []string) {
 		got <- action
 	})
 	if code := postIPPush(t, b, `{"ip":"`+ip+`","action":"challenge_click","host":"other.example","uri":"/","method":"get","reason":"WAF_X","waf_rule_id":302,"ttl_sec":600}`); code != http.StatusOK {

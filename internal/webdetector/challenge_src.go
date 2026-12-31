@@ -44,6 +44,7 @@ package webdetector
 // (onlyTargetedSrc).
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -167,6 +168,9 @@ func (b *NginxBridge) challengeSources(fpID, ip, host, country string, asn uint)
 			}
 		}
 		b.mu.RUnlock()
+	}
+	if id, ok := siteModeNotes.get(challengeV2MarkKey(ip, host), now); ok && !slices.Contains(out, srcWAF+":"+id) {
+		out = append(out, srcWAF+":"+id)
 	}
 	if id := ruleChallengeNote(ip, host); id != "" {
 		out = append(out, srcRule+":"+srcReasonToken(id))

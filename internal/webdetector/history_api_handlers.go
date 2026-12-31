@@ -91,6 +91,9 @@ var scopedRedactedPayloadKeys = map[string]struct{}{
 	// entry: an operator's user name or token label. Generic name, withheld
 	// on every row type.
 	"by": {},
+	// What the operator set a WAF rule to do on the site, and what it would have
+	// done (waf_site_mode.go, 2026-12-31) — the twelfth entry.
+	"site_modes": {},
 }
 
 // scopedRedactedPayloadPrefix strips every v2_* key (v2_via, v2_waived,
@@ -122,7 +125,7 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // (scopedRedactedPayloadKeys) from history rows before they leave the endpoint
 // for a SCOPED (cPanel) caller. Admin callers see the rows untouched.
 //
-// Eleven entries today; the fifth (the v2 family), the sixth (ips +
+// Twelve entries today; the fifth (the v2 family), the sixth (ips +
 // good_bots), the ninth and the tenth are groups of keys.
 //
 // The first is payload.sig — the ChallengeV2 Rung-1 device readings

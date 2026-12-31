@@ -24,6 +24,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Attacks on Advanced Popup Creator for PrestaShop before 1.1.25 are refused** (WAF rule 10049, CVE-2023-27032): a 403, no ban. The module's own requests pass.
 - **Two more WAF rules that only log.** 340: a serialized PHP object in a form's field, a JSON body or a cookie. 341: SQL without `UNION` or a wait, in the query, a form's field or
   a JSON body. Neither refuses or challenges anyone (`docs/waf-rules-ledger.md`). All three run on the cfm-edge that is on the nodes already (engine 23).
+- **A WAF rule can do another thing on one site or path** (`docs/waf.md`, "Another mode for one site"): `cfm webtop waf exclude add shop.gr --rule 701 --mode logonly`, or
+  `challenge`, `challenge_click`, `block`; also on the page (Exceptions), where an entry that is there is changed in its row, an old exclude to `only log` for one. Until now a rule could only be switched off for a site. `--mode logonly` without a rule has the
+  whole WAF only log there. Each such hit says in `cfm.waf.log` what the rule would have done (`site_modes`), so an exclude that may no longer be needed can be tried without stopping
+  anybody. A rule that refuses only on one site bans nobody, one that blocks everywhere bans there too; who solves a challenge set for one site is through. The operator's only. It needs the
+  cfm-edge that comes with this release (engine 24), which the package asks for.
 
 ### Changed
 - **Keeping a POST that meets a challenge, and putting it back when it is solved, moves into cfm-edge** (its `NATIVE-FLOW.md`, step 4), in memory of its own:
