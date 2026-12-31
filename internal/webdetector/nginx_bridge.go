@@ -3212,8 +3212,9 @@ func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) 
 			items = append(items, e)
 		}
 	}
-	// seq: the content number of the file with this same list; the edge's Lua compares cfm-edge's answer
-	// with its own only where both have it (cfm_waf_excluded.lua). 0: not written yet, or not the whole of it.
+	// Asked only by an edge that still runs the Lua from before cfm-edge read the list itself (2026-12-31): one whose
+	// reload failed after an upgrade. The route goes in the release after. seq: the content number of the file with
+	// this same list, for that Lua's comparison. 0: not written yet, or not the whole of it.
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"entries": items, "seq": seq})
 }

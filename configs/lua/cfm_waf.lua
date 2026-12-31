@@ -320,7 +320,7 @@ end
 
 -- ctx: uri, args, method, raw_uri, host, ip, peer, cookie, headers, body (as much as cfm.lua holds),
 -- body_unread, no_body_length, body_facts_line; skip_rule_ids: { [<id>] = true }, the vhost's excludes;
--- critical_only: the site's owner switched its WAF off, and only the kept families count (cfm_waf_excl.lua);
+-- critical_only: the site's owner switched its WAF off, and only the kept families count (cfm_waf_excluded.lua);
 -- after_challenge, after_high_risk: what becomes of a challenge of a client who has solved one.
 --
 -- Returns hit, reason, ttl, action, hits, rule_id, cleared: the headline, every hit that counts in the order they were

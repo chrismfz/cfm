@@ -1,14 +1,13 @@
--- cfm_waf_excluded: what cfm-edge says CFM excludes from its WAF for a request (cfm_waf_excluded_v1; its
--- NATIVE-WAF-EXCLUDES.md), by the file the daemon writes.
+-- cfm_waf_excluded: what CFM excludes from its WAF for a request. cfm-edge says it (cfm_waf_excluded_v1; its
+-- NATIVE-WAF-EXCLUDES.md), by the file that the daemon writes; this asks, once a request, and counts. How a value,
+-- a scope, an expiry or a client is read stands there and in the daemon (waf_exclude_match.go), and never here: the
+-- Lua that did it is in edge-native/0023-waf-excludes.
 --
--- X1: cfm_waf_excl.lua still decides. Here its answer and cfm-edge's are compared on each request the WAF runs
--- for, and counted (edge_health `native-waf-excludes`). The Lua's list is up to 10 seconds behind the file, and
--- gone now and then, so the two are compared only while both have the same one: the daemon says with the Lua's
--- which content number that has in the file, cfm-edge from which it answers. Any difference is then a real one.
+-- No answer (no file yet, a cfm-edge without the function) is not "nothing is excluded": it is not known, and every
+-- rule runs. That is counted, logged, and critical in edge_health (`native-waf-excludes`).
 --
--- Counters in cfm_metrics, zero after an edge restart: neither (none excludes anything; by BATCH a worker), all,
--- critical, rules (the same, by what it was), differ, behind (not the same list, or none in this worker yet: not
--- compared; by BATCH), none (cfm-edge said nothing), failed (this file raised).
+-- Counters in cfm_metrics, zero after an edge restart: neither (nothing excluded; by BATCH a worker), all, critical,
+-- rules (what was excluded), none (no answer), failed (this file raised: no answer either).
 
 local _M = {}
 
@@ -40,93 +39,63 @@ local function start()
   C = fn
 end
 
--- What is excluded for a request: skip_all, skip_ids ({ [<id>] = true }, nil: none), critical_only, as
--- cfm_waf_excl.skip_for has them, and the content number of the list it is from. nil: cfm-edge did not say. ours:
--- ip is the request's own client, and cfm-edge's country and network decide here. Nothing of the answer is
--- cfm-edge's memory.
-function _M.ask(host, uri, ours)
+-- nil: no answer. Nothing of the answer is cfm-edge's memory.
+local function ask(host, uri, ours)
   if C == nil then start() end
   if not C or type(host) ~= "string" or type(uri) ~= "string" then return nil end
   inp.flags = ours and 1 or 0
   inp.host.data, inp.host.len, inp.uri.data, inp.uri.len = host, #host, uri, #uri
   local rc = C(get_request(), inp, out)
-  if rc == 1 then return true, nil, false, tonumber(out.seq) end
+  if rc == 1 then return true, nil, false end
   if rc ~= 0 then return nil end
   local ids
   for i = 0, out.n - 1 do
     ids = ids or {}
     ids[out.ids[i]] = true
   end
-  return false, ids, out.critical ~= 0, tonumber(out.seq)
+  return false, ids, out.critical ~= 0
 end
 
--- An answer as a word: "neither", "all", or "critical" and the rules, sorted.
-local function word(all, ids, critical)
-  if all then return "all" end
-  local l = {}
-  for id in pairs(ids or {}) do l[#l + 1] = id end
-  if not l[1] then return critical and "critical" or "neither" end
-  table.sort(l)
-  return (critical and "critical " or "") .. table.concat(l, ",")
-end
-
-local answered = false -- cfm-edge has answered this worker
-local batch = {}
-local function count(d, what)
-  if what == "neither" or what == "behind" then
-    local n = (batch[what] or 0) + 1
-    batch[what] = n % BATCH
-    if n < BATCH then return end
-    shd.incr(d, PREFIX .. what, n)
-  else
-    shd.incr(d, PREFIX .. what, 1)
-  end
-end
-
-local function clean(v, max)
-  return (tostring(v or "-"):sub(1, max):gsub("[%z\1-\32\92\127-\255]", function(c) return ("\\x%02X"):format(c:byte()) end))
-end
-
-local function compare(d, host, uri, ours, all, ids, critical, seq)
-  local now = ngx.time()
-  d:add(PREFIX .. "since", now)
-  local n_all, n_ids, n_critical, n_seq = _M.ask(host, uri, ours)
-  if n_all == nil then
-    if not answered then return count(d, "behind") end -- a new worker that has not read the file yet
-    count(d, "none")
-    d:set(PREFIX .. "none_at", now)
+local neither = 0
+local function count(what)
+  local d = ngx.shared.cfm_metrics
+  if not d then return end
+  if what == "neither" then
+    neither = neither + 1
+    if neither < BATCH then return end
+    shd.incr(d, PREFIX .. what, neither)
+    neither = 0
     return
   end
-  answered = true
-  if not seq or seq == 0 or seq ~= n_seq then return count(d, "behind") end
-  local mine, theirs = word(all, ids, critical), word(n_all, n_ids, n_critical)
-  if mine == theirs then
-    return count(d, mine == "neither" and mine or all and "all" or critical and "critical" or "rules")
-  end
-  count(d, "differ")
-  d:set(PREFIX .. "differ_at", now)
-  if d:add(PREFIX .. "said", 1, SAY) then
-    ngx.log(ngx.WARN, "[cfm_waf] kind=waf_excludes_differ lua=", mine:sub(1, 200):gsub(" ", "+"), " native=", theirs:sub(1, 200):gsub(" ", "+"),
-      " host=", clean(host, 128), " uri=", clean(uri, 256), " (one line per ", SAY, " s; the Lua decides)")
+  shd.incr(d, PREFIX .. what, 1)
+  if what == "none" or what == "failed" then
+    d:set(PREFIX .. "none_at", ngx.time())
+    if d:add(PREFIX .. "said", 1, SAY) then
+      ngx.log(ngx.WARN, "[cfm_waf] kind=waf_excludes_unknown cfm-edge does not say what is excluded from the WAF: every rule runs ",
+        "(one line per ", SAY, " s; `cfm edge check`)")
+    end
   end
 end
 
--- all, ids, critical: the Lua's answer for this request; seq: the content number of its list, nil: not known. Never
--- raises.
-function _M.compare(...)
-  if C == nil then pcall(start) end
-  local d = ngx.shared.cfm_metrics
-  if not C or not d then return end
-  if not pcall(compare, d, ...) then shd.incr(d, PREFIX .. "failed", 1) end
+-- skip_all: the whole WAF is off for this host and path; skip_ids: { [<id>] = true }, the rules that do not count, nil:
+-- none; critical_only: only the CVE and webshell families do. ours: ip is the request's own client, and cfm-edge's
+-- country and network decide here. Never raises.
+function _M.skip_for(host, uri, ours)
+  local ok, all, ids, critical = pcall(ask, host, uri, ours)
+  if not ok or all == nil then
+    pcall(count, ok and "none" or "failed")
+    return false, nil, false
+  end
+  pcall(count, all and "all" or critical and "critical" or ids and "rules" or "neither")
+  return all, ids, critical
 end
 
--- For /cfm-admin/native-stats. nil: this cfm-edge has no such function.
+-- For /cfm-admin/native-stats. by: who decides ("native"; a Lua from before it has no such field).
 function _M.stats()
-  if C == nil then pcall(start) end
   local d = ngx.shared.cfm_metrics
-  if not C or not d then return nil end
-  local o = {}
-  for _, k in ipairs { "since", "neither", "all", "critical", "rules", "behind", "differ", "differ_at", "none", "none_at", "failed" } do
+  if not d then return nil end
+  local o = { by = "native" }
+  for _, k in ipairs { "neither", "all", "critical", "rules", "none", "none_at", "failed" } do
     o[k] = tonumber(d:get(PREFIX .. k)) or 0
   end
   return o
@@ -134,7 +103,7 @@ end
 
 -- tests only: starts anew; functions: in place of cfm-edge's.
 function _M._restart(functions)
-  C, _M._functions, batch, answered = nil, functions, {}, false
+  C, _M._functions, neither = nil, functions, 0
 end
 
 return _M

@@ -213,7 +213,7 @@ end
 -- hot-path READ kinds (`decision`, `fppolicy`) while the breaker is OPEN
 -- (BRK_UNTIL in the future) — they are the per-cache-miss blocking paths; the
 -- lower-frequency best-effort telemetry RPCs (observe / ip_push / ok_touch /
--- waf_stats / waf_excludes) must never be silenced by a decision-only trip (the
+-- waf_stats) must never be silenced by a decision-only trip (the
 -- daemon may still be able to serve a push). Once the cooldown lapses requests
 -- probe freely — deliberately NO single-flight lock: a probe lock raced with
 -- get()'s own token-rotation retry (the retry re-enters rpc() and would fail its

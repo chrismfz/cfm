@@ -37,8 +37,7 @@ type excludeEntry struct {
 	// off EXCEPT the rules of wafTenantKeptFamilies (named CVEs, webshells),
 	// which keep running. Set on every whole-WAF entry a scoped token writes:
 	// a tenant may turn the WAF off for its own site, but not those rules.
-	// The edge reads it as keep_critical (cfm_waf_excl.lua); an edge Lua older
-	// than the field treats the entry as a plain whole-WAF exclude.
+	// cfm-edge reads it as `critical` (edge_excludes.go).
 	KeepCritical bool `json:"keep_critical,omitempty"`
 	// ExpiresUnix > 0: the entry stops matching at that time and is deleted
 	// by the next PurgeExpired. Zero = no expiry.
@@ -697,8 +696,8 @@ func compileScopeMatcher(scopeHosts []string) compiledScopeMatcher {
 
 // Match reports whether this scope names host (lowercased by the caller):
 // an exact literal or an anchored glob, WITHOUT the www. alias. An exclude
-// matcher calls scopeTakes (Match plus the alias), whose edge twin is
-// cfm_waf_excl.lua takes; both run scripts/tests/fixtures/waf_exclude_scope.txt.
+// matcher calls scopeTakes (Match plus the alias). The WAF's own reading is
+// waf_exclude_match.go; both run scripts/tests/fixtures/waf_exclude_scope.txt.
 func (m compiledScopeMatcher) Match(host string) bool {
 	if !m.scoped {
 		return true
@@ -825,7 +824,7 @@ func (s *excludeStore) MatchWAFRules(host, path string) (skipAll bool, skipIDs m
 // MatchWAFDecision is MatchWAFRules plus criticalOnly: a whole-WAF entry with
 // KeepCritical covers the request and no plain whole-WAF entry does. The WAF
 // then runs, and only the rules of wafTenantKeptFamilies count (the edge:
-// cfm_waf_excl.lua skip_for's third result, cfm_waf.lua ctx.critical_only).
+// cfm_waf_excluded_v1's `critical`, cfm_waf.lua ctx.critical_only).
 // skipAll wins over it: an operator's whole-WAF exclude switches everything
 // off, whatever a tenant also wrote. An expired entry matches nothing, and nor
 // does one for some clients: MatchWAFClient is told who asks.
@@ -901,7 +900,7 @@ func (s *excludeStore) MatchChallengePath(host, path string) (string, bool) {
 
 // scopeTakes is the ONE scope test of every exclude matcher: WAF excludes
 // (MatchWAFRules, the vhost controls' WAF column, the vhost profile; the
-// edge's cfm_waf_excl.lua takes), challenge host excludes
+// edge's is cfm-edge's excludes.rs), challenge host excludes
 // (challengeHostCovers) and challenge path excludes (challengePathScopeCovers,
 // which also requires a scoped entry). The scope takes host, or host is the
 // www. alias of a LITERAL scope host (a glob gets no alias): cPanel lists a
@@ -934,7 +933,7 @@ func (e compiledExcludeEntry) challengePathScopeCovers(host string) bool {
 // request on host: every entry whose scope_hosts take host (empty = every
 // vhost) and whose value covers it (a host entry) or that can cover one of its
 // paths (a path entry). The scope test is MatchWAFRules' and the edge's
-// (cfm_waf_excl.lua skip_for), so the profile lists what both apply.
+// (cfm-edge's excludes.rs), so the profile lists what both apply.
 // Read-only, for the vhost profile.
 func (s *excludeStore) WAFEntriesForHost(host string) []excludeEntry {
 	host = strings.ToLower(strings.TrimSpace(host))

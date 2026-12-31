@@ -20,7 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **What is excluded from the WAF is cfm-edge's to say, alone** (`edge-native/0023-waf-excludes`). The edge's Lua no longer asks the daemon for the list every 10
+  seconds: a change is in force within about two seconds, and the excludes stay while the daemon is away (they ended after 15 seconds, and the WAF ran on sites that
+  have it off). Which requests an exclude covers is as before. `edge_health` `native-waf-excludes` is critical now where cfm-edge has no list or is behind.
 
 ## 2026.12.30
 

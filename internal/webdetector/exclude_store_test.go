@@ -8,10 +8,8 @@ import (
 
 // TestCompiledValueMatcher_BoundarySemantics locks the host/path boundary
 // matching that replaced a plain strings.Contains (which silently disabled the
-// WAF/challenge on unintended vhosts/paths). It MUST stay in lock-step with the
-// Lua matcher (configs/lua/cfm_waf_excl.lua matches_rule; the mirror cases live
-// in scripts/tests/cfm_waf_excl_test.lua) — the in-path (Lua) and log-driven
-// (Go) engines must agree on which requests an exclude covers.
+// WAF/challenge on unintended vhosts/paths). The WAF's excludes are read by
+// waf_exclude_match.go, which cfm-edge's excludes.rs must agree with.
 func TestCompiledValueMatcher_BoundarySemantics(t *testing.T) {
 	cases := []struct {
 		kind, rule, value string
@@ -42,8 +40,7 @@ func TestCompiledValueMatcher_BoundarySemantics(t *testing.T) {
 		{"path", "/wp-admin/*", "/wp-admin/setup", true},
 		{"path", "/wp-admin/*", "/wp-adminx", false},
 		// glob wildcards are SEGMENT-scoped ([^/]* / [^/], not .* / .) — they
-		// do NOT cross a '/'. These MUST stay in lock-step with the in-path Lua
-		// matcher (scripts/tests/cfm_waf_excl_test.lua): a regression to '.*'
+		// do NOT cross a '/': a regression to '.*'
 		// here would silently re-open the one-sided WAF-off widening (audit F10).
 		{"path", "/wp-admin/*", "/wp-admin/a/b", false}, // '*' stops at one segment
 		{"path", "/assets/*", "/assets/app.js", true},

@@ -2671,10 +2671,10 @@ tenant's exclude written before 2026-11-19 holds only the bare domain), and one
 containing `*` or `?` is an anchored glob with no alias (`*.shop.gr` takes every
 sub-host, not `shop.gr` itself). A scope whose every
 host is none (`shop[a`) takes no host; it does not
-fall back to "every vhost". The in-path WAF (`cfm_waf_excl.lua`), the Go
-matcher (`waf_exclude_match.go`) and cfm-edge (`modules/cfm_waf/src/excludes.rs`, compared: `edge_health` `native-waf-excludes`)
-apply the same rules, and all run `scripts/tests/fixtures/waf_exclude_scope.txt`; `waf_exclude_value.txt` holds the values, with the rows that the
-Lua still reads otherwise. Until the release whose
+fall back to "every vhost". cfm-edge, which decides (`modules/cfm_waf/src/excludes.rs`, since 2026-12-31; its `NATIVE-WAF-EXCLUDES.md`), and the
+daemon's own matcher (`waf_exclude_match.go`) apply the same rules, and both run `scripts/tests/fixtures/waf_exclude_scope.txt`,
+`waf_exclude_value.txt` and `waf_exclude_client.txt`. The list reaches cfm-edge in a file, within about two seconds of a change
+(`edge_health` `native-waf-excludes`); while the daemon is away the last one stays in force. Until the release whose
 CHANGELOG says "the in-path WAF honours an exclude's `scope_hosts`", the edge
 ignored them: a scoped path exclude applied on that path of every vhost, and a
 scoped host exclude on every sub-host its value covers.
@@ -2706,8 +2706,8 @@ cfm webtop waf exclude add shop.gr --rule 201 --country GR,CY
 Exceptions page) let the listed rules pass only for clients of these countries
 or networks. Any value of a list matches; an entry with both lists needs both.
 At most 64 values each. The reading is `exclude_client.go`
-(`excludeEntry.coversClient`) and, at the edge, `cfm_waf_excl.lua`
-(`row_client`); both run `scripts/tests/fixtures/waf_exclude_client.txt`.
+(`excludeEntry.coversClient`) and, at the edge, cfm-edge's
+`excludes.rs`; both run `scripts/tests/fixtures/waf_exclude_client.txt`.
 
 A country or an ASN holds good and bad clients alike, so such an entry
 (decided 2026-12-24):

@@ -38,9 +38,6 @@ local M = {
   -- that cite this window (header "Design principles", the static-asset and
   -- geo-cache notes) in sync if you change it.
   decision_cache_ttl_ms = 90000,
-  waf_excl_cache_ttl_ms = tonumber(os.getenv("CFM_WAF_EXCL_CACHE_TTL_MS") or "6000"),
-  waf_excl_meta_ttl_sec = tonumber(os.getenv("CFM_WAF_EXCL_META_TTL_SEC") or "15"),
-  waf_excl_refresh_sec  = tonumber(os.getenv("CFM_WAF_EXCL_REFRESH_SEC") or "10"),
 
   block_code = 403,
   fail_open  = (os.getenv("CFM_FAIL_OPEN") or "1") ~= "0",

@@ -39,7 +39,7 @@ want("challenge_v2", "WAF_T:X", "challenge_v2", 402)
 want("challenge_click", "WAF_T:X", "challenge_click", 402)
 want("raise", nil, "off", nil)
 -- some of the WAF's rules are off for the site: "no rule matched" would mislead
-local wx = require("cfm_waf_excl")
+local wx = require("cfm_waf_excluded")
 local skip_for = wx.skip_for
 wx.skip_for = function() return false, nil, true end -- the owner's WAF switch
 want(nil, nil, "partial", nil)

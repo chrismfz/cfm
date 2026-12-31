@@ -6,7 +6,7 @@ import (
 )
 
 // TestFirstWAFHostMatch pins the vhost controls' WAF column: it answers what
-// MatchWAFRules (and the edge, cfm_waf_excl.lua skip_for) applies, scope
+// MatchWAFRules (and the edge, cfm-edge's excludes.rs) applies, scope
 // included. A value-only match showed the WAF off on sub-hosts a scoped
 // whole-WAF exclude does not take, where the edge runs it.
 func TestFirstWAFHostMatch(t *testing.T) {

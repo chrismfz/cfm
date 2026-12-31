@@ -356,20 +356,17 @@ type Excludes struct {
 	Panics  int64   `json:"panics"`
 }
 
-// ExcludesSeen is how the edge's Lua found cfm-edge's answer next to its own (cfm_waf_excluded.lua), since the edge's
-// start. Neither: nothing was excluded, by both.
+// ExcludesSeen is what the edge's Lua was told of its requests (cfm_waf_excluded.lua), since the edge's start. Neither:
+// nothing was excluded.
 type ExcludesSeen struct {
-	Since    int64 `json:"since"`
-	Neither  int64 `json:"neither"`
-	All      int64 `json:"all"`
-	Critical int64 `json:"critical"`
-	Rules    int64 `json:"rules"`
-	Behind   int64 `json:"behind"` // not compared: the two did not have the same list just then
-	Differ   int64 `json:"differ"`
-	DifferAt int64 `json:"differ_at"`
-	None     int64 `json:"none"` // cfm-edge said nothing
-	NoneAt   int64 `json:"none_at"`
-	Failed   int64 `json:"failed"` // the comparison itself raised
+	By       string `json:"by"` // "native": cfm-edge decides; "": a Lua from before 2026-12-31, by a list of its own
+	Neither  int64  `json:"neither"`
+	All      int64  `json:"all"`
+	Critical int64  `json:"critical"`
+	Rules    int64  `json:"rules"`
+	None     int64  `json:"none"` // cfm-edge said nothing: every rule ran
+	NoneAt   int64  `json:"none_at"`
+	Failed   int64  `json:"failed"` // asking it raised: every rule ran
 }
 
 // Flow is what cfm-edge does with a request by itself (its NATIVE-FLOW.md), counted since the edge's start.
