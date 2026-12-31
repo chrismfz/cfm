@@ -31,12 +31,12 @@ func nativeLogFinding(ctx context.Context, engine string, now time.Time, sev *se
 		return sev.add(check, "unknown", "cannot ask the edge about its log line: "+err.Error(), map[string]any{"error": err.Error()}, "")
 	}
 	if st.Native == nil || st.Native.Log == nil {
-		return sev.add(check, "crit", "this cfm-edge cannot send the daemon a line of each request: "+blind, map[string]any{"measured": false}, "upgrade cfm-edge")
+		return sev.add(check, "critical", "this cfm-edge cannot send the daemon a line of each request: "+blind, map[string]any{"measured": false}, "upgrade cfm-edge")
 	}
 	l := st.Native.Log
 	ev := map[string]any{"measured": true, "lines": l}
 	if l.State != "on" {
-		return sev.add(check, "crit", "the edge's config does not have cfm_log: "+blind, ev, "deploy CFM's edge config (scripts/package-proxy-config-deploy.sh) and reload cfm-edge")
+		return sev.add(check, "critical", "the edge's config does not have cfm_log: "+blind, ev, "deploy CFM's edge config (scripts/package-proxy-config-deploy.sh) and reload cfm-edge")
 	}
 	day := func(at int64) bool { return at > 0 && now.Unix()-at < 86400 }
 	last := edgeHealthLastLine()
@@ -46,9 +46,9 @@ func nativeLogFinding(ctx context.Context, engine string, now time.Time, sev *se
 	switch {
 	// (this question is a request too, and its line goes in 0.1 s: the one before it went)
 	case !young && l.AwayAt > l.SentAt && now.Unix()-l.AwayAt < 60:
-		return sev.add(check, "crit", "cfm-edge does not reach the daemon's socket: "+blind+"; "+line, ev, "\"cfm_log\" in the edge's error log; ls -l /run/cfm/ingest.sock")
+		return sev.add(check, "critical", "cfm-edge does not reach the daemon's socket: "+blind+"; "+line, ev, "\"cfm_log\" in the edge's error log; ls -l /run/cfm/ingest.sock")
 	case !young && l.SentAt-last.Unix() > 60:
-		return sev.add(check, "crit", "cfm-edge sends its lines and the daemon takes none: "+blind+"; "+line, ev, "cfm webtop source; \"[webdetector]\" in the daemon's log")
+		return sev.add(check, "critical", "cfm-edge sends its lines and the daemon takes none: "+blind+"; "+line, ev, "cfm webtop source; \"[webdetector]\" in the daemon's log")
 	case l.Failed > 0 && day(l.FailedAt):
 		return sev.add(check, "warn", "cfm-edge could not make the line of some requests; "+line, ev, "\"cfm_log: a panic\" in the edge's error log")
 	case l.Dropped > 0 && day(l.DroppedAt):

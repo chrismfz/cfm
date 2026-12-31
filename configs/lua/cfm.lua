@@ -47,8 +47,8 @@
 --       shdict's ts was non-zero (set by an earlier refresh on this or
 --       another worker). Result: every WAF-eligible request paid an
 --       unnecessary cjson.decode of the wxhosts/wxpaths shdict snapshot.
---       Not a leak (Lua tables GC cleanly) but a perf hit. Fixed by
---       moving the cache state to `cfm_waf_excl.lua`.
+--       Not a leak (Lua tables GC cleanly) but a perf hit. Fixed the same
+--       way; that Lua is gone too (edge-native/0023-waf-excludes).
 --
 -- THE RULE for new code in this file:
 --
@@ -64,10 +64,6 @@
 --     an extra `require` is one map lookup per request; the cost of
 --     getting it wrong is the kind of thing operators only catch with
 --     `cfm debug` after a memory chart turns the wrong shape.
---
--- See:
---   * configs/lua/cfm_waf_excl.lua  — the excludes-cache module (case 2)
---   * Its require site in this file is commented to point back here.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 local cjson = require "cjson.safe"
@@ -1095,104 +1091,8 @@ decision = require("cfm_decision").new(CFG, {
 })
 
 
--- WAF-excludes module: the per-worker cache state, the row builder and the
--- matcher. The cache state MUST be in a require'd module — it once was
--- `local wx_local_ts = 0` etc. here, but top-level locals reset on every
--- request under access_by_lua_file (see the "PITFALL" block at the top of
--- this file). The reset made the timestamp-equality shortcut in
--- load_waf_excludes_local_cache a permanent miss, so every WAF-eligible
--- request paid an unnecessary cjson.decode of the shdict snapshot. Moving the
--- state to a require'd module restores the cache.
-local wx = require "cfm_waf_excl"
-local wxn_ok, wxn = pcall(require, "cfm_waf_excluded") -- cfm-edge's answer to the same, compared
-
--- WAF excludes snapshot
---
--- Each entry from /nginx/waf/excludes has shape {type, value, scope_hosts?,
--- rule_ids?}. rule_ids is an optional array of integers; absent/empty means
--- "whole-WAF skip" (legacy semantics). Present means "skip only these rule
--- IDs when the WAF runs". scope_hosts narrows the entry to those vhosts
--- (absent = every vhost). The two cached lists carry both alongside the
--- value (cfm_waf_excl.rows_from_entries) so per-request matching honours
--- them the way the Go matcher does.
---
--- The shdict keys carry a "4" (wxsnap4_ts / wxsnap4_lock / wxhosts4 /
--- wxpaths4; "2" until rows gained keep_critical and the expiry, 2026-11-26,
--- "3" until country_in / asn_in: a draining worker of the older Lua would
--- rewrite the snapshot without them, and an owner's switch would read as a
--- plain whole-WAF exclude; one that reads a newer row would apply an exclude
--- for some clients to all of them). client=1 tells the daemon that this Lua
--- knows country_in / asn_in; without it the daemon leaves those entries out.
--- A number of their own since rows carry the scope: the shdict outlives a
--- reload, and an
--- old worker still draining connections after one would otherwise keep
--- rewriting the snapshot with scope-less rows (every scoped exclude global
--- again, each time it refreshed). With its own keys the new code ignores
--- them and refreshes on its first request.
-local function refresh_waf_excludes_if_needed()
-  if not SH then return end
-  local now = ngx.now()
-  local last = tonumber(SH:get("wxsnap4_ts") or "0") or 0
-  if (now - last) < CFG.waf_excl_refresh_sec then return end
-  if not SH:add("wxsnap4_lock", "1", 1) then return end
-  local body, _ = decision:rpc("waf_excludes", "GET", "/nginx/waf/excludes?client=1")
-  if not body then
-    SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
-    SH:delete("wxsnap4_lock"); return
-  end
-  local answer = cjson.decode(body) or {}
-  local entries = answer.entries or {}
-  local hosts, paths = wx.rows_from_entries(entries)
-  -- the list's number in the daemon's file (cfm_waf_excluded.lua): none while the list is written, and gone before it
-  SH:set("wxseq4", 0)
-  SH:set("wxhosts4", cjson.encode(hosts), math.max(1, CFG.waf_excl_meta_ttl_sec))
-  SH:set("wxpaths4", cjson.encode(paths), math.max(1, CFG.waf_excl_meta_ttl_sec))
-  SH:set("wxseq4", tonumber(answer.seq) or 0, math.max(1, CFG.waf_excl_meta_ttl_sec - 1))
-  SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
-  SH:delete("wxsnap4_lock")
-end
-
--- Exclude matching (scope, then value) lives in cfm_waf_excl (the excludes
--- module) so it is unit-testable and has one canonical Lua home; it mirrors
--- the Go enforcement matcher (internal/webdetector/exclude_store.go
--- MatchWAFRules: wafExcludeMatcher). See that
--- module for the scope and host/path boundary semantics.
-
-local function load_waf_excludes_local_cache()
-  if not SH then wx.ts = 0; wx.hosts = {}; wx.paths = {}; wx.seq = nil; return end
-  local ts = tonumber(SH:get("wxsnap4_ts") or "0") or 0
-  -- This shortcut is the whole point of the cache; before the
-  -- access_by_lua_file pitfall fix, wx.ts (then `wx_local_ts`) reset
-  -- to 0 on every request and this comparison was always false. Now
-  -- wx.ts persists across requests via package.loaded, so subsequent
-  -- requests on a worker that's already at the latest snapshot
-  -- short-circuit here without re-decoding the shdict snapshot.
-  if ts == wx.ts then return end
-  wx.ts = ts
-  local seq = SH:get("wxseq4")
-  wx.hosts = cjson.decode(SH:get("wxhosts4") or "[]") or {}
-  wx.paths = cjson.decode(SH:get("wxpaths4") or "[]") or {}
-  wx.seq = seq == SH:get("wxseq4") and seq or nil -- another worker wrote between the reads: of no one list
-end
-
--- waf_skip_for(host, uri, client) returns (cfm_waf_excl.skip_for; client: its
--- country and ASN as functions, for an exclude on some clients only):
---   skip_all (bool)     true if any matching exclude whose scope_hosts take
---                        host is whole-WAF (no rule_ids)
---   skip_ids (table)    set of waf_rule_id integers to suppress when WAF runs;
---                        nil if no rule-scoped exclude applies
---   critical_only (bool) a site owner switched this site's WAF off: the WAF
---                        runs, and only the CVE / webshell families count
--- A whole-WAF exclude short-circuits: caller skips the WAF entirely. Otherwise
--- the WAF runs and skip_ids is passed through ctx.skip_rule_ids so cfm_waf
--- silently drops any rule-fire whose ID is in the set. An exclude narrowed to
--- other vhosts (scope_hosts) is skipped. A bare-string row (the cache shape of
--- a Lua before rule_ids) stays a whole-WAF exclude on every host, its old
--- meaning.
-local function waf_skip_for(host, uri, client)
-  refresh_waf_excludes_if_needed(); load_waf_excludes_local_cache()
-  return wx.skip_for(wx.hosts, wx.paths, host, uri, client)
-end
+-- What is excluded from the WAF for a request: cfm-edge says it, by the daemon's file (edge-native/0023-waf-excludes)
+local wx_ok, wx = pcall(require, "cfm_waf_excluded")
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- THE CLIENT'S COUNTRY (cfm-edge's own table, through cfm_native.lua)
@@ -1669,16 +1569,10 @@ local waf_allow_action
 -- A crawler a vhost lockdown held at Step 0 skips it (see there).
 local waf_runs = not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled()
 if waf_runs then
-  local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri, {
-    country = function() return geo_country(ip) end,
-    -- only where cfm-edge's own table decides: there is no other here
-    asn = function()
-      local ok, asn = pcall(function() return native.asn(ip) end)
-      return ok and asn or nil
-    end,
-  })
-  -- NATIVE: cfm-edge says the same from the daemon's file (cfm_waf_excluded.lua, X1): compared, the Lua decides
-  if wxn_ok then pcall(wxn.compare, host, uri, native_ok and native.ours and native.ours(ip), skip_all, skip_rule_ids, waf_critical_only, wx.seq) end
+  -- the whole WAF off; the numbers of rules that do not count ({ [<id>] = true }, nil: none); a site's owner
+  -- switched its WAF off, so only the CVE / webshell families count. Not known: every rule runs.
+  local skip_all, skip_rule_ids, waf_critical_only
+  if wx_ok then skip_all, skip_rule_ids, waf_critical_only = wx.skip_for(host, uri, native_ok and native.ours and native.ours(ip)) end
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
   else

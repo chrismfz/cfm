@@ -21,6 +21,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **What is excluded from the WAF is cfm-edge's to say, alone** (`edge-native/0023-waf-excludes`). The edge's Lua no longer asks the daemon for the list every 10
+  seconds: a change is in force within about two seconds, and the excludes stay while the daemon is away (they ended after 15 seconds, and the WAF ran on sites that
+  have it off). Which requests an exclude covers is as before. `edge_health` `native-waf-excludes` is critical now where cfm-edge has no list or is behind.
 - **CFM in WHM for resellers comes with the cPanel plugin**, as the page in cPanel does: this upgrade adds it where it is missing. There is
   nothing to turn on or off any more (`reseller.sh` is gone).
 - **On a new cPanel server, close `https://<server>/~account/`** (WHM > Security Center > Apache mod_userdir Tweak, `DefaultHost` not
@@ -33,6 +36,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   a difference. For one site cfm-edge decides with `example.com on;` in `/etc/cfm-edge/cfm-flow.conf` and a reload. **Needs the cfm-edge of the same day**: upgrade both together.
 
 ### Fixed
+- **`cfm edge check` said OK over all while cfm-edge had none of its tables (bans, denies) or sent the daemon no line of its requests.** The two checks had their line, but
+  with a severity that nothing knew, so neither the summary nor `whats_wrong` showed them.
+- `edge_health` `native-waf-excludes` warned on a node that never had an exclude ("never had the same list").
 - **Site cache: a trial and "Would gain most" no longer count the server's own requests as visitors.** A plugin that preloads its cache, such as WP Rocket, asks for every
   page of its site from the server itself: one site's trial said 2 % instead of about 23 %, and such sites stood too high on the list. The addresses of
   `IGNORE_IPS` / `IGNORE_NETS` are left out too, as the edge never gives them a copy. A trial that runs is put right by itself at the upgrade, the list within a day; only a site

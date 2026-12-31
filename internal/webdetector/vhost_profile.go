@@ -25,7 +25,7 @@ import (
 //     lockdown);
 //   - challenge:          vhostChallengeStatus, the /challenge/vhost/status body;
 //   - waf_excludes:       excludeStore.WAFEntriesForHost: what the in-path WAF
-//     (cfm_waf_excl.lua skip_for, which honours scope_hosts) and
+//     (cfm-edge's excludes.rs, which honours scope_hosts) and
 //     MatchWAFRules apply on the host;
 //   - challenge_excludes: excludeStore.ChallengeEntriesForHost (MatchChallenge /
 //     MatchChallengePath);

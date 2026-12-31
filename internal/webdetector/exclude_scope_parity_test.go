@@ -61,7 +61,7 @@ func scopeSetOf(hosts []string) map[string]struct{} {
 }
 
 // TestWAFExcludeScope_EdgeParity runs the fixture the in-path WAF runs too
-// (scripts/tests/cfm_waf_excl_scope_test.lua): an exclude's scope_hosts take
+// (cfm-edge's modules/cfm_waf/tests/excludes.rs): an exclude's scope_hosts take
 // exactly the hosts the edge applies it on. Before the edge read scope_hosts,
 // a path exclude narrowed to one vhost switched the WAF off on that path of
 // every vhost in-path while this matcher said "that vhost only".

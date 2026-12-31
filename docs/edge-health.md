@@ -782,20 +782,18 @@ was stopped while they waited); `failed` (could not be made: a bug); `away_at`, 
 
 ### U. What is excluded from the WAF (`native-waf-excludes`)
 
-The daemon writes its WAF excludes for cfm-edge into a file, within a second of a change and every minute
-(cfm-edge `NATIVE-WAF-EXCLUDES.md`). Today the edge's Lua still decides, by the list it asks the bridge for, and
-compares cfm-edge's answer with its own on each request the WAF runs for (`cfm_waf_excluded.lua`).
+cfm-edge decides what is excluded for a request, by a file that the daemon writes within a second of a change and every minute
+(cfm-edge `NATIVE-WAF-EXCLUDES.md`). Where it has none, every rule runs on every site: a site whose WAF was switched off is protected, and may be refused.
 
-- `critical`: the daemon cannot read its own list (`webdetector_waf_excludes.json`: damaged, empty). Then what is excluded is not
-  known (the edge excludes nothing meanwhile), nothing is written over the file, and no new exclude is taken. Repair the file (a copy, or `[]` for none) and restart the daemon.
-- `warn`: the last change could not be saved (a full disk; tried again every 10 seconds, lost if the daemon ends first); the edge's config has no
-  `cfm_waf_excludes`; cfm-edge has no list, refuses the file, has not read it for 3 minutes, cannot read an entry, is behind a change for more than 10 seconds
-  or fell over on a question; the daemon has not written the file for 3 minutes, or left entries out of it (`file.left_out`; the daemon's log names them).
-- `warn`: the two differed within the last day. They are compared only while both have the same list (the daemon tells the Lua which content number its list
-  has in the file), so any difference is a real one; `kind=waf_excludes_differ` in the edge's error log says what each made of which request, one line per 5
-  minutes. Also: the comparison raised an error (`failed`), or the two never had the same list.
-- `ok` with counts: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`; `behind`: not compared, the Lua's list
-  was another one for some seconds, or the worker is new and has not read the file), or "nothing is compared yet". A cfm-edge that does not read them: `measured: false`.
+- `critical`: the daemon cannot read its own list (`webdetector_waf_excludes.json`: damaged, empty). cfm-edge goes on with the last one, nothing is written over
+  the file, and no new exclude is taken. Repair the file (a copy, or `[]` for none) and restart the daemon.
+- `critical`: cfm-edge has no list (the edge's config has no `cfm_waf_excludes`, the file is not there, an older cfm-edge), refuses the file, has not read it for
+  3 minutes or is behind a change for more than 10 seconds; or the daemon has not written it for 3 minutes. Then an exclude that was taken back goes on.
+- `warn`: the last change could not be saved (a full disk; tried again every 10 seconds, lost if the daemon ends first); entries that do not count (the daemon left
+  them out, `file.left_out`, its log names them, or this cfm-edge cannot read them); requests of the last hour for which cfm-edge did not say what is excluded
+  (`kind=waf_excludes_unknown` in the edge's error log, one line per 5 minutes).
+- `ok` with counts since the edge's start: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`).
+- After an upgrade, until the edge is reloaded, its older Lua still decides by the list it asks the bridge for; the lines about cfm-edge say so, and are `warn` then.
 
 ### V. The uploads for ClamAV (`native-uploads`)
 

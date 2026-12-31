@@ -74,7 +74,6 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
-| What is excluded from the WAF for a request (host, path, scope, client, expiry) | `cfm_waf_excl.lua`, its fetching in `cfm.lua` | cfm-edge `cfm_waf_excludes` (its `NATIVE-WAF-EXCLUDES.md`) | 2, compared (`cfm_waf_excluded.lua`) | 2026-12-31 |
 | What happens to a request: `cfm.lua`'s steps | `cfm.lua`, `cfm_decision.lua` and what they ask | cfm-edge `modules/ngx_cfm/src/flow.rs` (its `NATIVE-FLOW.md`) | step 1 of 8 is done (`0022`); step 2, the steps 0 to 0c of `cfm.lua`: compared (`cfm_flow front`, `edge_health` `native-flow`) | 2026-12-30 |
 | Handing an upload to ClamAV on a site whose visitors wait (inline mode) | `cfm_clamav.lua` | with `cfm.lua` | not begun; every other upload: `0019` | 2026-12-30 |
 
@@ -104,6 +103,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 | [`0020-throttle-counters`](0020-throttle-counters/README.md) | The counters behind rules that throttle: most of `cfm_rules.lua`, `cfm_ua_emergency.lua` whole, their part of `cfm_purge.lua` | cfm-edge `cfm_throttle on;` (`cfm_throttle_v1`, cfm-edge 1.31.11-20261230.013224) | 2026-12-30 |
 | [`0021-waf-verdict`](0021-waf-verdict/README.md) | What becomes of a request's WAF hits: `check()` of `cfm_waf.lua` with every rule's site, `cfm_waf_detectors.lua` and `cfm_waf_judge.lua` whole, two thirds of `cfm_waf_native_request.lua` | cfm-edge's judge (`modules/cfm_waf/src/judge.rs`, `cfm_waf_decide_v1`; engine 21, cfm-edge 1.31.11-20261230.172809) | 2026-12-30 |
 | [`0022-static-files`](0022-static-files/README.md) | A request for a static file: the edge ban, what is no read, whether it may come from the cache. `static_gate` of `cfm_edgeban.lua` and of `cfm_cache.lua`, and the access block of the two locations. With it a bypass of `cfm.lua` that nothing could switch on | cfm-edge `cfm_flow static @cfm_static_write;` (`modules/ngx_cfm/src/flow.rs`; the package of this change refuses a cfm-edge without it) | 2026-12-30 |
+| [`0023-waf-excludes`](0023-waf-excludes/README.md) | What is excluded from the WAF for a request: `cfm_waf_excl.lua` whole, asking the daemon for the list every 10 seconds in `cfm.lua`, and the comparison with cfm-edge | cfm-edge `cfm_waf_excludes` (`modules/cfm_waf/src/excludes.rs`, `cfm_waf_excluded_v1`; cfm-edge 1.31.11-20261230.232126) | 2026-12-31 |
 
 The other native readings so far (`h2fp`, `tls_rtt`, `tcpfp`) are new readings, not replacements, and their Lua
 counterparts still run.
