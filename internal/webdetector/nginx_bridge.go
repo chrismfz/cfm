@@ -179,6 +179,8 @@ type NginxBridge struct {
 	// (http3_overrides_store.go). edge_http3.go writes it to the file cfm-edge
 	// adds the Alt-Svc header by.
 	ListHTTP3Hosts func() []string
+	// HTTP3Known: nil, or why that list is not known; nil itself: it always is.
+	HTTP3Known func() error
 
 	// ListCachePolicy returns the per-vhost Site Cache policy feed: every vhost
 	// with an enabled tier, plus an opt-out row (no tier) for an all-off entry

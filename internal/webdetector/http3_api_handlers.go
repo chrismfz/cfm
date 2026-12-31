@@ -94,7 +94,7 @@ func (e *Engine) handleHTTP3Enable(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := vhostScopeFromContext(r.Context())
 	if ok := e.HTTP3OverrideAdd(host, scope); !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to enable HTTP/3 (invalid host or already enabled)"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to enable HTTP/3 (invalid host, already enabled, or not saved: the daemon's log says so)"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -118,7 +118,7 @@ func (e *Engine) handleHTTP3Disable(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := vhostScopeFromContext(r.Context())
 	if ok := e.HTTP3OverrideRemove(host, scope); !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to disable HTTP/3 (host not in opt-in list)"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to disable HTTP/3 (host not in opt-in list, or not saved: the daemon's log says so)"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

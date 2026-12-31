@@ -41,12 +41,16 @@ func nativeHTTP3Finding(ctx context.Context, engine string, now time.Time, sev *
 		return sev.add(check, "warn", "cfm-edge's list of sites with HTTP/3 did not start (state "+n.State+"): no site offers it", ev, edgeLog)
 	case n.Loaded == nil:
 		return sev.add(check, "warn", "cfm-edge has no list of sites with HTTP/3"+why+": no site offers it", ev, daemonLog)
-	case n.Trouble != nil:
-		return sev.add(check, "warn", "cfm-edge does not take the daemon's list of sites with HTTP/3"+why+"; it goes on with the last one", ev, edgeLog)
 	}
 	f, err := edgeHealthHTTP3File()
 	ev["file"] = f
 	switch {
+	case f.Trouble != "":
+		return sev.add(check, "warn", "the daemon's own list of sites with HTTP/3 cannot be read: "+f.Trouble+". cfm-edge goes on with the last one, and none is added or taken off", ev,
+			"repair /var/lib/cfm/webdetector_http3_overrides.json (a copy of it, or [] for none), then restart the daemon")
+	// (with the spare in use the trouble is that of the first file, and the list is good)
+	case n.Trouble != nil && (err != nil || f.Seq != n.Loaded.Seq):
+		return sev.add(check, "warn", "cfm-edge does not take the daemon's list of sites with HTTP/3"+why+"; it goes on with the last one", ev, edgeLog)
 	case err != nil:
 		return sev.add(check, "warn", "the daemon's list of sites with HTTP/3 is not usable: "+err.Error()+"; cfm-edge goes on with the last one", ev, daemonLog)
 	case f.Seq != n.Loaded.Seq && now.Unix()-f.Written > 10:

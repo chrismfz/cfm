@@ -821,7 +821,7 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
 `cfm webtop http3 enable <host>`: cfm-edge adds `Alt-Svc` for these hosts, by the list the daemon writes. Without it a visitor is on HTTP/2, so this is never critical.
 
 - `warn`: no site offers it though some may be on the list (an older cfm-edge, a config without `cfm_http3` or `cfm_alt_svc`, no list); or cfm-edge refuses the daemon's list, is
-  behind it, or cannot read some of its lines.
+  behind it, or cannot read some of its lines; or the daemon cannot read its own (`webdetector_http3_overrides.json`): then the edge goes on with the sites it has.
 - `ok`: how many sites offer it, `0` on most nodes.
 
 ## Output

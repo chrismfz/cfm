@@ -106,8 +106,8 @@ Supported vhost patterns:
   example.com                                 exact host
   *.cdn.example.com                           every host below it
 
-Anything else (` + "`?`, `[abc]`, `cdn.*.example.com`" + `, multiple '*') is
-rejected: cfm-edge would not match them.
+Anything else (` + "`?`, `[abc]`, `cdn.*.example.com`" + `, multiple '*', a URL, letters that
+are not ASCII: those are xn--…) is rejected: cfm-edge would not match it.
 
 A change takes effect within about two seconds, without a reload.
 

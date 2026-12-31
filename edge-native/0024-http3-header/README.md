@@ -30,9 +30,11 @@ questions (`edge_http3.asks`), and in doubt a visitor is on HTTP/2.
 **Kept:** the header and its value; an exact host, or every host below a `*.`; no list, no header; the challenge's pages and the edge's own have it too.
 
 **Changed:**
-- A change is in force within about two seconds, not a minute. The list is there from a worker's first request on, where each worker's first ones went without.
+- A change is in force within about two seconds, not a minute. A worker has the list from its first request on, where each worker's first ones went without (but for the seconds after the upgrade that brings this, until the daemon has written it).
 - The list stays over a restart of the edge while the daemon is away.
 - `edge_health` `native-http3` says when cfm-edge does not have the list; a line in the edge's log was all there was.
+- A list that the daemon cannot read is not an empty one: the edge goes on with the sites it has, and nothing is saved over the file.
+- What can be no site's name (a URL, letters that are not ASCII) is refused when it is added; it was taken, and never matched. A port is taken off.
 - `CFM_H3_REFRESH_SEC` in the environment (no node set it) means nothing any more.
 
 ## Rollback

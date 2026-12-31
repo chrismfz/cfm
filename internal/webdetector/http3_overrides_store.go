@@ -35,6 +35,7 @@ package webdetector
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -57,6 +58,9 @@ type http3OverrideStore struct {
 	mu      sync.RWMutex
 	path    string
 	entries map[string]http3OverrideEntry // key = host (already normalized)
+	// unread: the file is there and could not be read. Which sites have HTTP/3 is not known then: none is
+	// told to the edge (Known), and nothing is written over the file.
+	unread error
 }
 
 func newHTTP3OverrideStore(path string) *http3OverrideStore {
@@ -82,7 +86,14 @@ func newHTTP3OverrideStore(path string) *http3OverrideStore {
 func (s *http3OverrideStore) normalize(host string) (string, bool) {
 	h := strings.ToLower(strings.TrimSpace(host))
 	h = strings.TrimSuffix(h, ".")
-	if h == "" {
+	if name, port, ok := strings.Cut(h, ":"); ok { // a browser's Host may have one, a site has none
+		if strings.Trim(port, "0123456789") != "" {
+			return "", false
+		}
+		h = strings.TrimSuffix(name, ".")
+	}
+	// (a name that is not ASCII comes as xn--…)
+	if h == "" || strings.ContainsFunc(h, func(c rune) bool { return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789.-_*", c) }) {
 		return "", false
 	}
 	// Reject unsupported pattern classes. Exact (no glob chars) and
@@ -115,6 +126,10 @@ func (s *http3OverrideStore) Add(host string, scope map[string]struct{}) bool {
 	scopeHosts := scopeHostsForValue(h, scopeMapToHosts(scope))
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.unread != nil {
+		logging.Logf("[webdetector][http3] %q not added: %s cannot be read (%v); repair it (or [] for none) and restart the daemon", h, s.path, s.unread)
+		return false
+	}
 	if _, exists := s.entries[h]; exists {
 		return false
 	}
@@ -168,6 +183,13 @@ func (s *http3OverrideStore) List() []http3OverrideEntry {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
 	return out
+}
+
+// Known: the list is what the file says, or there is no file.
+func (s *http3OverrideStore) Known() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.unread
 }
 
 // Hosts returns just the host strings (exact + wildcard) for cheap export
@@ -239,18 +261,23 @@ func (s *http3OverrideStore) load() {
 		return
 	}
 	b, err := os.ReadFile(s.path)
-	if err != nil || len(b) == 0 {
+	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	var arr []http3OverrideEntry
-	if err := json.Unmarshal(b, &arr); err != nil {
-		return
+	if err == nil {
+		err = json.Unmarshal(b, &arr)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.unread = err; err != nil {
+		logging.Logf("[webdetector][http3] %s cannot be read: %v; the edge goes on with the sites it has, and none is added or taken off", s.path, err)
+		return
+	}
 	for _, e := range arr {
 		h, ok := s.normalize(e.Host)
 		if !ok {
+			logging.Logf("[webdetector][http3] %s: %q is no name of a site, and offers no HTTP/3", s.path, e.Host)
 			continue
 		}
 		if e.CreatedAt.IsZero() {
