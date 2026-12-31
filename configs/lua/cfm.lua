@@ -852,6 +852,8 @@ end
 --   waf_insp:hr=<hour_unix>|host=          empty host = global total
 --   waf_insp:last_flush                   ngx.now() of the last successful flush
 --   waf_insp:flush_lock                   one-worker mutex (TTL ~= flush window)
+local native_ok, native = pcall(require, "cfm_native")
+
 -- NATIVE: cfm-edge counts for both, its own requests and these, and tells the daemon (cfm_native.lua waf_seen; its NATIVE-FLOW.md step 5.4 e;
 -- modules/cfm_flow/src/seen.rs). Two counts of one hour would write over each other.
 local function waf_insp_incr(host)
@@ -1140,7 +1142,7 @@ local wx_ok, wx = pcall(require, "cfm_waf_excluded")
 -- "" is "no record" and "not known here" alike (no table, `cfm edge geo off` or
 -- `native off`): the daemon then looks it up. The Lua's own MaxMind lookup and
 -- its cache are in edge-native/0003-country-lookup.
-local native_ok, native = pcall(require, "cfm_native")
+-- (native_ok, native: required above waf_insp_incr, which needs them too)
 local function geo_country(ip_str)
   if not native_ok then return "" end
   local ok, cc = pcall(native.country, ip_str)
