@@ -153,4 +153,5 @@ var wafModes = map[int]wafMode{
 	10047: {what: "PPOM for WooCommerce: an uploaded file named by a path (CVE-2026-104801)", mode: "logonly"},
 	10048: {what: "WordPress's own REST batch route asked by nobody who is logged in (CVE-2026-63030)", mode: "logonly"},
 	10049: {what: "Advanced Popup Creator (PrestaShop): a field that goes into its SQL as it is, with more in it than the module's own script sends (CVE-2023-27032)", mode: "block", hold: true},
+	10050: {what: "One Page Checkout of KnowBand (supercheckout, PrestaShop): the name of a checkout field that ends the SQL string it goes into (CVE-2023-44024)", mode: "block", hold: true},
 }
