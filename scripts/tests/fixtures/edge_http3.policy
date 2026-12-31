@@ -1,0 +1,9 @@
+CFMHTTP31 7 1700000000 a2126aa8713e6be07510f4d84c9314b7421d281f70762c71984f269f4947a003
+h *.cdn.example.com
+h *.gr.example
+h 10.0.0.1
+h a-b.example
+h shop.gr
+h www.shop.gr
+h xn--shop-9ta.gr
+end 7

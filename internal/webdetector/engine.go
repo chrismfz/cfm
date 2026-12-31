@@ -1001,6 +1001,7 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge.ListClamScanOverrides = e.ClamOverrideList
 	e.nginxBridge.ListClamModeOverrides = e.ClamModeOverrideList
 	e.nginxBridge.ListHTTP3Hosts = e.HTTP3OverrideHosts
+	e.nginxBridge.HTTP3Known = e.HTTP3OverridesKnown
 	e.nginxBridge.ListCachePolicy = e.SiteCachePolicyFeed
 	e.nginxBridge.RuleDecision = e.TrafficRuleSimulate
 	e.nginxBridge.RuleNeedsVerifiedBot = e.trafficRules.NeedsVerifiedBotFor
@@ -5400,14 +5401,21 @@ func (e *Engine) HTTP3OverrideList() []http3OverrideEntry {
 	return e.http3Overrides.List()
 }
 
-// HTTP3OverrideHosts returns just the host strings, sorted. Used by the
-// /nginx/h3/config bridge endpoint so Lua workers can refresh their cache
-// without parsing entry metadata.
+// HTTP3OverrideHosts returns just the host strings, sorted: what the edge gets
+// (edge_http3.go).
 func (e *Engine) HTTP3OverrideHosts() []string {
 	if e == nil || e.http3Overrides == nil {
 		return nil
 	}
 	return e.http3Overrides.Hosts()
+}
+
+// HTTP3OverridesKnown: nil, or why the store could not be read.
+func (e *Engine) HTTP3OverridesKnown() error {
+	if e == nil || e.http3Overrides == nil {
+		return nil
+	}
+	return e.http3Overrides.Known()
 }
 
 func (e *Engine) HTTP3OverrideIsEnabled(host string) bool {

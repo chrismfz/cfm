@@ -28,15 +28,14 @@
 //     not gate reads — gating happens at the API layer via
 //     filterHTTP3ListForScope() + validateScopedHTTP3Write().
 //
-// Lua side reads the current opt-in set via the bridge endpoint
-// /nginx/h3/config (see nginx_bridge.go). A per-worker TTL cache in
-// configs/lua/cfm_h3_config.lua keeps the per-request cost at ~1µs.
-// Changes propagate within ~60s by default (CFM_H3_REFRESH_SEC).
+// cfm-edge reads the opt-in set from a file that edge_http3.go writes, and adds
+// the header itself. A change is in force within about two seconds.
 
 package webdetector
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -59,6 +58,9 @@ type http3OverrideStore struct {
 	mu      sync.RWMutex
 	path    string
 	entries map[string]http3OverrideEntry // key = host (already normalized)
+	// unread: the file is there and could not be read. Which sites have HTTP/3 is not known then: none is
+	// told to the edge (Known), and nothing is written over the file.
+	unread error
 }
 
 func newHTTP3OverrideStore(path string) *http3OverrideStore {
@@ -71,22 +73,27 @@ func newHTTP3OverrideStore(path string) *http3OverrideStore {
 }
 
 // normalize lowercases the host, strips trailing dot, rejects empties,
-// and rejects glob patterns the Lua data path cannot match.
+// and rejects glob patterns cfm-edge does not match.
 //
 // Supported patterns: exact hosts (e.g. `example.com`) and `*.suffix`
 // wildcards (e.g. `*.cdn.example.com`). Anything else — `?`, `[abc]`,
 // mid-pattern `*` like `cdn.*.example.com` — is rejected here so the
-// store can never hold a pattern that the Lua glob_match in
-// cfm_h3_config.lua would silently skip. This guarantees UI / API /
-// CLI / Lua all agree on which hosts get Alt-Svc.
+// store can never hold a pattern that cfm-edge would leave out. This
+// guarantees UI / API / CLI / edge all agree on which hosts get Alt-Svc.
 //
-// Keep these rules in step with is_supported_pattern() in
-// configs/lua/cfm_h3_config.lua. If you lift the restriction (e.g. by
-// adopting cfm.lua's glob_to_lua_pattern), update both ends together.
+// Keep these rules in step with cfm-edge's modules/cfm_cache/src/hosts.rs:
+// both run edge_http3.policy and edge_http3.asks (scripts/tests/fixtures).
 func (s *http3OverrideStore) normalize(host string) (string, bool) {
 	h := strings.ToLower(strings.TrimSpace(host))
 	h = strings.TrimSuffix(h, ".")
-	if h == "" {
+	if name, port, ok := strings.Cut(h, ":"); ok { // a browser's Host may have one, a site has none
+		if strings.Trim(port, "0123456789") != "" {
+			return "", false
+		}
+		h = strings.TrimSuffix(name, ".")
+	}
+	// (a name that is not ASCII comes as xn--…)
+	if h == "" || strings.ContainsFunc(h, func(c rune) bool { return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789.-_*", c) }) {
 		return "", false
 	}
 	// Reject unsupported pattern classes. Exact (no glob chars) and
@@ -119,6 +126,10 @@ func (s *http3OverrideStore) Add(host string, scope map[string]struct{}) bool {
 	scopeHosts := scopeHostsForValue(h, scopeMapToHosts(scope))
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.unread != nil {
+		logging.Logf("[webdetector][http3] %q not added: %s cannot be read (%v); repair it (or [] for none) and restart the daemon", h, s.path, s.unread)
+		return false
+	}
 	if _, exists := s.entries[h]; exists {
 		return false
 	}
@@ -174,8 +185,15 @@ func (s *http3OverrideStore) List() []http3OverrideEntry {
 	return out
 }
 
+// Known: the list is what the file says, or there is no file.
+func (s *http3OverrideStore) Known() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.unread
+}
+
 // Hosts returns just the host strings (exact + wildcard) for cheap export
-// to the Lua bridge. Sorted for stable JSON output.
+// to the edge. Sorted, so the same list is the same file.
 func (s *http3OverrideStore) Hosts() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -189,8 +207,7 @@ func (s *http3OverrideStore) Hosts() []string {
 
 // IsEnabled reports whether HTTP/3 should be advertised for this host.
 // Matches exact entries first, then wildcard entries via filepath.Match.
-// Used only by Go-side callers (Lua does its own lookup against the
-// cached config file).
+// Used only by Go-side callers (cfm-edge looks into its own copy).
 func (s *http3OverrideStore) IsEnabled(host string) bool {
 	matched, _, _ := s.MatchInfo(host)
 	return matched
@@ -208,9 +225,9 @@ func (s *http3OverrideStore) IsEnabled(host string) bool {
 // CRITICAL: this is the ONLY function the UI should use for deciding
 // "is this host opted in?". Earlier versions reused the exclude host matcher
 // (since removed), which expanded `cdn.example.com` into a suffix match against every
-// subdomain — the Lua data path never honored that, so the UI lied. The
+// subdomain — the edge never honored that, so the UI lied. The
 // matching rules here (exact + filepath.Match wildcards) MUST stay in
-// step with the Lua glob_match in cfm_h3_config.lua.
+// step with cfm-edge's (TestEdgeHTTP3Fixture).
 func (s *http3OverrideStore) MatchInfo(host string) (matched bool, pattern string, exact bool) {
 	h, ok := s.normalize(host)
 	if !ok {
@@ -232,8 +249,7 @@ func (s *http3OverrideStore) MatchInfo(host string) (matched bool, pattern strin
 	return false, "", false
 }
 
-// HasAny is a fast "is any vhost opted in?" check the Lua side can use to
-// skip its lookup entirely when the list is empty.
+// HasAny: is any vhost opted in?
 func (s *http3OverrideStore) HasAny() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -245,18 +261,23 @@ func (s *http3OverrideStore) load() {
 		return
 	}
 	b, err := os.ReadFile(s.path)
-	if err != nil || len(b) == 0 {
+	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	var arr []http3OverrideEntry
-	if err := json.Unmarshal(b, &arr); err != nil {
-		return
+	if err == nil {
+		err = json.Unmarshal(b, &arr)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.unread = err; err != nil {
+		logging.Logf("[webdetector][http3] %s cannot be read: %v; the edge goes on with the sites it has, and none is added or taken off", s.path, err)
+		return
+	}
 	for _, e := range arr {
 		h, ok := s.normalize(e.Host)
 		if !ok {
+			logging.Logf("[webdetector][http3] %s: %q is no name of a site, and offers no HTTP/3", s.path, e.Host)
 			continue
 		}
 		if e.CreatedAt.IsZero() {
