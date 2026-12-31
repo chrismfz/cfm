@@ -418,7 +418,8 @@ type Flow struct {
 	Middle       bool  `json:"middle"`
 	MiddleSame   int64 `json:"middle_same"`
 	MiddleDiffer int64 `json:"middle_differ"` // another end
-	MiddleFact   int64 `json:"middle_fact"`   // what cfm-edge found out itself (the cookie, an armed deny) is not what cfm.lua found
+	MiddleAt     int64 `json:"middle_at"`     // when there was last one of MiddleDiffer or MiddleShort
+	MiddleFact   int64 `json:"middle_fact"`   // what cfm-edge found out itself (the cookie, its being taken back, an armed deny) is not what cfm.lua found
 	MiddleShort  int64 `json:"middle_short"`  // it would have asked something that cfm.lua never learnt
 }
 

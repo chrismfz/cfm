@@ -818,7 +818,7 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
 - `ok` with counts: what cfm-edge did (`passed`, `bans`, `ua`, `fp`, `went_on`), what was compared (`same`), what it leaves to `cfm.lua` (`left`: a URL with
   `cfm_nc`, a crawler of a site with the page cache).
 - The rest of the way (cfm-edge's step 5.3) is compared for every host whose first steps are cfm-edge's: `middle_same`, and `middle_differ` / `middle_fact` / `middle_short`, where
-  cfm-edge would have sent the request elsewhere, found out something else itself, or would have asked something that `cfm.lua` never did. `warn` above one in a thousand;
+  cfm-edge would have sent the request elsewhere, found out something else itself, or would have asked something that `cfm.lua` never did. `warn` for any other end or question in the last hour, and for another fact above one in a thousand;
   `middle_differ` in the edge's error log has what was known and both ends.
 
 ### X. Asking this daemon (`native-ask`)

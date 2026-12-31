@@ -31,7 +31,10 @@ func TestNativeFlowFinding(t *testing.T) {
 		{name: "a difference", stats: is(`,"differ":2,"front_failed":1`), sev: "warn", text: "something else than cfm.lua with 2 requests"},
 		{name: "a failure", stats: is(`,"differ":0,"front_failed":1`), sev: "warn", text: "failed on 1 requests"},
 		{name: "the middle", stats: is(`,"middle":true,"middle_same":9000,"middle_fact":4`), sev: "ok", text: "9000 had the same end and 4 not"},
-		{name: "the middle differs", stats: is(`,"middle":true,"middle_same":4000,"middle_differ":3,"middle_fact":1,"middle_short":2`), sev: "warn", text: "sent 6 requests elsewhere than cfm.lua did (another end 3, another fact 1, another question 2)"},
+		{name: "the middle differs", stats: is(`,"middle":true,"middle_same":4000,"middle_differ":3,"middle_fact":1,"middle_short":2,"middle_at":1799999000`), sev: "warn", text: "sent 6 requests elsewhere than cfm.lua did (another end 3, another fact 1, another question 2)"},
+		{name: "one end in ten million", stats: is(`,"middle":true,"middle_same":10000000,"middle_differ":1,"middle_at":1799999000`), sev: "warn", text: "sent 1 requests elsewhere"},
+		{name: "another end yesterday", stats: is(`,"middle":true,"middle_same":4000,"middle_differ":3,"middle_at":1799900000`), sev: "ok", text: "4000 had the same end and 3 not"},
+		{name: "another fact too often", stats: is(`,"middle":true,"middle_same":4000,"middle_fact":5`), sev: "warn", text: "sent 5 requests elsewhere"},
 		{name: "a list it does not have", stats: is(`,"differ":0,"none":4,"none_at":1799999000`), sev: "warn", text: "was asked 4 times about bans"},
 		{name: "one it did not have yesterday", stats: is(`,"differ":0,"none":4,"none_at":1799900000`), sev: "ok", text: "15 requests"},
 	} {

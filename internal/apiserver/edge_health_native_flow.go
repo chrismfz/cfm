@@ -43,8 +43,8 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 	case f.None > 0 && now.Unix()-f.NoneAt < 3600:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge was asked %d times about bans, user agents' rules or a throttle it did not have, and let the request go on; ", f.None)+line, ev, "cfm edge tables; is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf?")
 	}
-	// (a list or a cookie that ends between the two looks at it is no matter)
-	if other >= 5 && other*1000 > other+f.MiddleSame {
+	// another end is one too many, however rare it is among all; a list or a cookie that ends between the two looks at it is no matter
+	if ends := f.MiddleDiffer + f.MiddleShort; ends > 0 && now.Unix()-f.MiddleAt < 3600 || f.MiddleFact >= 5 && f.MiddleFact*1000 > other+f.MiddleSame {
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have sent %d requests elsewhere than cfm.lua did (another end %d, another fact %d, another question %d); ", other, f.MiddleDiffer, f.MiddleFact, f.MiddleShort)+line, ev,
 			"\"middle_differ\" in the edge's error log has what was known and both ends; nobody is sent anywhere by it")
 	}
