@@ -64,7 +64,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 23
+const nativeEngineReleased = 25
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -85,7 +85,7 @@ var nativeVocab = map[string]map[string]int{
 		"raw_uri": 7, "method": 8, "content_type": 8, "request": 8,
 		"query": 9, "scan_query": 9, "scan_query_nodata": 9, "scan_query_plus": 9, "scan_args": 9, "scan_args_wide": 9,
 		"body": 10, "scan_args_all": 10, "scan_body": 10, "scan_all": 10, "scan_post": 10, "scan_marks": 10,
-		"sql_query": 10, "sql_query_ws": 10, "sql_post": 10, "sql_post_ws": 10,
+		"sql_query": 10, "sql_query_ws": 10, "sql_post": 10, "sql_post_ws": 10, "sql_fields": 25,
 		"cookie": 7, "args": 23, "args_get": 23, "args_post": 23, "cookies": 23},
 	"transform": {"php": 1, "lowercase": 1, "base64": 17, "lua_normalize": 2, "json_unescape_ascii": 2,
 		"json_doc_unescape_ascii": 5, "plus_to_space": 5,
@@ -129,7 +129,7 @@ var nativeRequestTargets = map[string]bool{
 	"uri": true, "header": true, "raw_uri": true, "method": true, "content_type": true, "request": true,
 	"query": true, "scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true,
 	"body": true, "scan_args_all": true, "scan_body": true, "scan_all": true, "scan_post": true, "scan_marks": true,
-	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true,
+	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true, "sql_fields": true,
 	"cookie": true, "args": true, "args_get": true, "args_post": true, "cookies": true}
 
 // nativeArgTargets: the arguments, or the cookies, one by one, as PHP decodes them (engine 23): each
@@ -168,7 +168,7 @@ func nativeArgNames(v json.RawMessage) error {
 var nativeTextTargets = map[string]bool{
 	"scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true,
 	"scan_args_all": true, "scan_body": true, "scan_all": true, "scan_post": true, "scan_marks": true,
-	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true}
+	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true, "sql_fields": true}
 
 // nativeRequestChecks: the checks that read the target `request` (all the headers, for
 // crlf the query and the body, for engine 11's to 14's the request as a whole), and nothing else
@@ -1614,7 +1614,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		"329", "333", "338", "440", "530", "10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009", "10010", "10011", "10013",
 		"10014", "10016", "10017", "10018", "10019", "10020", "10021", "10022", "10024", "10025", "10026", "10027", "10028", "10029", "10030", "10031",
 		"10033", "10034", "10036", "10037", "10038", "10039", "10040", "10041", "10042", "10043", "10044", "10045",
-		"105", "340", "341", "448", "449", "450", "451", "452", "453", "10046", "10047", "10048", "10049", "10050"}
+		"105", "340", "341", "448", "449", "450", "451", "452", "453", "454", "10046", "10047", "10048", "10049", "10050"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

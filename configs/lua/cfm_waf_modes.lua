@@ -88,6 +88,7 @@ return {
   [451] = { name = "rule_script_field", family = "WAF_SCRIPT_FIELD", mode = "logonly" },
   [452] = { name = "rule_guest_role", family = "WAF_GUEST_ROLE", mode = "logonly" },
   [453] = { name = "rule_guest_option", family = "WAF_GUEST_OPTION", mode = "logonly" },
+  [454] = { name = "rule_sqli_field", family = "WAF_SQLI_FIELD", mode = "logonly" },
   [501] = { name = "rule_auth_burst", family = "WAF_AUTH_BURST", mode = "challenge_v2" },
   [502] = { name = "rule_auth_wp_checks", family = "WAF_AUTH_BURST", mode = "challenge_v2" },
   [510] = { name = "rule_xmlrpc_multicall", family = "WAF_AUTH_BURST", mode = "block" },

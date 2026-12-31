@@ -20,7 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **A new WAF rule that only logs SQL injection in a single field of a request** (454; `docs/waf.md`, "SQL injection in one field, read alone"). It needs the cfm-edge that is released with this version; an older one leaves it out.
+
+### Changed
+- **A client who has solved a challenge is refused for a serious WAF hit also where a lighter one stands in front of it** (with the cfm-edge released with this version). In the logs of four nodes there were six such requests, none of a visitor from Greece or Cyprus.
 
 ## 2026.12.31
 

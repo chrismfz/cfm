@@ -360,6 +360,8 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// registration options sent. Logonly (2026-12-31).
 	{ID: 452, Name: "rule_guest_role", ReasonFamily: "WAF_GUEST_ROLE"},
 	{ID: 453, Name: "rule_guest_option", ReasonFamily: "WAF_GUEST_OPTION"},
+	// 454: 301, 309 and 319 on each field by itself. Logonly (2027-01-01).
+	{ID: 454, Name: "rule_sqli_field", ReasonFamily: "WAF_SQLI_FIELD"},
 
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},

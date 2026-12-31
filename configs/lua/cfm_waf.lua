@@ -375,6 +375,8 @@ local PUSH_KEY_KEEPS_TAG = {
   -- Rules 452 and 453, logonly: seven tags (whose role, and how it was sent) and three.
   WAF_GUEST_ROLE = true,
   WAF_GUEST_OPTION = true,
+  -- Rule 454, logonly: three tags (UNION, WORDS, BLIND).
+  WAF_SQLI_FIELD = true,
 }
 
 -- Families whose push window is longer than push_cooldown_sec. Rule 530's

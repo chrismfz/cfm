@@ -89,6 +89,7 @@ var wafModes = map[int]wafMode{
 	451:   {what: "A script of a shell, Python, Perl and their like as the value of a form's field or of a JSON body's, also in base64: a file manager that saves one", mode: "logonly"},
 	452:   {what: "WordPress: a visitor who is not logged in asks for the role of an administrator or of a shop's manager", mode: "logonly"},
 	453:   {what: "WordPress: a visitor who is not logged in sets capabilities, a user's level or who may register", mode: "logonly"},
+	454:   {what: "SQL injection in one field of a request, each read alone", mode: "logonly"},
 	501:   {what: "A password sent to a login: it counts, the tag says as what", mode: "challenge_v2"},
 	502:   {what: "WordPress's login asked for as no browser does (number 0: it only counts)", mode: "challenge_v2"},
 	510:   {what: "XML-RPC: many calls in one, or a method that cannot be seen (number 2: it says it is Jetpack)", mode: "block"},
