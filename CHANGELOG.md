@@ -21,6 +21,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **The panel ports' lines in the edge's error log stay one line each**, whatever a client sends, as the web's do.
+- A solved challenge on a panel port is `clearance_valid` in `X-CFM-Panel-Clearance` and in the log; it said `validator_error`.
 - **The crowd challenge (`CHALLENGE_CROWD_ARM`) no longer stands down after a restart.** It forgot who a site's visitors are, and left every crowd alone until
   five of them had come back: 15 minutes by day, up to 7 hours at night. It now keeps them in `/var/lib/cfm/crowd_files.json` (every 5 minutes and on stop),
   and the visitor in the middle of a visit too. The crowd itself is still read anew, for 15 minutes or more after each restart. The first restart into this version has no file yet.
