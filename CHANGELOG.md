@@ -33,6 +33,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A form that was sent into a challenge shows its visitor the site's answer.** The challenge page followed the redirect of a passed verify in the background: the form that waited was handed to the
   site there, its answer ("your message was sent", "the phone is missing") was thrown away, and the visitor got the page without it and could send it again. Where the site answered with a redirect
   to another domain, a bank's for instance, the background request failed. The browser goes there itself now, once. Every solved challenge also costs the site one page less.
+- **The web detector's bridge ends only when its file writers have.** The six that write cfm-edge's files (bans and denies, cache rules, WAF excludes, HTTP/3, the node's switches, the uploads' policy) were told to
+  stop, and nothing waited for them. Where a reload or a stop waits for the old bridge, the limit stays 6 seconds. The package's tests no longer fail now and then with a data race.
 
 ## 2026.12.31
 

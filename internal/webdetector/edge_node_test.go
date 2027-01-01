@@ -75,7 +75,7 @@ func TestEdgeNodeTheBridgeWritesIt(t *testing.T) {
 		t.Error("a switch that changed did not get there")
 	}
 	src, err := os.ReadFile("nginx_bridge.go")
-	if err != nil || !strings.Contains(string(src), "\n\tgo b.runEdgeNode(ctx)\n") {
+	if err != nil || !strings.Contains(string(src), "\n\tfiles.Go(func() { b.runEdgeNode(ctx) })\n") {
 		t.Error("the bridge does not start it")
 	}
 }

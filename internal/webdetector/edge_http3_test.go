@@ -205,7 +205,7 @@ func TestEdgeHTTP3Config(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), "\n\tgo b.runEdgeHTTP3(ctx)\n") {
+	if !strings.Contains(string(src), "\n\tfiles.Go(func() { b.runEdgeHTTP3(ctx) })\n") {
 		t.Error("the bridge does not start it")
 	}
 }

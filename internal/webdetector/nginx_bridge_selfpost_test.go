@@ -1,8 +1,6 @@
 package webdetector
 
 import (
-	"context"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -12,17 +10,9 @@ import (
 // second write landed after whatever came in between: a re-arm was cleared
 // again, a solve was undone. With the socket served, no request may arrive.
 func TestBridgeWritersDoNotCallTheirOwnSocket(t *testing.T) {
-	b := NewNginxBridge(filepath.Join(t.TempDir(), "b.sock"), "tok", time.Minute, time.Minute)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); _ = b.ServeDecisions(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
-	for deadline := time.Now().Add(5 * time.Second); servingBridge(b.SockPath()) != b; {
-		if time.Now().After(deadline) {
-			t.Fatal("bridge never served its socket")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	sock := shortSockPath(t)
+	b := NewNginxBridge(sock, "tok", time.Minute, time.Minute)
+	t.Cleanup(serveGeneration(t, b, sock))
 
 	const ip, host = "203.0.113.140", "selfpost.example"
 	b.ChallengeIPWithReason(ip, time.Minute, "CHALLENGE_ERR_RATIO")
