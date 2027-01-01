@@ -29,7 +29,9 @@ func fpMissing(missing, of, run int64) bool {
 const fpNoTuple = "no tls_fp: no policy on a fingerprint acts (a deny included), the group challenge and the solver-farm detector stop, and the group ask groups without it"
 
 // fpUnread: from this many connections, not one tuple read is not chance (a
-// worker holds back up to 15 of each count).
+// worker holds back up to 15 of each count). It is the Lua's count: where cfm-edge
+// takes a request's first steps itself (cfm_flow front), the policies go by its own
+// reading, and on a quiet node no Lua needs a tuple for hours.
 const fpUnread = 1000
 
 var reBridgeFPPolicyOff = regexp.MustCompile(`(?m)^\s*fp_policy\s*=\s*false\b`)
@@ -92,7 +94,7 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 		return sev.add(check, "warn", "TLS requests had no tls_fp in the last 24 h, so no fingerprint policy covered them: "+line, ev, "cfm_fp in the edge's error log")
 	case fpMissing(c.None, c.Seen+c.None, c.NoneRun) || fpMissing(c.PanelNone, c.Panel+c.PanelNone, c.PanelNoneRun) || fpMissing(c.QNone, c.QSeen+c.QNone, c.QNoneRun):
 		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
-	case tuples == 0 && total >= fpUnread && !fpPolicyOff():
+	case tuples == 0 && total >= fpUnread && !fpPolicyOff() && !(st.Native.Flow != nil && st.Native.Flow.Front && st.Native.Flow.WentOn > 0):
 		return sev.add(check, "unknown", "no request read its tls_fp, so the fingerprint policies may not run: "+line, ev, "cfm_tlsfp in the edge's error log")
 	case fpMissing(syn.None, syn.Seen+syn.None, syn.NoneRun):
 		return sev.add(check, "warn", "many connections come without the client's SYN ($cfm_syn), so os_lie and the group challenge's SYN reading do not see them: "+line, ev, "a cfm-edge from 1.31.11-20261227.231205 on; under a SYN flood the kernel keeps none")

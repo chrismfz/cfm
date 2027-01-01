@@ -40,6 +40,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Port 2222 is redirected to the edge only where DirectAdmin may be.** On a cPanel node without it nothing listens behind the port, and only strangers tried it. The daemon drops the redirect and its firewall accept at its start.
 
 ### Fixed
+- **`cfm edge check` no longer says UNKNOWN for `native-fp` on a node whose traffic needs little Lua.** It counted only the fingerprints that the Lua read; cfm-edge applies the fingerprint policies by its own reading. They ran all along.
 - **The DNAT failsafe hears of a broken `cfm.lua` again.** Since cfm-edge takes a request's first steps itself (`cfm-flow.conf` `on`), its health probe `/__ssl_debug` no longer went through `cfm.lua` and said 200 while
   every request that needs it was a 500: the sites would not have been handed to their own server. No node had a broken one.
 - **While the CFM daemon is down, cPanel's login opens instead of a 502**, and also while only the part of it that serves the challenge page is. On the panel ports a browser was sent to the challenge, whose page is the daemon's. The same where the edge cannot

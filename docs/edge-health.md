@@ -647,7 +647,8 @@ without, at each reading. Never behind a trusted proxy.
   reading do not see them.
 
 `unknown` when nothing counts them (the config has no `cfm_log`: check T; workers older than CFM's Lua),
-or when no request read a tuple in 1000 connections and `FP_POLICY` is on.
+or when no request read a tuple in 1000 connections, `FP_POLICY` is on and cfm-edge does not take the first steps
+itself (check `native-flow`; where it does, the policies go by its own reading, which `tuple` does not count).
 The counts start again with the edge. `measured: false` before a connection. To
 turn them all off: a file
 `/etc/cfm-edge/cfm-fp.conf` with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload
