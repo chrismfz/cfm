@@ -25,6 +25,16 @@ func TestPanelDNATScriptCoversCanonicalMappings(t *testing.T) {
 	}
 }
 
+// A cPanel node without DirectAdmin does not redirect its port.
+func TestPanelDNATScript_NoDirectAdmin(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(firewall.SetPanelRootsForTest(dir, filepath.Join(dir, "none")))
+	script := panelDNATScript(-101)
+	if got, want := strings.Count(script, " dnat to :"), len(firewall.PanelDNATMappings())-1; got != want || strings.Contains(script, "2222") {
+		t.Fatalf("%d mappings, want %d without 2222:\n%s", got, want, script)
+	}
+}
+
 // PanelDNATOff reports a failed delete (it used to drop it, so `cfm edge
 // panel off` returned 0 with the redirect still in place: rigel, 2026-11-23),
 // and an absent table is already off.

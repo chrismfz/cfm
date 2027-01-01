@@ -25,6 +25,7 @@ import (
 
 	"cfm/internal/edgeban"
 	"cfm/internal/edgenative"
+	"cfm/internal/firewall"
 )
 
 const (
@@ -69,6 +70,15 @@ var esCounts [esLines]atomic.Int64
 func isEdgeStatsAsk(rec *LogRec) bool {
 	path, _, _ := strings.Cut(rec.URI, "?")
 	return path == edgenative.LivePath && (rec.IP == "127.0.0.1" || rec.IP == "::1")
+}
+
+// isPanelFrontDoorAsk: nor its question to the panel ports (internal/dnat/panel_front_door.go): a dozen a minute.
+func isPanelFrontDoorAsk(rec *LogRec) bool {
+	if rec.IP != "127.0.0.1" || rec.Method != "GET" || !strings.HasPrefix(rec.UpstreamName, "cfm_panel_") || (rec.UA != firewall.PanelFrontDoorUA && rec.UA != firewall.PanelFrontDoorBrowserUA) {
+		return false
+	}
+	path, _, _ := strings.Cut(rec.URI, "?")
+	return path == "/" || path == challengePath
 }
 
 // edgeStatsLine counts one request, which ended at at.

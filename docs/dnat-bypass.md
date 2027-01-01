@@ -33,7 +33,7 @@ control; never for "skip the WAF for this customer".
 | Scope | File | nft table | Exempts from |
 |---|---|---|---|
 | Web | `/etc/cfm/cfm.dnat_bypass` | `inet cfm_redirect` | `cfm dnat on`: tcp/80 → `:9080`, tcp+udp/443 → `:9043` (default listener ports) |
-| Panel | `/etc/cfm/cfm.dnat_cpanel_bypass` | `inet cfm_panel_redirect` | `cfm dnat cpanel on`: 2082/2083/2086/2087/2095/2096/2222 → 12082-12222 |
+| Panel | `/etc/cfm/cfm.dnat_cpanel_bypass` | `inet cfm_panel_redirect` | `cfm dnat cpanel on`: 2082/2083/2086/2087/2095/2096 → 12082-12096, and 2222 → 12222 where DirectAdmin may be |
 
 The scopes are independent: an address in one file is still redirected by
 the other chain. List a peer in both when it uses both.
@@ -91,7 +91,7 @@ table inet cfm_panel_redirect {
         ip6 saddr 2001:db8::1 accept comment "cfm_dnat_bypass"
         tcp dport 2082 dnat to :12082
         ...
-        tcp dport 2222 dnat to :12222
+        tcp dport 2222 dnat to :12222      # not on a cPanel node without DirectAdmin
     }
 }
 ```

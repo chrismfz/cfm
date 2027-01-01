@@ -56,6 +56,9 @@ var errorLogCandidates = append(
 	"/var/log/nginx/error.log",
 )
 
+// panelLogCandidates: the edge's log of the panel ports alone.
+var panelLogCandidates = edgeengine.LogFileCandidates("access-panel.log")
+
 const (
 	DefaultTailLines = 300_000
 	MaxTailLines     = 2_000_000
@@ -485,6 +488,11 @@ func scanLog(ctx context.Context, candidates []string, source, kind string, tail
 // (e.g. edge_health's 421 fingerprint), not just keep the newest few.
 func ScanAccess(ctx context.Context, substrs []string, source string, tailLines int, fn func(line string)) (logFile string, scanned int, err error) {
 	return scanLog(ctx, accessLogCandidates, source, "access", tailLines, DefaultTailLines, MaxTailLines, substrs, fn)
+}
+
+// ScanPanelAccess is ScanAccess for the panel ports' log.
+func ScanPanelAccess(ctx context.Context, tailLines int, fn func(line string)) (logFile string, scanned int, err error) {
+	return scanLog(ctx, panelLogCandidates, "", "panel access", tailLines, DefaultTailLines, MaxTailLines, nil, fn)
 }
 
 // tailHasMoreThan reports whether file holds MORE than n lines, via a bounded

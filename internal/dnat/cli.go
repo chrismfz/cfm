@@ -1030,13 +1030,18 @@ func runPanelCLI(args []string, backend firewall.Backend) int {
 			}
 		}
 		fmt.Printf("Detected Imunify mappings: %s\n", strings.Join(detectedImunifyMappings(), ", "))
-		fmt.Println("Active panel mappings: 2082->12082, 2083->12083, 2086->12086, 2087->12087, 2095->12095, 2096->12096, 2222->12222")
+		active := firewall.ActivePanelDNATMappings()
+		pairs := make([]string, 0, len(active))
+		for _, m := range active {
+			pairs = append(pairs, fmt.Sprintf("%d->%d", m.From, m.To))
+		}
+		fmt.Println("Active panel mappings: " + strings.Join(pairs, ", "))
 		if on {
 			fmt.Println("Generated nft rules:")
 			fmt.Print(rules)
 		}
-		for _, tp := range panelTargetPorts {
-			fmt.Printf("Port %d listener=%s firewall=%s\n", tp, panelListenerState(tp), fw[tp])
+		for _, m := range active {
+			fmt.Printf("Port %d listener=%s firewall=%s\n", m.To, panelListenerState(m.To), fw[m.To])
 		}
 		if on && selected == "fallback" && len(detectedImunifyMappings()) > 0 {
 			fmt.Println("WARNING: fallback mode is not a complete panel exploit guard when Imunify already redirects panel ports.")

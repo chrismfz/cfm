@@ -19,6 +19,7 @@ local verdict, probe_gets, rpc_kinds, log_lines, clearance_valid
 -- "logonly" so the observe-only cases stay observe-only even though the SHIPPED
 -- default is "enforce"; enforce/off are exercised explicitly further down.
 local bridge_decision_mode
+local breaker_open, edge_open = false, false
 
 local function install_fakes()
   package.loaded["cjson.safe"] = { encode = function(_) return "{}" end, decode = function() return nil end }
@@ -30,6 +31,7 @@ local function install_fakes()
           probe_gets[#probe_gets + 1] = { ip = ip, host = host, uri = uri, scope = scope, scheme = scheme }
           return verdict
         end,
+        breaker_should_skip = function(_, kind) return breaker_open and kind == "decision" end,
         rpc = function(_, kind) rpc_kinds[#rpc_kinds + 1] = kind; return "", nil end,
       }
     end,
@@ -63,6 +65,8 @@ local function run(opts)
     bridge_decision_mode = opts.mode or "logonly"
   end
   probe_gets, rpc_kinds, log_lines = {}, {}, {}
+  breaker_open, edge_open = opts.breaker_open or false, opts.edge_open or false
+  package.loaded["cfm_ask"] = { open = function() return edge_open end }
 
   local actions = {}
   local ngx = {
@@ -83,7 +87,7 @@ local function run(opts)
       scheme = "https", args = "",
     },
     req = { get_method = function() return "GET" end, get_uri_args = function() return {} end, is_internal = function() return false end },
-    shared = { cfm_decisions = { get = function() return nil end, set = function() end, add = function() return true end, delete = function() end },
+    shared = { cfm_decisions = { get = function(_, k) return opts.page_gone and k == "panel_challenge_gone" and 1 or nil end, set = function() end, add = function() return true end, delete = function() end },
                cfm_stats = { get = function() return nil end, set = function() end } },
     now = function() return 1000 end, time = function() return 1000 end,
     log = function(_, ...)
@@ -243,6 +247,38 @@ do
   local _, last = run({ mode = "off", verdict = { ip_action = "block", vhost_action = "allow" }, clearance_valid = true })
   assert_true(#probe_gets == 0, "config off: probe never runs")
   assert_true(count(rpc_kinds, "ok_touch") == 0, "config off: no ok/touch (no bridge interaction)")
+end
+
+-- 5f) The daemon is away: its challenge page would be a 502, so a browser reaches cPanel's login.
+--     An answer that is an error is an answer: the daemon is there, and so is the challenge.
+do
+  local allow = { ip_action = "allow", vhost_action = "allow" }
+  local function with(err) return { ip_action = "allow", vhost_action = "allow", err = err } end
+  for _, err in ipairs({ "breaker_open", "bridge_token_missing", "connect: connection refused", "recv status: timeout", "recv status: closed", "send: broken pipe" }) do
+    local ngx, last = run({ mode = "enforce", verdict = with(err) })
+    assert_true(last == nil and ngx.var.cfm_upstream == "cfm_panel_origin" and ngx.var.cfm_pass == "https://127.0.0.1:2087",
+                "daemon away (" .. err .. "): the login, no challenge")
+    assert_true(table.concat(log_lines, "\n"):find("the daemon does not answer", 1, true) ~= nil, "daemon away: said")
+  end
+  for _, err in ipairs({ "http 500 body=x", "http 431 body=", "decode_failed" }) do
+    local _, last = run({ mode = "enforce", verdict = with(err) })
+    assert_true(last and last.action == "redirect", "an answer that is an error (" .. err .. "): the challenge stays")
+  end
+  for _, mode in ipairs({ "enforce", "off" }) do
+    for _, who in ipairs({ "breaker_open", "edge_open" }) do
+      local _, last = run({ mode = mode, verdict = allow, [who] = true })
+      assert_true(last == nil, "no fresh answer, and the daemon is left alone (" .. mode .. ", " .. who .. "): no challenge")
+    end
+    local _, last = run({ mode = mode, verdict = allow })
+    assert_true(last and last.action == "redirect", "the daemon is there (" .. mode .. "): the challenge")
+  end
+  -- its decisions come, its challenge page does not
+  for _, v in ipairs({ allow, with("http 500 body=x") }) do
+    local ngx, last = run({ mode = "enforce", verdict = v, page_gone = true })
+    assert_true(last == nil and ngx.var.cfm_upstream == "cfm_panel_origin", "nobody serves the page: no challenge")
+  end
+  local _, last = run({ mode = "enforce", verdict = { ip_action = "block", vhost_action = "allow" }, breaker_open = true })
+  assert_true(last and last.code == 403, "a block stays a block")
 end
 
 -- 6) Production kill-switch wiring: nginx/OpenResty workers only see an env var

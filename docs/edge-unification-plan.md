@@ -21,7 +21,7 @@ paths (edge Lua vs nft DNAT redirect) and two panel policies (`cfm.lua` vs
 | | What it is | Status |
 |---|---|---|
 | **Edge DNAT** (`cfm dnat on/off`) | Unconditional `:80/:443 → :9080/:9043`, how all web traffic enters the edge (cfm-edge) (`internal/dnat/status.go:11-12`). | Kept: it is edge mode's traffic feed. |
-| **Panel DNAT** (`cfm dnat cpanel on/off`) | `2082→12082 … 2222→12222` (`internal/firewall/panel_dnat.go:12`), putting cPanel/WHM/webmail/DA ports behind CFM's panel listeners (`configs/cfm-panel-listeners.conf.in`). | Kept. |
+| **Panel DNAT** (`cfm dnat cpanel on/off`) | `2082→12082 … 2096→12096`, and `2222→12222` where DirectAdmin may be (`internal/firewall/panel_dnat.go:12`), putting cPanel/WHM/webmail/DA ports behind CFM's panel listeners (`configs/cfm-panel-listeners.conf.in`). | Kept. |
 | **Challenge DNAT** (`challenge_v4/v6` sets, `challenge_guard` chain, the daemon's TLS listener on 9099) | Legacy per-IP enforcement: flagged IPs redirected to the daemon's own challenge listener. | **Retired.** |
 
 The per-IP challenge-DNAT is gone from both backends. All that remains is a
@@ -70,7 +70,9 @@ the only clearance model.
    challenged once, then rides its per-scope cookie
    (`configs/lua/cfm_panel.lua:1332-1438`). It is an edge bot shield kept for
    defence in depth, not a leftover. The bridge decision adds the per-IP
-   **block** tier on top. It does not replace the challenge.
+   **block** tier on top. It does not replace the challenge. While the daemon is
+   away, whose page the challenge is, a browser goes to the panel's login (2027-01-01;
+   `docs/panel-dnat.md`).
 5. **Panel WAF and panel bridge decision enforce the block tier only.**
    - **Challenge-tier hits:** never turned into a panel challenge. A solved
      clearance cookie clears neither the WAF match nor the bridge verdict, so
@@ -89,7 +91,8 @@ the only clearance model.
    cookies, never the request body, so upload, rsync and websocket streams are
    never buffered. It runs no POST-resume. The `is_panel_api_or_sso` paths
    (`/acctxfer*`, `/cgi/transfer`, `/cgi/live_tail_log`, the websocket and
-   JSON API paths) are hard-skipped before it
+   JSON API paths) are hard-skipped before it, and so is every page inside a
+   session (`/cpsess<digits>/…`, operator decision 2027-01-01)
    (`configs/lua/cfm_panel.lua:1223-1227, 1240-1265, 352-358`).
 7. **Panel enforcement is on by default, reversible per node.** The default is
    enforce because the fleet should get panel enforcement without editing

@@ -3,6 +3,9 @@
 -- Raw TCP/TLS tunnel for panel endpoints that don't follow standard HTTP
 -- request/response semantics.
 --
+-- NATIVE: all of this file moves into cfm-edge (`cfm_tunnel`, modules/cfm_tunnel there; its NATIVE-PANEL.md, P1). Stage: off. This
+-- file carries a port's transfers until /etc/cfm-edge/cfm-tunnel-<port>.conf is there (docs/panel-dnat.md, "Account transfers").
+--
 -- ──────────────────────────────────────────────────────────────────────
 -- WHY THIS FILE EXISTS
 -- ──────────────────────────────────────────────────────────────────────
