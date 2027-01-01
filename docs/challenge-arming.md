@@ -72,6 +72,8 @@ PASSES AN ARMED VHOST: bypass-list crawlers and CDNs, FCrDNS-verified good bots,
   a client holding a clearance cookie (60 min in the reference conf, sliding).
 DOES NOT PASS: the fleet whitelist, cfm.allow and every other nft allow; the ignore list; a traffic-rule allow.
 
+ONE CLIENT OF A VHOST, armed or not: a live farm group's member (G3) or a crowd's exact
+  browser (§4.5), pages only.
 ONE CLIENT (per-IP): malpath hit, rate / error / no-UA thresholds, 220 paths or 10 hosts
   in the 2-minute window, a busy /24; WAF challenge tiers and operator fp / geo policies.
   The nft allows and the fleet whitelist DO skip these.
@@ -557,6 +559,7 @@ address is in one of the seven networks:
 | What did the arm cost? | `action=arm_outcome` (or `detection_history type=challenge_vhost_arm_outcome node=all`): `challenged`, `solved`, `solve_share`, `rejected_unsolved`, `asked_clients`, `arm_farm`, `off_reason` |
 | Was a client let through by an exclude? | `action=exclude_lift` (once per host per minute); bridge stats `challenge_exclude_lifts` |
 | Was one client challenged per-IP? | `challenge_issued` lines / history rows with the rule name; `unsolved_hold` lines |
+| Was one client challenged on a vhost that is not armed? | `group_challenge=` (G3, §4) and `crowd_challenge=` (the crowd, §4.5) lines with its `ip`; the outcome's `src=` |
 | Who were the challenged requests? | edge access log `/var/log/cfm-edge/access.log`: `up=cfm_challenge` with `uri`, `method`, `ua` |
 
 The MCP `cfm_log_tail` grep is plain text: ask for one action at a time
@@ -1009,7 +1012,7 @@ input), because before the challenge the key knows only tls_fp, device,
 host and path. G1's read is the share of such clients per group, and G2's
 exit contract is set from it.
 
-### 4.5 The crowd challenge (built 2026-12-30, `CHALLENGE_CROWD_ARM`, default off)
+### 4.5 The crowd challenge (built 2026-12-30, `CHALLENGE_CROWD_ARM`, default on since 2027-01-01)
 
 `challenge_crowd_gate.go`. While `signal=distributed_vhost` (§5.3) reads a
 crowd, 30+ clients of one exact browser UA on one vhost, a page or two each,
@@ -1057,14 +1060,21 @@ products alike.
   each, is not met, and one address loading many files with the crowd's UA hides
   the crowd (the reading's bars are shares of requests). A visitor with the
   crowd's browser from a network the node does not know meets one challenge at the
-  first page. An iframe, or a script endpoint no list names, reads as a page.
+  first page. An iframe, or a script endpoint no list names, reads as a page,
+  and there the challenge is not one but a wall: a program with a browser's name cannot
+  run it, and in another site's iframe its cookies (SameSite=Lax) do not stick. The way
+  out is an Access-Control entry on the path (§2.2). Read 2027-01-01 on 8 nodes (journal):
+  no widget and no shop's own program among the 85 busiest one-path crowds.
   Real visitors with the crowd's browser count among its clients and networks, so
   faking a crowd in a visitor's browser takes outweighing them. One line on a clean
   ASN can stand it down on a vhost by asking pages from many addresses.
 - **Exit contract (the bar proposed):** 2 days on one node. People = strong-input
   solves whose only source is `crowd`, and GR/CY home ISP clients with a
   `crowd_challenge=` line and no solve: under 1 % of the outcomes, and the
-  `reached_req` of the node's crowds down.
+  `reached_req` of the node's crowds down. Read on qualityweb 2027-01-01
+  (journal): the people's half met, `reached_req` not down (the vhosts where it
+  stands down outweigh the rest). On all 8 nodes that evening, and default on
+  (operator): what the fleet read of 2027-01-03 finds is corrected in the code.
 
 ### 4.6 The honest risk
 
@@ -1359,7 +1369,7 @@ flow counts all of them the same way, per hour:
 
 - **A row** is a mechanism × `total` / `host` / `cc` / `asn` × a value.
   Mechanisms: `all` (each client once), the source families of `src=`
-  (`vhost`, `group`, `rule`, `form`, `waf`, `ip`, `fp`, `geo`, `list`),
+  (`vhost`, `group`, `crowd`, `rule`, `form`, `waf`, `ip`, `fp`, `geo`, `list`),
   `unsolicited`, `os_lie`, `ask`, `segment`. `family:id` is one member, with
   `total` and `host` rows only.
 - **It counts clients** (`ipkey.Client`), once per hour, vhost, mechanism and
@@ -1991,7 +2001,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | after the deploy | P4 built 2026-12-13, both switches off (`CHALLENGE_VHOST_HUMANS_LIFT`, `CHALLENGE_VHOST_BACKOFF`); a third, `CHALLENGE_VHOST_FARM_BACKOFF`, 2026-12-24. Arming them is the operator's; the goal is fewer people under arms so `UNIQIP_ON` can rise (~250+) once the farm readings carry it. After arming: `auto_off reason=humans` per label, `arm_held_humans` and the farms that came in during a rest, `hold_applied` on re-arms | operator |
 | ~~2026-12-22~~ | ~~D3 review of the traffic mix's `automation` class and the distributed tell (§5.3)~~ read 12-22 (journal). Proposed: `automation` stays a label (0.4 % of the browser class's origin time, some visitors in it); `distributed` feeds a would-challenge shadow keyed on the exact UA on one vhost (9,202 farm, 1 person among the flagged clients that met a challenge; 43 % of today's reached the site unchallenged). Both accepted (operator, 12-22); the shadow is built: `signal=distributed_vhost` |  |
 | ~~a week after its deploy (~2026-12-30)~~ | ~~`signal=distributed_vhost`: the first week's read (§5.3)~~ read 12-30 (journal): 41 GR/CY home persons of 2.77 M visits → the crowd challenge, §4.5 (operator, same day) | done |
-| 2 days after it is switched on on a node | **The crowd challenge** (`CHALLENGE_CROWD_ARM`, §4.5): its exit contract → the other nodes, a change, or off | operator |
+| 2027-01-03 | **The crowd challenge** (`CHALLENGE_CROWD_ARM`, §4.5; on all 8 nodes since 2027-01-01, default on): its exit contract on the fleet, and `no_visitors` after restarts with the kept memory → a change, or off | operator |
 | ~~3–4 days after its deploy~~ read 12-30 | `signal=url_crawl`: the first read (§5.3) → an emergency recipe in cfm-admin from the recorded patterns, then a path-scoped arm. AI crawlers on filters (ClaudeBot, Meta: bot UAs, left out here) are a separate decision | operator |
 | ~2026-12-15 (proposed) | UNIQUA `would_challenge` lines, a week at bar 12: people-like shapes (`mobile_only=1`, one carrier ASN), then the guards (crawler ASN, carrier NAT) and the enforce cost (~200 ms per tick at 20 000 addresses) before any `enforce` | operator |
 | ~~2026-12-18~~ | ~~P1 `contra`: the two-week read since 12-04~~ read 12-18 (journal): precise at the arm (1 people of 487), 25 % recall, 113 of 153 unarmed hosts below 150 unlabelled. Open: the operator's call on keeping it a reading, and whether to measure `contra` + a farm arm in the last 24 h as a shadow | operator |

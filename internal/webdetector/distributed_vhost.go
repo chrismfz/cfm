@@ -19,7 +19,7 @@ import (
 // docs/challenge-arming.md §5.3): which clients a challenge keyed on ONE
 // EXACT browser UA on ONE vhost would meet, decided while the population is
 // there. The crowd challenge acts on it (challenge_crowd_gate.go,
-// CHALLENGE_CROWD_ARM, default off), with exceptions of its own: this count and
+// CHALLENGE_CROWD_ARM, default on), with exceptions of its own: this count and
 // its lines stay the reading, whatever that switch says.
 //
 // Why: the hourly distributed tell (abuse_shadow_distributed.go) read 9,202

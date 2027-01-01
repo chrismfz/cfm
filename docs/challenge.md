@@ -1016,7 +1016,7 @@ The humanity suffix, in order:
 | `ua_impossible` | A self-contradicting UA (`uaplausible`) | solved |
 | `ms`, `solve_ms`, `diff` | Verify ms, client solve ms (`-` unknown), PoW difficulty | solved |
 | `cc`, `asn`, `asn_name`, `ptr` | Network identity, live mmdb and cached PTR; absent when unresolved | all (`verify_reject`: no `ptr`) |
-| `src` | Every source covering (ip, host) at verify: `waf:<id>`, `ip:<rule>`, `vhost:<reason>`, `rule:<id>`, `group:<id>` (the group challenge, G3), `fp`, `geo`, `list`; `-` = none | solved, reject, confirm, `would_v2`, rows |
+| `src` | Every source covering (ip, host) at verify: `waf:<id>`, `ip:<rule>`, `vhost:<reason>`, `rule:<id>`, `group:<id>` (the group challenge, G3), `crowd` (the crowd challenge), `fp`, `geo`, `list`; `-` = none | solved, reject, confirm, `would_v2`, rows |
 | `scope` | `web` or `panel:<port>` | same |
 | `ref` | Page reference (footer) | solved, reject, confirm, `verify_reject`, `trap`, `res_orphan` |
 | `ja4`, `ja4n`, `ua_stack`, `h2fp`, `tls_rtt`, `tcpfp` | Stack readings (§10) | solved, reject, confirm |
