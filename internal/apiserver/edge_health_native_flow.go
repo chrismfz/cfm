@@ -48,7 +48,16 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 		line += fmt.Sprintf("; it did %d hits of the WAF itself (told this daemon of %d, and not of %d whose client it had heard of lately)", f.HitDone, f.HitTold, f.HitQuiet)
 	}
 	if f.HitSame+f.HitDiffer > 0 {
-		line += fmt.Sprintf("; of cfm.lua's hits without a body it would have told and done the same with %d, and something else with %d", f.HitSame, f.HitDiffer)
+		line += fmt.Sprintf("; of cfm.lua's hits it would have told and done the same with %d, and something else with %d", f.HitSame, f.HitDiffer)
+	}
+	if f.BodyRead+f.BodyBack > 0 {
+		line += fmt.Sprintf("; it read %d bodies itself, kept %d forms for after the challenge and had %d of them back", f.BodyRead, f.BodyKept, f.BodyBack)
+	}
+	if f.ScanAsked > 0 {
+		line += fmt.Sprintf("; the visitors of %d uploads waited for ClamAV (%d refused, %d passed without an answer)", f.ScanAsked, f.ScanFound, f.ScanNone)
+	}
+	if f.BodySame+f.BodyDiffer > 0 {
+		line += fmt.Sprintf("; of cfm.lua's requests with a body it would have read and asked the same for %d, and something else for %d", f.BodySame, f.BodyDiffer)
 	}
 	switch {
 	case f.GetFailed > 0 && now.Unix()-f.GetFailedAt < 3600:
@@ -71,6 +80,14 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 	if f.HitDiffer > 0 && now.Unix()-f.HitDifferAt < 3600 {
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have told or done something else than cfm.lua with %d hits of the WAF; ", f.HitDiffer)+line, ev,
 			"\"hit_differ\" in the edge's error log names the fields that differ; turn no host to `all` in /etc/cfm-edge/cfm-middle.conf")
+	}
+	if f.BodyDiffer > 0 && now.Unix()-f.BodyDifferAt < 3600 {
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have read or asked something else than cfm.lua for %d requests with a body; ", f.BodyDiffer)+line, ev,
+			"\"body_differ\" in the edge's error log names what differs; turn no host to `whole` in /etc/cfm-edge/cfm-middle.conf")
+	}
+	if f.ScanNone > 10 && f.ScanNone*10 > f.ScanAsked && now.Unix()-f.ScanNoneAt < 3600 {
+		return sev.add(check, "warn", fmt.Sprintf("%d of %d uploads whose visitor waited for ClamAV passed without an answer; ", f.ScanNone, f.ScanAsked)+line, ev,
+			"\"inline: no verdict\" in the edge's error log; fleet_clam_status, and CLAM_INLINE_TIMEOUT")
 	}
 	if f.HitUntold > 10 && now.Unix()-f.HitUntoldAt < 3600 {
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge could not tell this daemon of %d hits of the WAF that it did itself: no record, no ban; ", f.HitUntold)+line, ev,

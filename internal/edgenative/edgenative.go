@@ -440,6 +440,20 @@ type Flow struct {
 	HitDifferAt int64 `json:"hit_differ_at"`
 	HitLost     int64 `json:"hit_lost"` // windows given up before their end, for want of room: that client is told of once more
 
+	// Requests with a body (step 5.6), done by cfm-edge where the host is `whole`: whose body it read; POSTs that it kept for after the challenge, and that came back. Those that
+	// cfm.lua did, next to what cfm-edge would have read, asked its WAF engine and handed over for a scan: the same, or something else. And the uploads whose visitor waited for
+	// ClamAV: all, those refused, and those that passed without an answer.
+	BodyRead     int64 `json:"body_read"`
+	BodyKept     int64 `json:"body_kept"`
+	BodyBack     int64 `json:"body_back"`
+	BodySame     int64 `json:"body_same"`
+	BodyDiffer   int64 `json:"body_differ"`
+	BodyDifferAt int64 `json:"body_differ_at"`
+	ScanAsked    int64 `json:"scan_asked"`
+	ScanFound    int64 `json:"scan_found"`
+	ScanNone     int64 `json:"scan_none"`
+	ScanNoneAt   int64 `json:"scan_none_at"`
+
 	Lacked   int64 `json:"lacked"` // left to cfm.lua because cfm-edge did not have something, and when last
 	LackedAt int64 `json:"lacked_at"`
 	// Why the others there were cfm.lua's: what they are, and what cfm-edge does not have.

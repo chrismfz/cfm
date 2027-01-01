@@ -25,6 +25,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the request goes. `edge_health` `native-flow` counts them (`hit_same`, `hit_differ`) and warns of any that differs. Nothing changes for a visitor. Afterwards a site, or all, can have them done by cfm-edge with `all` instead of `on` in
   `/etc/cfm-edge/cfm-middle.conf`, only where that cfm-edge runs.
 
+- **Requests with a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.6): whether the body is read, all that the WAF is asked, what an upload is handed to
+  ClamAV as, and the hits of the WAF on them. `edge_health` `native-flow` counts them (`body_same`, `body_differ`) and warns of any that differs. Nothing changes for a visitor. Afterwards a site, or all, can have forms, logins and uploads done by cfm-edge with
+  `whole` in `/etc/cfm-edge/cfm-middle.conf`, only where that cfm-edge runs, and with `on` in `cfm-post.conf`.
+
 ### Changed
 - **How often this daemon is told of one client's WAF hits is counted by cfm-edge** (the next one), for its own requests and the Lua's together; an older cfm-edge leaves it to the Lua as before. An unblock still ends it, of an IPv6 address now for its whole /64, and
   `cfm unblock` names it as "a WAF hit lately" instead of a number of keys. The dashboard's card "WAF push cooldowns" counts clients, not keys.

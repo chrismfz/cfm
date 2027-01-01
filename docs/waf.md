@@ -3135,6 +3135,9 @@ Key invariants:
 
 ### Which request bodies the WAF reads (`cfm.lua` `waf_should_read_body`)
 
+NATIVE: where a host is `whole` in `/etc/cfm-edge/cfm-middle.conf`, cfm-edge reads them by the same rules (its `NATIVE-FLOW.md`, step 5.6; `modules/cfm_flow/src/body.rs`, tested against
+this Lua's own answers). Elsewhere `cfm.lua` decides, and `edge_health` `native-flow` counts whether cfm-edge would have read and asked the same (`body_same`, `body_differ`).
+
 - **POST to an allowlisted path** (`.php`, `/wp-admin/`, `/wp-json/`, `/?wc-ajax=`, … — the list in
   `waf_should_read_body`): always read.
 - **Any other POST/PUT/PATCH:** read when the Content-Type is inspectable (form, JSON, XML,

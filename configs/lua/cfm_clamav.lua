@@ -3,7 +3,8 @@
 --
 -- cfm-edge hands an upload over to the daemon itself (cfm_upload_v1, its modules/ngx_cfm/src/uploads.rs), under
 -- the daemon's policy file (internal/webdetector/edge_uploads.go), and nobody waits. The one way left here is the
--- wait of a site in inline mode (CLAM_SCAN_MODE, and its overrides), which moves with cfm.lua. What
+-- wait of a site in inline mode (CLAM_SCAN_MODE, and its overrides).
+-- NATIVE: cfm-edge asks the daemon itself, and its visitor waits there, where the host is `whole` in cfm-middle.conf (uploads.rs, get.rs; its NATIVE-FLOW.md, step 5.6). What
 -- this file did before: edge-native/0019-addresses-uploads.
 -- Results go to cfm.clam.log via the Go side.
 

@@ -426,6 +426,8 @@ local count_key = tables_ok and tables.count_key or function(addr) return addr e
 -- The body of any other method (DELETE, GET, …): WordPress's REST API and other frameworks read one whatever the
 -- method. Only cfm-edge's rule 448 is told of it, for the log. It is read under PUT's gate: a type the rules can read,
 -- and a length that was said and is within waf_body_read_max_cl. Nearly every GET has none, and ends at the first line.
+-- NATIVE: cfm-edge reads the same bodies where the host is `whole` in cfm-middle.conf (modules/cfm_flow/src/body.rs; its NATIVE-FLOW.md, step 5.6), and holds
+-- what it would have read and asked against this for the others (edge_health `native-flow`). Its tests/body_cfm.tsv is made anew after a change here.
 local function waf_should_read_other(method)
   local cl = tonumber(ngx.var.http_content_length or "")
   if not cl or cl <= 0 or method == "connect" then return false end
@@ -655,6 +657,7 @@ local function build_resume_token()
   }, "|"))
 end
 
+-- NATIVE: where the host is `whole` in cfm-middle.conf cfm-edge keeps it, sends its visitor to the challenge and puts it back without this (its step 5.6).
 local function store_post_resume(ip, host, uri, method)
   if not CFG.post_resume_enable or not SH then return nil, "disabled" end
   if lower(method or "") ~= "post" then return nil, "not_post" end
@@ -1739,7 +1742,7 @@ if waf_runs then
       local p_host = ngx.var.host or host
       local p_uri  = ngx.ctx.cfm_resumed_uri or ngx.var.request_uri or uri
       local p_meth = method
-      -- NATIVE: on a host that is `all` in cfm-middle.conf a hit on a request without a body does not get here: cfm-edge does all of this
+      -- NATIVE: on a host that is `all` in cfm-middle.conf a hit on a request without a body does not get here, and where it is `whole` none: cfm-edge does all of this
       -- (modules/ngx_cfm/src/hit.rs; its NATIVE-FLOW.md, step 5.5). Of the others it is told what was done, and counts whether it would have done the same
       -- (edge_health `native-flow`).
       local held = waf.hold and not ngx.ctx.cfm_resumed_post and waf.hold()
@@ -1915,8 +1918,13 @@ if waf_runs then
       local abh = waf_action == "logonly" and converted_from_challenge
         and waf.hits_auth_burst and waf.hits_auth_burst(waf_hits)
       if abh then note("x=b") end
-      local spared = abh and ngx.ctx.cfm_resumed_post and SH
-                      and SH:add("abrs|" .. count_key(ip), 1, waf.auth_window_sec and waf.auth_window_sec() or 20)
+      -- NATIVE: cfm-edge counts that one for both, its own requests (step 5.6) and these; an older one leaves it to the dict.
+      local spared = false
+      if abh and ngx.ctx.cfm_resumed_post then
+        local secs = waf.auth_window_sec and waf.auth_window_sec() or 20
+        if waf.spare then spared = waf.spare(count_key(ip), secs) else spared = nil end
+        if spared == nil then spared = SH and SH:add("abrs|" .. count_key(ip), 1, secs) end
+      end
       if abh and ngx.ctx.cfm_resumed_post then note(spared and "l=1" or "l=0") end
       if abh and not spared then
         reason, ttl, waf_rule_id = abh.reason, abh.ttl or ttl, abh.waf_rule_id

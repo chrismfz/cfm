@@ -793,6 +793,9 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
   `hit_differ` (`warn` for any in the last hour; `hit_differ in=…` in the edge's error log names the fields, never what they hold). `all` in `cfm-middle.conf` has cfm-edge do them: `hit_done`, `hit_told`, `hit_quiet`
   (the daemon had heard of that client lately; one window for cfm-edge and `cfm.lua`, which an unblock ends), and `hit_untold`, of those, what did not get there, a challenge's mark that had no answer in time among them: `warn` above ten, the last within an hour: no
   `cfm.waf.log` record, no ban, no mark for those. `get_failed` counts requests that a fault of cfm-edge's let pass; those that were already to be refused were refused all the same (`get_failed_refused`).
+- Requests with a body (step 5.6) are `cfm.lua`'s but where the host is `whole` in `cfm-middle.conf`. cfm-edge holds against `cfm.lua` whether the body would have been read, all that the WAF's engine is asked, and what an upload is
+  handed over as: `body_same`, `body_differ` (`warn` for any in the last hour; `body_differ in=…` in the edge's error log names what differs, never what it holds). With `whole`: `body_read`, `body_kept` and `body_back` (a challenged form that waited, and
+  came back), and for a site whose visitors wait for ClamAV `scan_asked`, `scan_found` (refused) and `scan_none`, which passed without an answer: `warn` above ten and one in ten, the last within an hour.
 
 ### X. Asking this daemon (`native-ask`)
 
