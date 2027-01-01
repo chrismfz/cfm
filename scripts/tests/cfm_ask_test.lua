@@ -85,9 +85,11 @@ ngx.var.cfm_ask_mode = "on"
 check(ask.tell("/nginx/observe", "{}") == false, "and tells nothing")
 check(ask.open() == false, "and leaves nobody alone")
 
--- ── the panel ports have none of it ─────────────────────────────────────────
+-- ── the panel ports ask nothing by it, only whether the daemon is left alone ─────────────────────────────────────────
 local f = assert(io.open("configs/lua/cfm_panel.lua")); local panel = f:read("*a"); f:close()
-check(not panel:find("cfm_ask", 1, true), "cfm_panel.lua asks through the Lua")
+local _, named = panel:gsub("ask%.%a+", "")
+local _, opens = panel:gsub("ask%.open", "")
+check(named == opens and not panel:find("edge%s*=%s*{"), "cfm_panel.lua asks through the Lua")
 
 if fails > 0 then os.exit(1) end
 print("cfm_ask_test: all checks passed")

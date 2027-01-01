@@ -77,7 +77,7 @@ func frontDoorPlain(port int) bool { return port == 2082 || port == 2086 || port
 
 type frontDoorAsk func(ctx context.Context, port int, ua, target string) (status int, location string, err error)
 
-var frontDoorClient = &http.Client{
+var frontDoorClient = &http.Client{ // clihttp-exception: asks the panel's own ports, not the daemon API
 	Timeout: frontDoorTimeout,
 	Transport: &http.Transport{
 		// #nosec G402: this node's own loopback, whose certificate names a site
