@@ -77,8 +77,8 @@ func panelFirewallState() map[int]string { return panelFirewallStateWithBackend(
 
 func panelFirewallStateWithBackend(backend firewall.Backend) map[int]string {
 	state := map[int]string{}
-	for _, p := range panelTargetPorts {
-		state[p] = "unknown"
+	for _, m := range firewall.ActivePanelDNATMappings() {
+		state[m.To] = "unknown"
 	}
 	if backend == nil {
 		return state

@@ -94,6 +94,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-flow":            "a request's first steps, where cfm-edge's answer is not cfm.lua's, or it failed",
 	"native-post":            "the POSTs that wait for a challenge to be solved: cfm-edge would put back something else than its Lua, or failed",
 	"native-ask":             "how the edge asks the daemon: cfm-edge would ask something else than its Lua, failed, or has no token",
+	"panel-front-door":       "cPanel, WHM or webmail does not answer through the edge, or the edge turns many visitors away there",
 	"native-cache":           "cfm-edge's own Site Cache rules are missing, old, or say something else than the Lua's",
 }
 

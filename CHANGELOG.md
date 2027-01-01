@@ -22,8 +22,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Added
 - **A new WAF rule that only logs SQL injection in a single field of a request** (454; `docs/waf.md`, "SQL injection in one field, read alone"). It needs the cfm-edge that is released with this version; an older one leaves it out.
+- **`cfm edge check` says whether cPanel answers through the edge** (`panel-front-door`). The daemon asks every panel port once a minute, as a program and as a browser, and cPanel directly where the
+  edge does not do; the check also watches what real visitors get there. It only reports: nothing is switched.
 
 ### Changed
+- **No WAF rule runs inside a cPanel / WHM / webmail session on the panel ports** (`/cpsess…/`). Opening `information_schema` in phpMyAdmin was a 403 of rule 301. cPanel itself lets nobody in there who is not logged in.
+- **Port 2222 is redirected to the edge only where DirectAdmin may be.** On a cPanel node without it nothing listens behind the port, and only strangers tried it. The daemon drops the redirect and its firewall accept at its start.
 - **The pages of a site with the Site Cache on no longer need the edge's Lua to be looked up**, where cfm-edge does a site's GETs itself (`/etc/cfm-edge/cfm-middle.conf`) and has the next version: same copies,
   same rules, same reasons in the log. cfm-edge also remembers which pages cannot be stored. An older cfm-edge leaves these sites to the Lua as before.
 - **A client who has solved a challenge is refused for a serious WAF hit also where a lighter one stands in front of it** (with the cfm-edge released with this version). In the logs of four nodes there were six such requests, none of a visitor from Greece or Cyprus.
@@ -32,6 +36,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   stay under "All", and the slow ones under "Need a look", with the most that each could save.
 
 ### Fixed
+- **While the CFM daemon is down, cPanel's login opens instead of a 502.** On the panel ports a browser was sent to the challenge, whose page is the daemon's. The same where the edge cannot read the daemon's secret:
+  there the challenge came back for ever. A blocked address stays blocked.
 - **A form that was sent into a challenge shows its visitor the site's answer.** The challenge page followed the redirect of a passed verify in the background: the form that waited was handed to the
   site there, its answer ("your message was sent", "the phone is missing") was thrown away, and the visitor got the page without it and could send it again. Where the site answered with a redirect
   to another domain, a bank's for instance, the background request failed. The browser goes there itself now, once. Every solved challenge also costs the site one page less.

@@ -1,0 +1,94 @@
+package dnat
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"cfm/internal/firewall"
+)
+
+// panelPortsBackend has a live panel redirect for `ports`.
+type panelPortsBackend struct {
+	firewall.Backend
+	ports     []int
+	statusErr error
+	ons       []int
+	accepts   int
+	onErr     error
+}
+
+func (b *panelPortsBackend) PanelDNATStatus() (bool, string, error) {
+	var s strings.Builder
+	s.WriteString("table inet cfm_panel_redirect {\n\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat - 1; policy accept;\n\t\tiif \"lo\" accept\n")
+	for _, p := range b.ports {
+		fmt.Fprintf(&s, "\t\ttcp dport %d dnat to :%d\n", p, p+10000)
+	}
+	s.WriteString("\t}\n}\n")
+	return true, s.String(), b.statusErr
+}
+
+func (b *panelPortsBackend) PanelDNATOn(priority int) error {
+	b.ons = append(b.ons, priority)
+	return b.onErr
+}
+
+func (b *panelPortsBackend) EnsurePanelDNATAccepts() ([]string, error) {
+	b.accepts++
+	return nil, nil
+}
+
+func TestRestoreOnStartup_ReappliesThePanelPorts(t *testing.T) {
+	dir := t.TempDir()
+	cpanel, da := filepath.Join(dir, "cpanel"), filepath.Join(dir, "directadmin")
+	if err := os.Mkdir(cpanel, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(firewall.SetPanelRootsForTest(cpanel, da))
+	orig := panelChallengeEnabledStatePath
+	panelChallengeEnabledStatePath = filepath.Join(dir, "intent")
+	t.Cleanup(func() { panelChallengeEnabledStatePath = orig })
+	if err := PersistIntent(ScopeCPanel, true); err != nil {
+		t.Fatal(err)
+	}
+
+	six := []int{2082, 2083, 2086, 2087, 2095, 2096}
+	seven := append(append([]int{}, six...), 2222)
+	for _, tc := range []struct {
+		name string
+		b    *panelPortsBackend
+		want int
+	}{
+		{"an older CFM's seven", &panelPortsBackend{ports: seven}, 1},
+		{"as they should be", &panelPortsBackend{ports: six}, 0},
+		{"nothing readable", &panelPortsBackend{}, 0},
+		{"the read fails", &panelPortsBackend{ports: seven, statusErr: fmt.Errorf("busy")}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.b.statusErr != nil {
+				reapplyPanelPortsIfChanged(tc.b) // (the restore itself would wait for the edge)
+			} else {
+				RestoreOnStartup(context.Background(), ScopeCPanel, tc.b)
+			}
+			if len(tc.b.ons) != tc.want || tc.b.accepts != tc.want {
+				t.Fatalf("installed %d times, accepts %d times, want %d", len(tc.b.ons), tc.b.accepts, tc.want)
+			}
+			if tc.want == 1 && tc.b.ons[0] != PanelStartupPriority() {
+				t.Fatalf("installed at priority %d, want the saved %d", tc.b.ons[0], PanelStartupPriority())
+			}
+		})
+	}
+
+	// DirectAdmin was installed meanwhile
+	if err := os.Mkdir(da, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := &panelPortsBackend{ports: six}
+	RestoreOnStartup(context.Background(), ScopeCPanel, b)
+	if len(b.ons) != 1 {
+		t.Fatal("DirectAdmin's port was not added")
+	}
+}

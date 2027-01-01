@@ -13,6 +13,9 @@ translated traffic.
 | cPanel / WHM / Webmail 2082-2096 | 12082-12096 |
 | DirectAdmin 2222 | 12222 |
 
+2222 is left out on a cPanel node without DirectAdmin (`/usr/local/cpanel` is there, `/usr/local/directadmin` is not): nothing listens behind it, and
+only strangers tried it. In doubt it stays. The daemon adds or drops it at its next start; `cfm dnat cpanel on` does at once.
+
 ## Commands
 
 ```
@@ -61,6 +64,21 @@ set, else -101); a saved -99 without a saved mode (an older cfm) is labelled
 nothing changed. `status`
 prints the saved mode as `Enabled with mode:` (the mode is not visible in the
 installed chain).
+
+## When CFM is what does not work
+
+Nobody is to be kept out of cPanel because of CFM (operator decision 2027-01-01; on the web's ports it is as it was):
+
+- **The daemon does not answer.** The challenge's page is the daemon's, so a browser that has not solved one goes to the panel's own login instead of a 502, with
+  a line in the edge's error log once a minute (`the daemon does not answer`). Known by the question at the front door that got no answer, or by either breaker being open; an answer that is an error
+  (`http 500`) is an answer, and the challenge stays. So does a block. While the daemon is away its own count of failed logins is too: cPHulk, where it is on, does not need it.
+- **The edge cannot read the daemon's secret.** No cookie could be good, so nobody is sent to the challenge.
+- **The edge refuses or fails on a panel port.** The daemon asks each port once a minute, as a program and as a browser (`internal/dnat/panel_front_door.go`), and cPanel directly where the edge does not do. It
+  only reports: `[dnat:cpanel] front door:` in `cfm.log` at three failures in a row, and `cfm edge check`
+  (`panel-front-door`), which also watches what real visitors get. Whether it may switch the panel DNAT off by itself is decided after two weeks of that.
+
+**Inside a session no WAF rule runs** (`/cpsess<digits>/…`; same decision): cpsrvd lets nobody in there who is not logged in (checked on 2083, 2087 and 2096 with no cookie and with a made-up one: its login page each time), and SQL in phpMyAdmin's
+addresses or PHP in the file editor is what people do there. A fingerprint's `deny` still holds.
 
 ## DirectAdmin
 

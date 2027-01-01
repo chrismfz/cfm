@@ -227,6 +227,19 @@ do
               "default (absent config mode) DENIES with 403")
 end
 
+-- 8c) Inside a session no rule runs; what only looks like one is checked as before.
+do
+  local hit = { action = "block", reason = "WAF_SQLI", rule_id = 301 }
+  for _, u in ipairs({ "/cpsess1234567890/3rdparty/phpMyAdmin/index.php", "/cpsess1/frontend/jupiter/filemanager/editit.html", "/cpsess1/" }) do
+    local ngx, last = run({ mode = "enforce", waf_hit = hit, uri = u })
+    assert_true(#checks == 0 and last == nil and ngx.var.cfm_upstream == "cfm_panel_origin", "in a session: " .. u)
+  end
+  for _, u in ipairs({ "/cpsess/x", "/cpsessabc/x", "/cpsess12x/y", "/cpsess1", "/x/cpsess1/y", "/CPSESS1/x" }) do
+    local _, last = run({ mode = "enforce", waf_hit = hit, uri = u })
+    assert_true(#checks == 1 and last and last.code == 403, "no session: " .. u)
+  end
+end
+
 -- 9) ENFORCE but a non-block hit (logonly/challenge tier) must NOT deny — only
 --    the high-confidence block tier acts.
 do

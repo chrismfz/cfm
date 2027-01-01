@@ -70,7 +70,9 @@ the only clearance model.
    challenged once, then rides its per-scope cookie
    (`configs/lua/cfm_panel.lua:1332-1438`). It is an edge bot shield kept for
    defence in depth, not a leftover. The bridge decision adds the per-IP
-   **block** tier on top. It does not replace the challenge.
+   **block** tier on top. It does not replace the challenge. While the daemon is
+   away, whose page the challenge is, a browser goes to the panel's login (2027-01-01;
+   `docs/panel-dnat.md`).
 5. **Panel WAF and panel bridge decision enforce the block tier only.**
    - **Challenge-tier hits:** never turned into a panel challenge. A solved
      clearance cookie clears neither the WAF match nor the bridge verdict, so
@@ -89,7 +91,8 @@ the only clearance model.
    cookies, never the request body, so upload, rsync and websocket streams are
    never buffered. It runs no POST-resume. The `is_panel_api_or_sso` paths
    (`/acctxfer*`, `/cgi/transfer`, `/cgi/live_tail_log`, the websocket and
-   JSON API paths) are hard-skipped before it
+   JSON API paths) are hard-skipped before it, and so is every page inside a
+   session (`/cpsess<digits>/…`, operator decision 2027-01-01)
    (`configs/lua/cfm_panel.lua:1223-1227, 1240-1265, 352-358`).
 7. **Panel enforcement is on by default, reversible per node.** The default is
    enforce because the fleet should get panel enforcement without editing
