@@ -123,3 +123,14 @@ test("unreadable settings: by either name, and slow besides", () => {
   const r = rowsOf({ vhosts: ["x.gr"], unloadable: ["www.x.gr"], gain, scoped: true }).get("x.gr");
   assert.deepEqual([r.frozen, r.act, /cannot read .* The site is slow too/.test(r.say)], [true, "open", true]);
 });
+
+test("a site below the bar: what it could save, without a verdict that the number denies", () => {
+  const say = (g, extra) => { const r = rowsOf({ gain: [{ host: "x.gr", bots: 0, avg_ms: 400, ...g }], ...extra }).get("x.gr"); return [r.say, r.look, r.worth]; };
+  assert.deepEqual(say({ people: 100000, people_could: 10000, saved_seconds: 5000 }), ["Could gain: at most 10 of 100 pages, 1.4 h a day", false, false]);
+  assert.deepEqual(say({ people: 0, people_could: 0, bots: 9000, saved_seconds: 5000 }), ["Could gain: at most 1.4 h a day, of bots", false, false]);
+  assert.deepEqual(say({ people: 50, people_could: 0, saved_seconds: 0 }), ["Pages would gain little", false, false]);
+  assert.deepEqual(say({ people: 300, people_could: 120, saved_seconds: 1200 }, { gainHours: 3 }), ["Could gain: at most 40 of 100 pages, 20 min in the 3 h counted so far", false, false]);
+  assert.deepEqual(say({ people: 500, people_could: 200, avg_ms: 4000, saved_seconds: 1800 }),
+    ["The site itself is slow: 4.0 s a page. A cache does not fix that. Pages would gain little: at most 30 min a day", true, false]);
+  assert.deepEqual(say({ people: 0, people_could: 0, saved_seconds: 0 }), ["Not tried yet", false, false]);
+});

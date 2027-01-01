@@ -75,7 +75,7 @@ const GOOD = "Works well";
 
 // overviewRows: every site known here, those with something to do first. history, gain: null while not loaded, which a
 // row must not tell as "no numbers".
-export function overviewRows({ entries = [], history = null, advice = null, gain = null, vhosts = [], unloadable = [], inScope = () => true, scoped = false } = {}, nowMs = Date.now()) {
+export function overviewRows({ entries = [], history = null, advice = null, gain = null, gainHours = 24, vhosts = [], unloadable = [], inScope = () => true, scoped = false } = {}, nowMs = Date.now()) {
   const byHost = (list) => new Map((list || []).filter((r) => r && r.host).map((r) => [canonHost(r.host), r]));
   const [e, h, a, g] = [byHost(entries), byHost(history), byHost(advice), byHost(gain)];
   const bare = (m, host) => m.get(host) || m.get(`www.${host}`);
@@ -84,12 +84,12 @@ export function overviewRows({ entries = [], history = null, advice = null, gain
     .filter((s) => e.has(s.host) || (!hostError(s.host) && !e.has(`www.${s.host}`))) // (x goes by the policy of www.x)
     .map((s) => overviewRow(s, {
       entry: e.get(s.host) || null, hist: h.get(s.host), advice: a.get(s.host), gain: g.get(s.host) || bare(g, s.host), scoped,
-      frozen: !e.has(s.host) && (frozen.has(s.host) || frozen.has(twinHost(s.host))), cover: e.has(s.host) ? null : e.get(coveringWildcard(s.host, entries)) || null, historyLoaded: Boolean(history), gainLoaded: Boolean(gain),
+      frozen: !e.has(s.host) && (frozen.has(s.host) || frozen.has(twinHost(s.host))), cover: e.has(s.host) ? null : e.get(coveringWildcard(s.host, entries)) || null, gainHours, historyLoaded: Boolean(history), gainLoaded: Boolean(gain),
     }, nowMs))
     .sort((x, y) => Number(y.look) - Number(x.look) || y.weight - x.weight || x.host.localeCompare(y.host));
 }
 
-function overviewRow(site, { entry, hist, advice, gain, scoped, cover, frozen, historyLoaded, gainLoaded }, nowMs) {
+function overviewRow(site, { entry, hist, advice, gain, scoped, cover, frozen, gainHours, historyLoaded, gainLoaded }, nowMs) {
   const micro = Boolean(entry && entry.micro && entry.micro.enabled);
   const files = Boolean(entry && entry.static && entry.static.enabled);
   const out = {
@@ -101,7 +101,7 @@ function overviewRow(site, { entry, hist, advice, gain, scoped, cover, frozen, h
   else if (frozen) Object.assign(out, { frozen, say: "This version cannot read its settings: nothing of it is stored" });
   else if (cover) Object.assign(out, { cover: cover.host, files: tierOn(cover, "static"), pages: tierOn(cover, "micro"), say: `By the settings of ${cover.host}` });
   else if (out.trial) trialRow(out, entry, gain, nowMs, gainLoaded);
-  else if (gain && !gain.trial) couldRow(out, gain, scoped);
+  else if (gain && !gain.trial) couldRow(out, gain, scoped, gainHours);
   else if (site.kind === "off") out.say = "Turned off: nothing of it is stored";
   else out.say = files ? "Files only" : gainLoaded ? "Not tried yet" : "";
   const p = hist && hist.pages;
@@ -110,7 +110,7 @@ function overviewRow(site, { entry, hist, advice, gain, scoped, cover, frozen, h
     // Next to a step of its own it is a remark: the step stays, with its reason.
     const own = out.look || out.worth || out.trial || out.frozen || out.cover;
     out.slow = `The site itself is slow: ${(ms / 1000).toFixed(1)} s a page. A cache does not fix that`;
-    Object.assign(out, own ? { say: `${out.say}${out.say.endsWith("?") ? "" : "."} The site is slow too: ${(ms / 1000).toFixed(1)} s a page` } : { look: true, tone: "bad", say: out.slow });
+    Object.assign(out, own ? { say: `${out.say}${out.say.endsWith("?") ? "" : "."} The site is slow too: ${(ms / 1000).toFixed(1)} s a page` } : { look: true, tone: "bad", say: micro || !gain ? out.slow : `${out.slow}. ${out.say}` });
   }
   if (!out.on && !out.cover && !out.frozen && !out.trial && !out.look && !out.worth && scoped && site.kind !== "off" && !out.wildcard) Object.assign(out, { act: "trial", button: "Try it for a day", main: true });
   return out;
@@ -164,13 +164,20 @@ function trialRow(out, entry, gain, nowMs, loaded) {
   else out.say = `${done ? "Tried" : "On trial, so far"}: ${t.copyPct} of 100 pages would have been a copy`;
 }
 
-function couldRow(out, gain, scoped) {
+// hours: how many there are numbers of. Fewer than a day's are not told as a day's.
+function couldRow(out, gain, scoped, hours) {
   const c = candidateView(gain);
   out.weight = c.people;
   out.worth = c.people >= WORTH.people && num(c.couldPct) >= WORTH.could && num(gain.saved_seconds) >= WORTH.seconds;
   out.tone = out.worth ? "info" : "off";
-  out.say = out.worth ? `Could gain: at most ${c.couldPct} of 100 pages, ${hoursText(gain.saved_seconds)} a day. A trial tells`
-    : `${out.files ? "Files only. " : ""}${c.people + c.bots ? `Pages would gain little: at most ${hoursText(gain.saved_seconds)} a day` : "Not tried yet"}`;
+  const time = hoursText(gain.saved_seconds);
+  const over = num(hours) >= 24 ? "a day" : `in the ${num(hours)} h counted so far`;
+  const most = `at most ${c.couldPct} of 100 pages, ${time} ${over}`;
+  if (!(c.people + c.bots)) out.say = "Not tried yet";
+  else if (out.worth) out.say = `Could gain: ${most}. A trial tells`;
+  else if (num(hours) < 24 || num(gain.saved_seconds) >= WORTH.seconds) out.say = c.people ? `Could gain: ${most}` : `Could gain: at most ${time} ${over}, of bots`;
+  else out.say = `Pages would gain little${num(gain.saved_seconds) >= 1 ? `: at most ${time} ${over}` : ""}`;
+  if (out.files) out.say = `Files only. ${out.say}`;
   if (out.worth || (scoped && !out.files)) Object.assign(out, { act: "trial", button: "Try it for a day", main: out.worth });
 }
 

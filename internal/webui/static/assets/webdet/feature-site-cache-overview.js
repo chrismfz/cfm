@@ -36,7 +36,7 @@ export const siteCacheOverviewMixin = {
     scTools() { return TOOLS.filter((t) => !t.admin || this.isAdmin); },
     scOverview() {
       return overviewRows({
-        entries: this.scEntries, history: this.scHistoryLoaded ? this.scHistory : null, advice: this.scAdvice, gain: this.scGainLoaded ? this.scGain : null,
+        entries: this.scEntries, history: this.scHistoryLoaded ? this.scHistory : null, advice: this.scAdvice, gain: this.scGainLoaded ? this.scGain : null, gainHours: this.scGainHours,
         vhosts: this.isScoped ? [...this.knownVhosts, ...this.allowedVhosts] : this.knownVhosts, unloadable: this.scUnloadable, inScope: (h) => this.scInScope(h), scoped: this.isScoped,
       });
     },
