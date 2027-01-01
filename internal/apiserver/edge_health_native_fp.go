@@ -32,16 +32,23 @@ const fpNoTuple = "no tls_fp: no policy on a fingerprint acts (a deny included),
 // worker holds back up to 15 of each count).
 const fpUnread = 1000
 
-// fpLuaShould: were there enough requests that cfm.lua had to read the tuple of? One that cfm-edge does to its end has
-// its fingerprint read by cfm-edge, and no Lua sees it. cfm_flow's own counts tell them apart: went_on are all that came
-// past the first steps, get_* those of them that cfm-edge ended itself; same, differ and left are cfm.lua's from the
-// start. Plain HTTP is among them and has no tuple, so this is enough only together with fpUnread connections. An edge
+// fpLuaShould: had cfm.lua enough requests that one of them must have read its tuple? One that cfm-edge does to its end has
+// its fingerprint read there, and no Lua sees it; one that nginx ends before (a client that left, a body too long) nobody reads.
+// What cfm.lua had cfm_flow counts: left_* of those past the first steps, or the comparison's; same, differ and left of those
+// whose first steps were cfm.lua's too. Where cfm-edge ends no request itself it left none either, and all that went on were
+// cfm.lua's. Plain HTTP is among them and has no tuple, so this is enough only together with fpUnread connections. An edge
 // without the first steps, or with every host's off, counts nothing: all were cfm.lua's.
 func fpLuaShould(f *edgenative.Flow) bool {
 	if f == nil || !f.Front {
 		return true
 	}
-	lua := max(0, f.WentOn-f.GetSite-f.GetChallenge-f.GetRefused-f.GetFailed) + f.Same + f.Differ + f.Left
+	left := f.LeftBody + f.LeftForm + f.LeftPages + f.LeftPanel + f.LeftTest + f.LeftRevoked + f.LeftDeny + f.LeftHit + f.LeftSwitches + f.LeftLists +
+		f.LeftToken + f.LeftSettings + f.LeftExcludes + f.LeftVerdict + f.LeftMemory + f.LeftHeaders + f.LeftPolicies + f.LeftNoPlace + f.LeftBusy
+	later := max(left, f.MiddleSame+f.MiddleDiffer+f.MiddleFact+f.MiddleShort)
+	if f.GetSite+f.GetChallenge+f.GetRefused+f.GetFailed+left == 0 {
+		later = f.WentOn
+	}
+	lua := later + f.Same + f.Differ + f.Left
 	return lua >= fpUnread || f.WentOn+f.Passed+f.Bans+f.UA+f.FP+lua == 0
 }
 

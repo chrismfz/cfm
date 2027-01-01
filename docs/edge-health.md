@@ -649,7 +649,7 @@ without, at each reading. Never behind a trusted proxy.
 `unknown` when nothing counts them (the config has no `cfm_log`: check T; workers older than CFM's Lua),
 or when no request read a tuple in 1000 connections and `FP_POLICY` is on, though
 `cfm.lua` had 1000 requests: one that cfm-edge does to its end has its fingerprint read there, and no
-Lua counts it (`cfm_flow`'s counts say whose the requests were, check W).
+Lua counts it (`cfm_flow`'s `left_*` say what `cfm.lua` had, check W).
 The counts start again with the edge. `measured: false` before a connection. To
 turn them all off: a file
 `/etc/cfm-edge/cfm-fp.conf` with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload
@@ -800,7 +800,7 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
 - Requests with a body (step 5.6) are `cfm.lua`'s but where the host is `whole` in `cfm-middle.conf`. cfm-edge holds against `cfm.lua` whether the body would have been read, all that the WAF's engine is asked, and what an upload is
   handed over as: `body_same`, `body_differ` (`warn` for any in the last hour; `body_differ in=…` in the edge's error log names what differs, never what it holds). With `whole`: `body_read`, `body_kept` and `body_back` (a challenged form that waited, and
   came back), and for a site whose visitors wait for ClamAV `scan_asked`, `scan_found` (refused) and `scan_none`, which passed without an answer: `warn` above ten and one in ten, the last within an hour. `warn` for any in the last hour of: `body_lost`, a challenged form that could not be kept, so that its visitor
-  has to fill it in again; `back_unread`, one that came back and passed without all that the WAF says of it (no verdict, or a rule that fell over); `unasked`, a request that passed without this daemon's word, for the edge had no connection. `left_no_place`: a form that `cfm.lua` has, for
+  has to fill it in again; `back_unread`, one that came back and passed without all that the WAF says of it (no verdict, or a rule that fell over); `unasked`, a request that passed without this daemon's word, for nginx itself had no connection or no memory (not for want of cfm-edge's own places, which it holds). `left_no_place`: a form that `cfm.lua` has, for
   cfm-edge could not have kept it.
 
 ### X. Asking this daemon (`native-ask`)

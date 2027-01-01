@@ -20,8 +20,8 @@ func TestNativeFlowFinding(t *testing.T) {
 		return `{"native":{"flow":{"static":true,"refused":1,"would_refuse":0,"writes":0,"front":true,"passed":3,"bans":5,"went_on":4,"ua":1,"fp":2,"left":0,"same":9` + more + `}}}`
 	}
 	for _, x := range []struct {
-		name, engine, stats, sev, text string
-		askErr                         error
+		name, engine, stats, sev, text, not string
+		askErr                              error
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
 		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
@@ -51,7 +51,9 @@ func TestNativeFlowFinding(t *testing.T) {
 			text: "it read 9 bodies itself, kept 4 forms for after the challenge and had 2 of them back; the visitors of 100 uploads waited for ClamAV (1 refused, 11 passed without an answer); of cfm.lua's requests with a body it would have read and asked the same for 130000, and something else for 1"},
 		{name: "a body that differs", stats: is(`,"middle":true,"body_same":130000,"body_differ":1,"body_differ_at":1799999000`), sev: "warn", text: "something else than cfm.lua for 1 requests with a body"},
 		{name: "scans without an answer", stats: is(`,"middle":true,"scan_asked":100,"scan_none":11,"scan_none_at":1799999000`), sev: "warn", text: "11 of 100 uploads whose visitor waited"},
-		{name: "a form lost", stats: is(`,"middle":true,"body_lost":1,"back_unread":2,"unasked":3,"gone_wrong_at":1799999000`), sev: "warn", text: "1 challenged forms could not be kept and are lost, 2 came back from a challenge and passed without all that the WAF has to say of them, and 3 requests"},
+		{name: "a form lost", stats: is(`,"middle":true,"body_lost":1,"gone_wrong_at":1799999000`), sev: "warn", text: "1 challenged forms could not be kept: their visitors had to fill them in again; since", not: "worker_connections"},
+		{name: "a form passed unread", stats: is(`,"middle":true,"back_unread":2,"gone_wrong_at":1799999000`), sev: "warn", text: "2 forms came back from their challenge and passed without all that the WAF has to say of them; since", not: "worker_connections"},
+		{name: "requests without the daemon's word", stats: is(`,"middle":true,"unasked":3,"gone_wrong_at":1799999000`), sev: "warn", text: "3 requests passed without this daemon's word, for nginx had no connection or no memory to ask for it; since", not: "whole"},
 		{name: "a form lost yesterday", stats: is(`,"middle":true,"body_lost":1,"gone_wrong_at":1799900000`), sev: "ok", text: "15 requests"},
 		{name: "a few scans without an answer", stats: is(`,"middle":true,"scan_asked":1000,"scan_none":11,"scan_none_at":1799999000`), sev: "ok", text: "15 requests"},
 		{name: "a list it does not have", stats: is(`,"differ":0,"none":4,"none_at":1799999000`), sev: "warn", text: "was asked 4 times about bans"},
@@ -69,6 +71,10 @@ func TestNativeFlowFinding(t *testing.T) {
 			x.engine = "cfm-edge"
 		}
 		f := nativeFlowFinding(context.Background(), x.engine, now, &severityTracker{})
+		all, _ := json.Marshal(f)
+		if x.not != "" && strings.Contains(string(all), x.not) {
+			t.Errorf("%s: %s has %q", x.name, all, x.not)
+		}
 		if f["severity"] != x.sev || !strings.Contains(f["summary"].(string), x.text) {
 			t.Errorf("%s: %v %v", x.name, f["severity"], f["summary"])
 		}
