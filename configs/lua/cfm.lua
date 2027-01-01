@@ -281,6 +281,7 @@ end
 -- If it fails to load, the F07 Content-Type branch fails closed (skips the read).
 local wutil_ok, wutil = pcall(require, "cfm_waf_util")
 local post_ok, post_native = pcall(require, "cfm_post") -- a challenged POST, kept by cfm-edge
+if post_ok and post_native.tell then pcall(post_native.tell, CFG) end
 
 local SH = ngx.shared.cfm_decisions
 -- Dedicated bounded dict for the post-clearance cadence shadow (B2). May be nil

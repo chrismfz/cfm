@@ -797,7 +797,9 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
   `cfm.waf.log` record, no ban, no mark for those. `get_failed` counts requests that a fault of cfm-edge's let pass; those that were already to be refused were refused all the same (`get_failed_refused`).
 - Requests with a body (step 5.6) are `cfm.lua`'s but where the host is `whole` in `cfm-middle.conf`. cfm-edge holds against `cfm.lua` whether the body would have been read, all that the WAF's engine is asked, and what an upload is
   handed over as: `body_same`, `body_differ` (`warn` for any in the last hour; `body_differ in=…` in the edge's error log names what differs, never what it holds). With `whole`: `body_read`, `body_kept` and `body_back` (a challenged form that waited, and
-  came back), and for a site whose visitors wait for ClamAV `scan_asked`, `scan_found` (refused) and `scan_none`, which passed without an answer: `warn` above ten and one in ten, the last within an hour.
+  came back), and for a site whose visitors wait for ClamAV `scan_asked`, `scan_found` (refused) and `scan_none`, which passed without an answer: `warn` above ten and one in ten, the last within an hour. `warn` for any in the last hour of: `body_lost`, a challenged form that could not be kept, so that its visitor
+  has to fill it in again; `back_unread`, one that came back and passed without all that the WAF says of it (no verdict, or a rule that fell over); `unasked`, a request that passed without this daemon's word, for the edge had no connection. `left_no_place`: a form that `cfm.lua` has, for
+  cfm-edge could not have kept it.
 
 ### X. Asking this daemon (`native-ask`)
 

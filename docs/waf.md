@@ -3157,11 +3157,8 @@ this Lua's own answers). Elsewhere `cfm.lua` decides, and `edge_health` `native-
   used on no node and was removed on 2026-12-29; the key, left in a file, does nothing.
 - **Any other method** (DELETE, GET, … since 2026-12-31): read as a PUT's, only with a Content-Length above 0. No rule is asked about it
   but 448 ("A body that no POST sent"). As with a POST, whoever announces a body and does not send it waits for it (`client_body_timeout`) before CFM answers.
-- A body the module cannot read (an HTTP/3 POST without Content-Length, and HTTP/2 on older
-  lua-nginx-module builds) is left unread and logged as `waf_body_unread` (one a minute per
-  IP); the request goes on through the other checks. Under `CFM_FAIL_OPEN=0` it gets a 500
-  when the old gate would have read it (an allowlisted path); a body read only because the
-  location buffers it stays unread, as before.
+- A body whose length nobody said (chunked, HTTP/2, HTTP/3) is read like any other since lua-nginx-module 0.10.32, HTTP/3's too, and by cfm-edge itself. An older module could not read one of HTTP/3: it went on
+  unread, with a `waf_body_unread` line (one a minute per IP); `cfm.lua` still has that way out, and under `CFM_FAIL_OPEN=0` the 500 for a body that the old gate would have read.
 
 ---
 

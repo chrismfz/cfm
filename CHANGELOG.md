@@ -33,6 +33,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Requests with a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.6): whether the body is read, all that the WAF is asked, what an upload is handed to
   ClamAV as, and the hits of the WAF on them. `edge_health` `native-flow` counts them (`body_same`, `body_differ`) and warns of any that differs. Nothing changes for a visitor. Afterwards a site, or all, can have forms, logins and uploads done by cfm-edge with
   `whole` in `/etc/cfm-edge/cfm-middle.conf`, only where that cfm-edge runs, and with `on` in `cfm-post.conf`.
+  cfm-edge hears from the Lua what `CFM_POST_RESUME_ENABLE`, `_MAX_LEN` and `_TTL_SEC` say (an hour at the most), and `edge_health` warns of a challenged form that is lost, of one that came back and passed unread, and of a request that passed
+  without this daemon's word.
 
 ### Changed
 - **What the daemon is told of a client's connection with a solved challenge is cfm-edge's own text now** (`$cfm_tls_stamp`; `edge-native/0026-tls-stamp`), on the web's ports and the panel's: the same fields, byte for byte.

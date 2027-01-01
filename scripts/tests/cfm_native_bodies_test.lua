@@ -13,6 +13,7 @@ local function check(cond, msg)
 end
 
 local told, order, says, asked
+local warned
 local function none() return 0 end
 local engine = setmetatable({
   cfm_waf_decide_v1 = none, cfm_waf_loaded_v1 = function() return 1 end, cfm_waf_v1 = function() return 25 end, cfm_waf_node_v1 = function() return 1 end,
@@ -68,6 +69,32 @@ for _, x in ipairs({ { true, true, 0 }, { false, false, 0 }, { nil, "dict", 1 },
   check(got == x[2] and adds == x[3], "cfm.lua: " .. tostring(x[1]) .. " gave " .. tostring(got) .. ", " .. adds)
 end
 check(f(true, waf, nil, { ctx = {} }, nil, "") == false and f(nil, waf, nil, { ctx = { cfm_resumed_post = true } }, nil, "") == false, "one that did not come back, or is none too many, is not counted")
+
+-- what the node sets for a challenged form (cfm_post_told_v1), told once in a worker
+local said
+local real = require("ffi")
+local function post(functions, cfg)
+  local C = setmetatable(functions, { __index = function(_, k) error("missing declaration for symbol '" .. k .. "'") end })
+  package.loaded.ffi = setmetatable({ C = C, cdef = function() end, new = real.new }, { __index = real })
+  package.loaded.cfm_post = nil
+  said, warned = {}, 0
+  ngx.log = function() warned = warned + 1 end
+  local m = require("cfm_post")
+  m.tell(cfg) m.tell(cfg)
+  package.loaded.ffi = real
+  return table.concat(said, "; ")
+end
+pcall(real.cdef, "typedef struct { const unsigned char *data; size_t len; } cfm_post_str_t;")
+local function all() return { cfm_post_keep_v1 = none, cfm_post_back_v1 = none, cfm_post_same_v1 = none, cfm_post_told_v1 = function(...) said[#said + 1] = table.concat({ ... }, " ") end } end
+local function set(on, longest, secs) return { post_resume_enable = on, post_resume_max_len = longest, post_resume_ttl_sec = secs } end
+for _, x in ipairs({ { set(true, 524288, 90), "1 524288 90", 0 }, { set(false, 65536, 30), "0 65536 30", 0 }, { set(true, 2000000, 7200), "1 2000000 3600", 1 }, { set(true, -1, 0), "1 0 1", 0 },
+  { set(true, nil, 90), "", 0 } }) do
+  local got = post(all(), x[1])
+  check(got == x[2] and warned == x[3], "the forms: " .. x[2] .. ", not " .. got .. " (" .. warned .. " warned)")
+end
+local older = all() older.cfm_post_told_v1 = nil
+check(post(older, set(true, 524288, 90)) == "", "an older cfm-edge: nothing is told, and nothing breaks")
+check(src:find("if post_ok and post_native.tell then pcall(post_native.tell, CFG) end", 1, true), "cfm.lua tells it")
 
 if fails > 0 then
   io.stderr:write("cfm_native_bodies tests: " .. fails .. " FAILED\n")

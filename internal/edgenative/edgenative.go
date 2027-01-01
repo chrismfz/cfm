@@ -453,6 +453,12 @@ type Flow struct {
 	ScanFound    int64 `json:"scan_found"`
 	ScanNone     int64 `json:"scan_none"`
 	ScanNoneAt   int64 `json:"scan_none_at"`
+	// What went wrong, and when last: a challenged form that could not be kept and is lost; one that came back and passed without all that the WAF says of it; a request
+	// that passed without the daemon's word, for it could not be asked.
+	BodyLost    int64 `json:"body_lost"`
+	BackUnread  int64 `json:"back_unread"`
+	Unasked     int64 `json:"unasked"`
+	GoneWrongAt int64 `json:"gone_wrong_at"`
 
 	Lacked   int64 `json:"lacked"` // left to cfm.lua because cfm-edge did not have something, and when last
 	LackedAt int64 `json:"lacked_at"`
@@ -474,6 +480,7 @@ type Flow struct {
 	LeftMemory   int64 `json:"left_no_memory"`
 	LeftHeaders  int64 `json:"left_headers"`  // more header lines than the WAF reads
 	LeftPolicies int64 `json:"left_policies"` // FP_POLICY = 0
+	LeftNoPlace  int64 `json:"left_no_place"` // a form that cfm-edge could not keep, should it meet a challenge
 	LeftBusy     int64 `json:"left_busy"`     // no connection was left for a question to the daemon or for what it is told of a hit, or too many challenges waited for it to hear
 
 	MiddleShort int64 `json:"middle_short"` // it would have asked something that cfm.lua never learnt

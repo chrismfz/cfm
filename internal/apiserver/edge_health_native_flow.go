@@ -85,6 +85,10 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have read or asked something else than cfm.lua for %d requests with a body; ", f.BodyDiffer)+line, ev,
 			"\"body_differ\" in the edge's error log names what differs; turn no host to `whole` in /etc/cfm-edge/cfm-middle.conf")
 	}
+	if wrong := f.BodyLost + f.BackUnread + f.Unasked; wrong > 0 && now.Unix()-f.GoneWrongAt < 3600 {
+		return sev.add(check, "warn", fmt.Sprintf("%d challenged forms could not be kept and are lost, %d came back from a challenge and passed without all that the WAF has to say of them, and %d requests passed without this daemon's word, which could not be asked; ",
+			f.BodyLost, f.BackUnread, f.Unasked)+line, ev, "\"said once a minute\" in the edge's error log; `on` instead of `whole` in /etc/cfm-edge/cfm-middle.conf gives them back to cfm.lua")
+	}
 	if f.ScanNone > 10 && f.ScanNone*10 > f.ScanAsked && now.Unix()-f.ScanNoneAt < 3600 {
 		return sev.add(check, "warn", fmt.Sprintf("%d of %d uploads whose visitor waited for ClamAV passed without an answer; ", f.ScanNone, f.ScanAsked)+line, ev,
 			"\"inline: no verdict\" in the edge's error log; fleet_clam_status, and CLAM_INLINE_TIMEOUT")
