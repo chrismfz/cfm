@@ -65,6 +65,7 @@ func TestPanelFrontDoorFinding(t *testing.T) {
 		{"a day to hold it against that is too short", well, join(served, many(30, 5, hour, "/cpsess1/x", "403", "cfm_panel_2083")), nil, "ok", ""},
 		{"an armed policy", well, join(calm, many(60, 5, hour, "/cpsess1/x", "403", "cfm_block_policy")), nil, "ok", "sessions: 0 of 60"},
 		{"the DNAT's state cannot be read", dnat.PanelFrontDoor{At: now, Ports: 6, Error: "nft: timeout"}, served, nil, "unknown", "nft: timeout"},
+		{"off, and then it cannot be read", dnat.PanelFrontDoor{Off: true, Error: "nft: timeout"}, served, nil, "unknown", "nft: timeout"},
 		{"it has not asked for long", dnat.PanelFrontDoor{At: now.Add(-time.Hour), Ports: 6}, served, nil, "unknown", "its last question is of"},
 		{"the log cannot be read", well, nil, errors.New("no log"), "unknown", "no log"},
 	} {

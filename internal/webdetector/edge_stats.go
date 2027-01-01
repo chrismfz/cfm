@@ -74,7 +74,7 @@ func isEdgeStatsAsk(rec *LogRec) bool {
 
 // isPanelFrontDoorAsk: nor its question to the panel ports (internal/dnat/panel_front_door.go): a dozen a minute.
 func isPanelFrontDoorAsk(rec *LogRec) bool {
-	if rec.IP != "127.0.0.1" || (rec.UA != firewall.PanelFrontDoorUA && rec.UA != firewall.PanelFrontDoorBrowserUA) {
+	if rec.IP != "127.0.0.1" || rec.Method != "GET" || !strings.HasPrefix(rec.UpstreamName, "cfm_panel_") || (rec.UA != firewall.PanelFrontDoorUA && rec.UA != firewall.PanelFrontDoorBrowserUA) {
 		return false
 	}
 	path, _, _ := strings.Cut(rec.URI, "?")

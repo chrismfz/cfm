@@ -5,7 +5,7 @@ package dnat
 // The panel fail-safe (cpanel_failsafe.go) asks whether the listener ports can be connected to and
 // whether the web edge is healthy. An edge that accepts every panel connection and refuses each, or
 // has a listener that answers 500, passes both, and nobody gets into cPanel. This asks every redirected
-// port once a minute:
+// port that a panel stands behind once a minute:
 //
 //   - as a browser: sent to the challenge, whose page has to come. This never reaches cPanel.
 //   - as a program, through to cPanel: one port a round, in turn (each is a login page for cPanel to
@@ -28,6 +28,7 @@ import (
 	"cfm/internal/logging"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -66,7 +67,7 @@ type PanelFrontDoor struct {
 // The notes.
 const (
 	PanelNoteNoChallenge = "browsers get the login without the challenge"
-	PanelNoteCPanelDown  = "cPanel itself does not answer"
+	PanelNoteCPanelDown  = "the panel itself does not serve its login"
 )
 
 var (
@@ -197,8 +198,11 @@ func noteFrontDoor(now time.Time, ports int, bad, notes map[string]string) {
 	frontDoorMu.Lock()
 	defer frontDoorMu.Unlock()
 	s := &frontDoor
-	if len(notes) > 0 && len(s.Notes) == 0 {
+	switch was, is := frontDoorKinds(s.Notes), frontDoorKinds(notes); {
+	case is != "" && is != was:
 		logging.Logf("[dnat:cpanel] front door: %s", frontDoorText(notes))
+	case is == "" && was != "":
+		logging.Logf("[dnat:cpanel] front door: as it should be again (it was: %s)", was)
 	}
 	s.At, s.Ports, s.Bad, s.Notes, s.Error, s.Off = now.UTC(), ports, bad, notes, "", false
 	if len(bad) == 0 {
@@ -216,6 +220,11 @@ func noteFrontDoor(now time.Time, ports int, bad, notes map[string]string) {
 	s.WouldLast = now.UTC().Format(time.RFC3339) + " " + frontDoorText(bad)
 	logging.Logf("[dnat:cpanel] front door: %d rounds in a row failed, and nothing was switched (this only reports): %s. The way in: cfm dnat cpanel off",
 		s.Rounds, frontDoorText(bad))
+}
+
+// frontDoorKinds is what the notes say, without the ports.
+func frontDoorKinds(notes map[string]string) string {
+	return strings.Join(slices.Compact(slices.Sorted(maps.Values(notes))), ", ")
 }
 
 func frontDoorText(ports map[string]string) string {
@@ -274,7 +283,11 @@ func frontDoorTurn(ctx context.Context, backend firewall.Backend, turn int, edge
 		forgetFrontDoor()
 		return frontDoorEvery
 	}
-	ports := firewall.ActivePanelDNATMappings()
+	ports := firewall.ServedPanelDNATMappings()
+	if len(ports) == 0 {
+		unknownFrontDoor(errors.New("neither cPanel nor DirectAdmin is found on this node"))
+		return frontDoorEvery
+	}
 	if s := GetPanelFrontDoor(); s.Rounds > 0 || len(s.Notes) > 0 {
 		turn = -1
 	}

@@ -224,14 +224,17 @@ func TestPanelFrontDoorAsk(t *testing.T) {
 	for _, c := range []struct {
 		ip, uri, ua string
 		own         bool
+		method, up  string
 	}{
-		{"127.0.0.1", "/", firewall.PanelFrontDoorUA, true},
-		{"127.0.0.1", "/__cfm_challenge?next=%2F", firewall.PanelFrontDoorBrowserUA, true},
-		{"203.0.113.7", "/", firewall.PanelFrontDoorUA, false},
-		{"127.0.0.1", "/", "curl/8", false},
-		{"127.0.0.1", "/wp-login.php", firewall.PanelFrontDoorUA, false},
+		{"127.0.0.1", "/", firewall.PanelFrontDoorUA, true, "GET", "cfm_panel_origin"},
+		{"127.0.0.1", "/__cfm_challenge?next=%2F", firewall.PanelFrontDoorBrowserUA, true, "GET", "cfm_panel_2083"},
+		{"127.0.0.1", "/", firewall.PanelFrontDoorUA, false, "GET", "cfm_apache"}, // a site's
+		{"127.0.0.1", "/?x=1", firewall.PanelFrontDoorUA, false, "POST", "cfm_panel_origin"},
+		{"203.0.113.7", "/", firewall.PanelFrontDoorUA, false, "GET", "cfm_panel_origin"},
+		{"127.0.0.1", "/", "curl/8", false, "GET", "cfm_panel_origin"},
+		{"127.0.0.1", "/wp-login.php", firewall.PanelFrontDoorUA, false, "GET", "cfm_panel_origin"},
 	} {
-		if got := isPanelFrontDoorAsk(&LogRec{IP: c.ip, URI: c.uri, UA: c.ua}); got != c.own {
+		if got := isPanelFrontDoorAsk(&LogRec{IP: c.ip, URI: c.uri, UA: c.ua, Method: c.method, UpstreamName: c.up}); got != c.own {
 			t.Errorf("%+v: %v", c, got)
 		}
 	}

@@ -65,6 +65,20 @@ func ActivePanelDNATMappings() []PanelDNATMapping {
 	return active
 }
 
+// ServedPanelDNATMappings is the redirected ports that a panel of this node stands behind: what can be asked
+// whether it answers. Unlike ActivePanelDNATMappings, doubt leaves out: a node without cPanel has nobody on its ports.
+func ServedPanelDNATMappings() []PanelDNATMapping {
+	_, cErr := os.Stat(cpanelRoot)
+	_, dErr := os.Stat(directAdminRoot)
+	var served []PanelDNATMapping
+	for _, m := range PanelDNATMappings() {
+		if m.From == directAdminPort && dErr == nil || m.From != directAdminPort && cErr == nil {
+			served = append(served, m)
+		}
+	}
+	return served
+}
+
 // SetPanelRootsForTest points the two at other paths, until the returned func is called.
 func SetPanelRootsForTest(cpanel, directAdmin string) func() {
 	c, d := cpanelRoot, directAdminRoot

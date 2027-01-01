@@ -64,6 +64,19 @@ func TestActivePanelDNATMappings_Unreadable(t *testing.T) {
 	}
 }
 
+// Only a port with a panel behind it can be asked whether it answers.
+func TestServedPanelDNATMappings(t *testing.T) {
+	for _, tc := range []struct {
+		cpanel, directAdmin bool
+		want                int
+	}{{true, false, 6}, {true, true, 7}, {false, true, 1}, {false, false, 0}} {
+		panelRoots(t, tc.cpanel, tc.directAdmin)
+		if got := ServedPanelDNATMappings(); len(got) != tc.want {
+			t.Errorf("%+v: %v", tc, got)
+		}
+	}
+}
+
 // An accept an older CFM opened for the port is taken away, every other one
 // keeps its handle, and the state does not name a port that is not redirected.
 func TestEnsurePanelDNATAccepts_InactivePortIsClosed(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -96,9 +97,10 @@ func panelFrontDoorFinding(ctx context.Context, now time.Time, sev *severityTrac
 	}
 	// [kind][0: the last hour, 1: the day before]
 	seen := map[string]*[2]panelSeen{"sessions": {}, "front door": {}}
+	directAdmin := slices.ContainsFunc(firewall.ServedPanelDNATMappings(), func(m firewall.PanelDNATMapping) bool { return m.From == 2222 })
 	_, scanned, err := edgeHealthPanelScan(ctx, edgeHealthPanelTail, func(line string) {
 		// DirectAdmin's port on a node without it (an older CFM: strangers only), and the daemon's own question
-		if strings.Contains(line, ":12222 ") || strings.Contains(line, firewall.PanelFrontDoorUA) {
+		if !directAdmin && strings.Contains(line, ":12222 ") || strings.Contains(line, firewall.PanelFrontDoorUA) {
 			return
 		}
 		line = stripQuoted(line) // what a client wrote cannot pass for a field of ours
@@ -162,7 +164,7 @@ func panelFrontDoorFinding(ctx context.Context, now time.Time, sev *severityTrac
 		return sev.add(check, "warn", "the last question failed on "+panelBadPorts(door.Bad)+"; "+visitors, ev, "it is asked again within 10 s; run this again")
 	case len(door.Notes) > 0:
 		return sev.add(check, "warn", "nobody is kept out by the edge, but: "+panelBadPorts(door.Notes)+"; "+visitors, ev,
-			"without the challenge: does the daemon's page answer (127.0.0.1:9098), does /var/log/cfm-edge/error.log have [cfm_panel] lines. cPanel: `systemctl status cpanel`")
+			"without the challenge: does the daemon's page answer (127.0.0.1:9098), does /var/log/cfm-edge/error.log have [cfm_panel] lines. The panel itself: `systemctl status cpanel` (or directadmin)")
 	case len(worse) > 0:
 		return sev.add(check, "warn", "the edge turns away many more visitors than the day before ("+strings.Join(worse, ", ")+"); "+visitors, ev, next)
 	case err != nil:

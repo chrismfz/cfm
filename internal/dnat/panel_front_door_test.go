@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -162,9 +163,11 @@ func TestFrontDoorTurn(t *testing.T) {
 	frontDoor = PanelFrontDoor{}
 	frontDoorMu.Unlock()
 	t.Cleanup(func() { frontDoorMu.Lock(); frontDoor = PanelFrontDoor{}; frontDoorMu.Unlock() })
+	dir := t.TempDir()
+	t.Cleanup(firewall.SetPanelRootsForTest(dir, filepath.Join(dir, "none")))
 	const page = "/__cfm_challenge?next=%2F"
 	var mu sync.Mutex
-	programs, refuse := 0, false
+	programs, refuse, away := 0, false, false
 	edge := func(_ context.Context, _ int, ua, target string) (int, string, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -173,6 +176,8 @@ func TestFrontDoorTurn(t *testing.T) {
 			programs++
 		case refuse:
 			return 500, "", nil
+		case away: // the login, without the challenge
+			return 200, "", nil
 		case target == "/":
 			return 307, page, nil
 		}
@@ -197,13 +202,43 @@ func TestFrontDoorTurn(t *testing.T) {
 		t.Fatalf("it fails: %v %+v", d, GetPanelFrontDoor())
 	}
 	refuse = false
-	all := len(firewall.ActivePanelDNATMappings())
+	all := len(firewall.ServedPanelDNATMappings())
 	if d := turn(); d != frontDoorEvery || programs != all || GetPanelFrontDoor().Rounds != 0 {
 		t.Fatalf("after one that failed: %v, %d of %d as a program, %+v", d, programs, all, GetPanelFrontDoor())
 	}
 	b.off = true
 	if d := turn(); d != frontDoorEvery || programs != 0 || !GetPanelFrontDoor().Off {
 		t.Fatalf("the DNAT is off: %v %+v", d, GetPanelFrontDoor())
+	}
+	b.off = false
+	away = true
+	if d := turn(); d != frontDoorEvery || GetPanelFrontDoor().Off || len(GetPanelFrontDoor().Notes) != all || GetPanelFrontDoor().Rounds != 0 {
+		t.Fatalf("on again, and no challenge: %v %+v", d, GetPanelFrontDoor())
+	}
+	away = false
+	if turn(); programs != all || len(GetPanelFrontDoor().Notes) != 0 {
+		t.Fatalf("after a note: %d of %d as a program, %+v", programs, all, GetPanelFrontDoor())
+	}
+
+	// the daemon stops in the middle: nothing was found
+	was := GetPanelFrontDoor()
+	refuse = true
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if frontDoorTurn(ctx, b, 0, edge, panel); GetPanelFrontDoor().At != was.At || GetPanelFrontDoor().Rounds != 0 {
+		t.Fatalf("a round that the daemon's stop cut off was booked: %+v", GetPanelFrontDoor())
+	}
+	refuse = false
+
+	// a node with DirectAdmin alone: nobody is behind cPanel's ports, and that is no news
+	b.off = false
+	firewall.SetPanelRootsForTest(filepath.Join(dir, "none"), dir)
+	if turn(); GetPanelFrontDoor().Ports != 1 || len(GetPanelFrontDoor().Notes) != 0 {
+		t.Fatalf("DirectAdmin alone: %+v", GetPanelFrontDoor())
+	}
+	firewall.SetPanelRootsForTest(filepath.Join(dir, "none"), filepath.Join(dir, "none"))
+	if turn(); GetPanelFrontDoor().Error == "" {
+		t.Fatalf("no panel: %+v", GetPanelFrontDoor())
 	}
 }
 
@@ -219,14 +254,16 @@ func TestPanelFrontDoorUA_ConfigAndLua(t *testing.T) {
 	}
 	re := regexp.MustCompile(string(m[1]))
 	for line, want := range map[string]bool{
-		"1|127.0.0.1|GET|/|" + firewall.PanelFrontDoorUA:                       true,
-		"1|127.0.0.1|GET|/|" + firewall.PanelFrontDoorBrowserUA:                true,
-		"1|127.0.0.1|GET|/__cfm_challenge|" + firewall.PanelFrontDoorBrowserUA: true,
-		"0|127.0.0.1|GET|/|" + firewall.PanelFrontDoorUA:                       false, // the web's ports
-		"1|127.0.0.1|POST|/|" + firewall.PanelFrontDoorUA:                      false,
-		"1|127.0.0.1|GET|/login/|" + firewall.PanelFrontDoorUA:                 false,
-		"1|203.0.113.7|GET|/|" + firewall.PanelFrontDoorUA:                     false,
-		"1|127.0.0.1|GET|/|x" + firewall.PanelFrontDoorUA:                      false,
+		"1|127.0.0.1|GET|/|" + firewall.PanelFrontDoorUA:                                true,
+		"1|127.0.0.1|GET|/|" + firewall.PanelFrontDoorBrowserUA:                         true,
+		"1|127.0.0.1|GET|/__cfm_challenge?next=%2F|" + firewall.PanelFrontDoorBrowserUA: true,
+		"1|127.0.0.1|GET|/login/../|" + firewall.PanelFrontDoorUA:                       false, // as it was sent
+		"1|127.0.0.1|GET|/?user=a|" + firewall.PanelFrontDoorUA:                         false,
+		"0|127.0.0.1|GET|/|" + firewall.PanelFrontDoorUA:                                false, // the web's ports
+		"1|127.0.0.1|POST|/|" + firewall.PanelFrontDoorUA:                               false,
+		"1|127.0.0.1|GET|/login/|" + firewall.PanelFrontDoorUA:                          false,
+		"1|203.0.113.7|GET|/|" + firewall.PanelFrontDoorUA:                              false,
+		"1|127.0.0.1|GET|/|x" + firewall.PanelFrontDoorUA:                               false,
 	} {
 		if re.MatchString(line) != want {
 			t.Errorf("%s: left out of the logs %v, want %v", line, !want, want)
