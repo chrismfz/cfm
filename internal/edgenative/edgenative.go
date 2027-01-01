@@ -460,7 +460,7 @@ type Flow struct {
 	LeftMemory   int64 `json:"left_no_memory"`
 	LeftHeaders  int64 `json:"left_headers"`  // more header lines than the WAF reads
 	LeftPolicies int64 `json:"left_policies"` // FP_POLICY = 0
-	LeftBusy     int64 `json:"left_busy"`     // no connection was left for a question to the daemon
+	LeftBusy     int64 `json:"left_busy"`     // no connection was left for a question to the daemon or for what it is told of a hit, or too many challenges waited for it to hear
 
 	MiddleShort int64 `json:"middle_short"` // it would have asked something that cfm.lua never learnt
 }

@@ -60,7 +60,7 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 	case f.None > 0 && now.Unix()-f.NoneAt < 3600:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge was asked %d times about bans, user agents' rules or a throttle it did not have, and let the request go on; ", f.None)+line, ev, "cfm edge tables; is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf?")
 	case missing > 100 && now.Unix()-f.LackedAt < 600:
-		return sev.add(check, "warn", fmt.Sprintf("cfm-edge left %d requests to cfm.lua because it does not have what it needs (switches %d, lists %d, token %d, the WAF's settings %d, its excludes %d, its verdict %d), or had too many questions at once (%d); ",
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge left %d requests to cfm.lua because it does not have what it needs (switches %d, lists %d, token %d, the WAF's settings %d, its excludes %d, its verdict %d), or had no connection left for a question or for a WAF hit's news, or too many challenges waiting for this daemon to hear of them (%d); ",
 			missing, f.LeftSwitches, f.LeftLists, f.LeftToken, f.LeftSettings, f.LeftExcludes, f.LeftVerdict, f.LeftBusy)+line, ev, "cfm edge tables; the files that cfm_node and cfm_waf_excludes name in cfm-edge.conf")
 	}
 	// another end is one too many, however rare it is among all; a list or a cookie that ends between the two looks at it is no matter

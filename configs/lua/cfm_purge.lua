@@ -9,8 +9,9 @@
 --   d|<ip>|<host>|<method>|<scheme>|<uri>      per-URL decision cache (cfm.lua)
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
 --   ok_touch|<ip>|<host>|<scope>               solved-IP touch gate
---   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field): only with a
---                                              cfm-edge that does not count them itself
+--   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field): only where
+--                                              cfm-edge does not count it: an older one, one without its store or with no room in
+--                                              it, or a push_cooldown_sec that is no whole number of seconds from 1 to a day
 --   panel_ok|<ip>|<host>                       panel challenge passed (nothing writes it any more)
 --   panel_loop|<ip>|<host>                     panel challenge loop counter
 -- A throttle's count is cfm-edge's, and ends by itself within 10 s.
