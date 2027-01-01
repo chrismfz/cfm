@@ -148,8 +148,11 @@ func repeatBin(at time.Time) uint32 { return uint32(at.Unix() / int64(clientRepe
 // repeatKey is a client as 8 bytes: an IPv4 address, or an IPv6 /64's prefix.
 // An address CountKey keeps whole (its /64 is guarded) is a hash under fe00::/8,
 // where no routed /64 is. ok is false for what is no address.
-func repeatKey(ip string) (k uint64, ok bool) {
-	s := firewall.CountKey(ip)
+func repeatKey(ip string) (k uint64, ok bool) { return packClientKey(firewall.CountKey(ip)) }
+
+// packClientKey is repeatKey of a client key already made (ipkey.Client,
+// firewall.CountKey).
+func packClientKey(s string) (k uint64, ok bool) {
 	if p, _, net := strings.Cut(s, "/"); net {
 		a, err := netip.ParseAddr(p)
 		if err != nil {

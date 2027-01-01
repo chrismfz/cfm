@@ -3,7 +3,6 @@ package webdetector
 import (
 	"encoding/json"
 	"fmt"
-	"hash/maphash"
 	"math/bits"
 	"net/http"
 	"net/http/httptest"
@@ -71,7 +70,7 @@ func crowdLoadIn(s *crowdFilesT, ip, host, ua string, n int, at time.Time) {
 	seen := map[uint64]bool{}
 	for i := 0; len(seen) < n; i++ {
 		path := fmt.Sprintf("/a%d.css", i)
-		if bit := maphash.String(s.seed, path) % 64; !seen[bit] {
+		if bit := crowdFileBit(path); !seen[bit] {
 			seen[bit] = true
 			s.observe(tmOrigin(ip, host, "get", path+"?v=1", ua, 200, 0), host, true, at, nil)
 		}
@@ -284,7 +283,7 @@ func TestCrowdChallenge_NeedsVisitors(t *testing.T) {
 	// a person stays one while it comes back, over a day
 	crowdVisit("192.0.2.50", crowdHst, 0, r.now.Add(-30*time.Hour))
 	crowdVisit("192.0.2.50", crowdHst, 0, r.now)
-	if p := crowdFiles.hosts[crowdHst].people[maphashOf(crowdFiles, "192.0.2.50")]; p.at != r.now.Unix() {
+	if p := crowdFiles.hosts[crowdHst].people[crowdKeyOf("192.0.2.50")]; p.at != r.now.Unix() {
 		t.Error("a person who came back was not renewed")
 	}
 }
@@ -356,12 +355,12 @@ func TestCrowdFiles_WhatCounts(t *testing.T) {
 	}
 	s.observe(tmOrigin("192.0.2.1", crowdHst, "get", "/b.css", dvUA, 200, 0), crowdHst, false, now, nil)
 	h := s.hosts[crowdHst]
-	if h == nil || len(h.clients) != 1 || bits.OnesCount64(h.clients[maphashOf(s, "192.0.2.1")].mask) != 1 {
+	if h == nil || len(h.clients) != 1 || bits.OnesCount64(h.clients[crowdKeyOf("192.0.2.1")].mask) != 1 {
 		t.Error("a 304 is a file once, a non-browser's is not")
 	}
 	// a clock ahead does not hold a client longer
 	s.observe(tmOrigin("192.0.2.2", crowdHst, "get", "/a.css", dvUA, 200, 0), crowdHst, true, now.Add(48*time.Hour), nil)
-	if at := h.clients[maphashOf(s, "192.0.2.2")].at; at > time.Now().Unix() {
+	if at := h.clients[crowdKeyOf("192.0.2.2")].at; at > time.Now().Unix() {
 		t.Error("a future time was kept")
 	}
 	// the ASN is asked for a page of a client not known as a person, only
@@ -597,10 +596,10 @@ func TestCrowdFiles_Bounds(t *testing.T) {
 		s.observe(tmOrigin(dvIP(i), "real.gr", "get", "/", dvUA, 200, 0), "real.gr", true, now.Add(time.Duration(i-1000)*time.Second), func(string) bool { return true })
 	}
 	h = s.hosts["real.gr"]
-	if _, last := h.people[maphashOf(s, dvIP(crowdMaxPeople+4))]; !last || len(h.people) > crowdMaxPeople || len(h.people) < crowdMaxPeople/2 {
+	if _, last := h.people[crowdKeyOf(dvIP(crowdMaxPeople+4))]; !last || len(h.people) > crowdMaxPeople || len(h.people) < crowdMaxPeople/2 {
 		t.Errorf("%d people, the last kept %v", len(h.people), last)
 	}
-	if _, first := h.people[maphashOf(s, dvIP(0))]; first {
+	if _, first := h.people[crowdKeyOf(dvIP(0))]; first {
 		t.Error("the oldest was kept")
 	}
 	// the tick forgets: clients in an hour, people in a day
@@ -677,7 +676,7 @@ func TestCrowdChallenge_Wiring(t *testing.T) {
 	if h == nil || len(h.people) != 1 {
 		t.Fatalf("people %v", h)
 	}
-	if _, ok := h.people[maphashOf(crowdFiles, "198.51.100.1")]; !ok {
+	if _, ok := h.people[crowdKeyOf("198.51.100.1")]; !ok {
 		t.Error("the wrong one")
 	}
 }
@@ -698,4 +697,4 @@ func BenchmarkCrowded(b *testing.B) {
 	}
 }
 
-func maphashOf(s *crowdFilesT, ip string) uint64 { return maphash.String(s.seed, ip) }
+func crowdKeyOf(ip string) uint64 { k, _ := packClientKey(ip); return k }
