@@ -47,7 +47,8 @@ cfm-edge does it (`cfm_upload_v1`; its `modules/ngx_cfm/README.md`, "The uploads
 could not be handed over`), or there has been no daemon for 3 minutes. `edge_health` `native-uploads` says so ([edge-health.md](edge-health.md), check V).
 
 **A site in inline mode** goes another way, for its visitor waits: `cfm_clamav.lua` writes a body in memory to `scanner/pending` (a larger one is nginx's
-own file already) and asks the daemon (`/nginx/upload/scan`). What the Lua did before, for the other sites too: `edge-native/0019-addresses-uploads`.
+own file already) and asks the daemon (`/nginx/upload/scan`). What the Lua did before, for the other sites too: `edge-native/0019-addresses-uploads`. Where the host is `whole` in `/etc/cfm-edge/cfm-middle.conf`
+cfm-edge asks the daemon itself, in the same words, and waits as long (`CLAM_INLINE_TIMEOUT`, all told); 64 visitors of a worker at the most, the next are the Lua's.
 
 **Files over 1 MB have a queue of their own** (`internal/clam/queue.go`): 64 of them, 2 GB together, one worker, since a large archive may
 take clamd minutes. The small uploads never wait for them. clamd gets `CLAMD_TIMEOUT` for a file up to 1 MB and 130 s for a larger one; it stops

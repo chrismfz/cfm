@@ -540,6 +540,7 @@ function _M.should_push(shdict, ip, reason, action, rule_id, site_own)
 end
 -- cfm-edge's word on what follows from a hit, next to cfm.lua's (cfm_waf_native_request.lua)
 _M.hold, _M.said = native_req.hold, native_req.said
+_M.spare = native_req.spare -- the one login that passes after its challenge
 
 local CHALLENGES = { challenge = true, challenge_v2 = true, challenge_click = true }
 

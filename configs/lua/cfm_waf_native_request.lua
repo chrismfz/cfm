@@ -159,6 +159,17 @@ local function start()
     -- (the budget of a request that names no type of body: the engine reads the query by it too)
     pcall(tell_all, CFG.enabled == true and 1 or 0, (util.header_lines()), math.min(util.body_budget({}), 1e9))
   end
+  -- and about one with a body (step 5.6): how far it reads one of each type, and how far the second look goes
+  pcall(ffi.cdef, "void cfm_waf_budgets_v1(const uint32_t *of, size_t n);")
+  local tell_budgets = symbol("cfm_waf_budgets_v1")
+  if told and tell_budgets then
+    local of = {}
+    for i, t in ipairs({ "", "application/x-www-form-urlencoded", "application/json", "application/xml", "multipart/form-data" }) do
+      of[i] = math.min(util.body_budget({ ["content-type"] = t }), 1e9)
+    end
+    of[6] = math.max(0, math.min(tonumber(CFG.body_scan_wide) or 0, util.BODY_CUT))
+    pcall(tell_budgets, ffi.new("uint32_t[6]", of), 6)
+  end
   -- and do what follows from a hit (step 5.5): how often it may tell the daemon of one client, and whether rule 530 sends a crawler on. A window that
   -- is no whole number of seconds within a day it is not told, and then hits stay here
   pcall(ffi.cdef, [[
@@ -297,8 +308,9 @@ local function push_ffi()
     int cfm_waf_push_v1(const char *key, size_t len, const char *ip, size_t ip_len, uint32_t secs);
     int cfm_waf_push_forget_v1(const char *ip, size_t len);
     int cfm_waf_pushed_v1(void);
+    int cfm_waf_spare_v1(const char *client, size_t len, uint32_t secs);
   ]])
-  for name, sym in pairs({ push = "cfm_waf_push_v1", forget = "cfm_waf_push_forget_v1", count = "cfm_waf_pushed_v1" }) do
+  for name, sym in pairs({ push = "cfm_waf_push_v1", forget = "cfm_waf_push_forget_v1", count = "cfm_waf_pushed_v1", spare = "cfm_waf_spare_v1" }) do
     local there, fn = pcall(function() return (C or f.C)[sym] end)
     pushes[name] = there and fn or nil
   end
@@ -311,6 +323,16 @@ function _M.push_first(key, ip, secs)
   local push = push_ffi().push
   if not push or not _M.whole_secs(secs) then return nil end
   local n = tonumber(push(key, #key, ip, #ip, secs))
+  if n < 0 then return nil end
+  return n == 1
+end
+
+-- May this login pass, which came back from the challenge that it met? One of a client does in `secs`; one count for this Lua and for cfm-edge's own
+-- requests (NATIVE-FLOW.md, step 5.6). nil as above.
+function _M.spare(client, secs)
+  local spare = push_ffi().spare
+  if not spare or not _M.whole_secs(secs) then return nil end
+  local n = tonumber(spare(client, #client, secs))
   if n < 0 then return nil end
   return n == 1
 end

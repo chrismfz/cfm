@@ -40,6 +40,21 @@ local function native()
   return C
 end
 
+-- What the node sets for it (cfm_cfg.lua: CFM_POST_RESUME_ENABLE, _MAX_LEN, _TTL_SEC), told once in a worker: cfm-edge keeps a form so long, also one that this Lua gives it,
+-- and does no request with a body itself before it knows (its step 5.6). An hour is its longest.
+local told
+function _M.tell(cfg)
+  if told then return end
+  told = true
+  if not native() then return end
+  pcall(ffi.cdef, "void cfm_post_told_v1(int enabled, uint64_t longest, uint64_t secs);")
+  local ok, f = pcall(function() return ffi.C.cfm_post_told_v1 end)
+  local longest, secs = tonumber(cfg.post_resume_max_len), tonumber(cfg.post_resume_ttl_sec)
+  if not ok or not longest or not secs then return end
+  if secs > 3600 then ngx.log(ngx.WARN, "[cfm] CFM_POST_RESUME_TTL_SEC=", secs, ": cfm-edge keeps a form for an hour at the most") end
+  f(cfg.post_resume_enable and 1 or 0, math.max(0, math.min(longest, 2 ^ 40)), math.max(1, math.min(secs, 3600)))
+end
+
 function _M.mode()
   local m = ngx.var.cfm_post_mode
   if (m == "on" or m == "compare") and native() then return m end
