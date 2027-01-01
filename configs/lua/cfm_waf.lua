@@ -534,7 +534,7 @@ function _M.should_push(shdict, ip, reason, action, rule_id, site_own)
   if site_own then key_reason = key_reason .. "#site" end
   local k  = "wafpush|" .. key_reason .. "|" .. (action or "na") .. "|" .. ip
   local win = (action == "logonly" and PUSH_COOLDOWN_FAMILY[fam]) or CFG.push_cooldown_sec
-  local first = native_req.push_first(k, win)
+  local first = native_req.push_first(k, ip, win)
   if first == nil then first = shdict:add(k, 1, win) == true end
   return first, k, win
 end

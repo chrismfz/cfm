@@ -52,7 +52,7 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 	}
 	switch {
 	case f.GetFailed > 0 && now.Unix()-f.GetFailedAt < 3600:
-		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests of its own, which passed; ", f.GetFailed)+line, ev, "\"a request's way failed\" in the edge's error log")
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests of its own, which passed, but for %d that were already to be refused; ", f.GetFailed, f.GetFailedRefused)+line, ev, "\"a request's way failed\" in the edge's error log")
 	case f.Differ > 0:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm.lua with %d requests; ", f.Differ)+line, ev, "\"flow_differ\" in the edge's error log; turn no host on in /etc/cfm-edge/cfm-flow.conf")
 	case f.FrontFailed > 0:

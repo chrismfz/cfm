@@ -37,7 +37,7 @@ func TestNativeFlowFinding(t *testing.T) {
 		{name: "another fact too often", stats: is(`,"middle":true,"middle_same":4000,"middle_fact":5`), sev: "warn", text: "sent 5 requests elsewhere"},
 		{name: "all the way", stats: is(`,"middle":true,"get_site":7,"get_page":3,"get_challenge":2,"get_refused":1,"left_body":4,"left_hit":3,"left_pages":5,"left_waf_settings":6`), sev: "ok",
 			text: "it had 10 itself (to the site 7, of them by the page cache 3, to the challenge 2, refused 1), and left cfm.lua those with a body (4), a hit of the WAF (3) or a site with kept pages (5)"},
-		{name: "all the way, failed", stats: is(`,"middle":true,"get_site":7,"get_failed":2,"get_failed_at":1799999000`), sev: "warn", text: "failed on 2 requests of its own, which passed"},
+		{name: "all the way, failed", stats: is(`,"middle":true,"get_site":7,"get_failed":2,"get_failed_refused":1,"get_failed_at":1799999000`), sev: "warn", text: "failed on 2 requests of its own, which passed, but for 1 that were already to be refused"},
 		{name: "all the way, failed yesterday", stats: is(`,"middle":true,"get_site":7,"get_failed":2,"get_failed_at":1799900000`), sev: "ok", text: "it had 7 itself"},
 		{name: "all the way, without the lists", stats: is(`,"middle":true,"get_site":10000000,"left_lists":150,"lacked":150,"lacked_at":1799999900`), sev: "warn", text: "left 150 requests to cfm.lua because it does not have what it needs (switches 0, lists 150,"},
 		{name: "all the way, too many questions", stats: is(`,"middle":true,"get_site":1000,"left_busy":150,"lacked":150,"lacked_at":1799999900`), sev: "warn", text: "or had too many questions at once (150)"},

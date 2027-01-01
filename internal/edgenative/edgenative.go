@@ -420,15 +420,16 @@ type Flow struct {
 	MiddleDiffer int64 `json:"middle_differ"` // another end
 	MiddleAt     int64 `json:"middle_at"`     // when there was last one of MiddleDiffer or MiddleShort
 	MiddleFact   int64 `json:"middle_fact"`   // what cfm-edge found out itself (the cookie, its being taken back, an armed deny) is not what cfm.lua found
-	// GETs that were cfm-edge's from the first step to the last (step 5.4), where the host has it on; GetFailed passed, with an alarm.
-	GetSite      int64 `json:"get_site"`
-	GetPage      int64 `json:"get_page"` // of those, from the page cache or to be stored in it
-	GetChallenge int64 `json:"get_challenge"`
-	GetRefused   int64 `json:"get_refused"`
-	GetFailed    int64 `json:"get_failed"`
-	GetFailedAt  int64 `json:"get_failed_at"`
-	// Hits of the WAF (step 5.5): done by cfm-edge where the host is `all`; the daemon told of them, or not, for it had heard of that client lately; what it could
-	// not be told. Those that cfm.lua did, next to what cfm-edge would have told and done: the same, or something else.
+	// GETs that were cfm-edge's from the first step to the last (step 5.4), where the host has it on; GetFailed passed, with an alarm, but for GetFailedRefused.
+	GetSite          int64 `json:"get_site"`
+	GetPage          int64 `json:"get_page"` // of those, from the page cache or to be stored in it
+	GetChallenge     int64 `json:"get_challenge"`
+	GetRefused       int64 `json:"get_refused"`
+	GetFailed        int64 `json:"get_failed"`
+	GetFailedAt      int64 `json:"get_failed_at"`
+	GetFailedRefused int64 `json:"get_failed_refused"`
+	// Hits of the WAF (step 5.5): done by cfm-edge where the host is `all`; the daemon to be told of them, or not, for it had heard of that client lately; what of
+	// that did not get there (no connection, no answer to a challenge's mark in time). Those that cfm.lua did, next to what cfm-edge would have told and done: the same, or something else.
 	HitDone     int64 `json:"hit_done"`
 	HitTold     int64 `json:"hit_told"`
 	HitQuiet    int64 `json:"hit_quiet"`
@@ -439,8 +440,8 @@ type Flow struct {
 	HitDifferAt int64 `json:"hit_differ_at"`
 	HitLost     int64 `json:"hit_lost"` // windows given up before their end, for want of room: that client is told of once more
 
-	Lacked       int64 `json:"lacked"` // left to cfm.lua because cfm-edge did not have something, and when last
-	LackedAt     int64 `json:"lacked_at"`
+	Lacked   int64 `json:"lacked"` // left to cfm.lua because cfm-edge did not have something, and when last
+	LackedAt int64 `json:"lacked_at"`
 	// Why the others there were cfm.lua's: what they are, and what cfm-edge does not have.
 	LeftBody     int64 `json:"left_body"`
 	LeftForm     int64 `json:"left_form"`

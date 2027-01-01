@@ -9,10 +9,15 @@
 --   d|<ip>|<host>|<method>|<scheme>|<uri>      per-URL decision cache (cfm.lua)
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
 --   ok_touch|<ip>|<host>|<scope>               solved-IP touch gate
---   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field)
+--   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field): only with a
+--                                              cfm-edge that does not count them itself
 --   panel_ok|<ip>|<host>                       panel challenge passed (nothing writes it any more)
 --   panel_loop|<ip>|<host>                     panel challenge loop counter
 -- A throttle's count is cfm-edge's, and ends by itself within 10 s.
+--
+-- NATIVE: what the daemon was told of a client's WAF hits is cfm-edge's to count (its cfm_waf_push_v1), and it is told of the
+-- unblock: else the client's next hit would be told to nobody for the rest of its window (60 s, for some families an hour), so a
+-- challenge would have no mark, and a block no ban and no record.
 --
 -- Invoked from the `= /cfm-admin/purge-ip` location, which the cfm daemon
 -- (internal/webdetector NginxBridge.purgeShared) calls over loopback during a
@@ -152,6 +157,13 @@ function _M.purge_ip(ip)
       sh:delete(k)
       deleted[plane] = deleted[plane] + 1
     end
+  end
+
+  -- (1: the daemon was told of this client lately, by whatever number of hits; the /64 of an IPv6 address, which an unblock frees whole)
+  local nok, native = pcall(require, "cfm_waf_native_request")
+  if nok and type(native) == "table" and native.push_forget then
+    local fok, had = pcall(native.push_forget, ip)
+    if fok and had then deleted.wafpush = deleted.wafpush + 1 end
   end
 
   -- cfm-edge's list of clearances taken back hears of the unblock a second
