@@ -25,6 +25,7 @@ const scopedLandingPage = "/cfm-admin/webdetector/controls/"
 // trailing slash; "/" is the dashboard.
 var scopedAdminOnlyPages = map[string]struct{}{
 	"/":                    {},
+	"/live":                {},
 	"/health":              {},
 	"/alerts":              {},
 	"/audit":               {},

@@ -643,6 +643,18 @@ printf '%s\n' '# a line of each request to' >>"$bin_dir/fake-engine"
 run_or "$pkg" "$live" >/dev/null
 cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
 rg -q 'cfm_log' "$live/nginx.conf" || { echo "FAIL: a cfm-edge with cfm_log must get the config" >&2; exit 1; }
+# and for what the edge does now
+pkg="$tmp/pkg-stats"; live="$tmp/live-stats"
+mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
+printf '%s\n' '    cfm_stats;' >>"$pkg/edge2.conf"
+out=$(run_or "$pkg" "$live")
+assert_untouched "$live" "$before" "cfm-edge without cfm_stats"
+printf '%s\n' "$out" | rg -q 'no cfm_stats' \
+  || { echo "FAIL: a cfm-edge without cfm_stats must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' '# cfm_stats' >>"$bin_dir/fake-engine"
+run_or "$pkg" "$live" >/dev/null
+cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
+rg -q 'cfm_stats' "$live/nginx.conf" || { echo "FAIL: a cfm-edge with cfm_stats must get the config" >&2; exit 1; }
 # and the shipped config is one the helper recognises
 sh -c '. "$1"; wants_own_store "$2"' sh "$tmp/functions.sh" configs/cfm-edge.conf \
   || { echo "FAIL: wants_own_store does not see configs/cfm-edge.conf's directive" >&2; exit 1; }

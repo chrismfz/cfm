@@ -12,6 +12,7 @@
   // fails when they differ.
   const ADMIN_ONLY_NAV_PATHS = new Set([
     '/cfm-admin',                    // Dashboard (global stats + global block/unblock)
+    '/cfm-admin/live',               // Live — the whole edge's requests and clients (admin-only endpoint)
     '/cfm-admin/health',             // Health history — box-wide metrics (admin-only endpoints)
     '/cfm-admin/alerts',             // Alert log — every detector event, all tenants (admin-only endpoints)
     '/cfm-admin/audit',              // Persistence audit — every account's SSH keys and crontabs (admin-only endpoint)

@@ -309,6 +309,7 @@ calls; handler files are under `internal/apiserver/` unless noted.
 - `/api/v1/admin/authcheck` (`token_api.go:130`; admin-only auth probe for the edge `auth_request`; GET, `RequireAdmin` → 200 for admin, 403 for scoped/anonymous; returns no data, `no-store`).
 - `/api/v1/system/dnat` (`:1337`), `/api/v1/system/ssl/stats` (`:1357`), `/api/v1/system/ssl/refresh` (POST, `:1410`) — `RequireAdmin` — and `/api/v1/health/{snapshot,timeseries,anomalies,ingest}` (`:1433`, `:1450`, `:1541`, `:1567`) — `requireHealthAccess` (`:266`, admin only) — all in `system_status_endpoint.go`, registered by `RegisterSystemStatus` (`:212`, routes `:234-263`); back the dashboard's system/Node-health cards and the "Rescan certs" button.
 - `/api/v1/system/processes` (`:281`), `/api/v1/system/listeners` (`:344`), `/api/v1/system/dmesg` (`:372`), `/api/v1/system/services` (`:412`), `/api/v1/system/ip-forensics` (`:452`), `/api/v1/system/mysql-log` (`:874`), `/api/v1/system/mail-log` (`:1018`), `/api/v1/system/mail-queue` (`:1064`) — all `RequireAdmin` in `system_status_endpoint.go`: process table, listening sockets, kernel log, service states, the per-IP log forensics scan, and the bounded tails of the MySQL and mail logs and the mail queue. Host-wide, so admin-only by construction. Back the matching MCP tools.
+- `/api/v1/system/edge-stats` (`handleSystemEdgeStats`, `edge_stats_endpoint.go`) — `RequireAdmin`, GET; what the edge and the daemon do now and did in the last 24 h (`docs/edge-stats.md`). Node-wide: every site's requests being answered and client addresses.
 - `/api/v1/system/edge-health` (`handleSystemEdgeHealth`, `edge_health_endpoint.go:193`) — `RequireAdmin`; the edge health checks (`docs/edge-health.md`). Node-wide.
 - `/api/v1/system/process-health` (`handleSystemProcessHealth`, `process_health_endpoint.go:28`; registered through `Register` from an `init`, `:17-23`) — `RequireAdmin`, GET; the single-scan `/proc` health summary.
 - `/api/v1/dnat/state` via `adminOnlyHandler` (`dnat_state_endpoint.go:28`, handler `:31`) — the daemon's in-memory DNAT transition/probe state, read by `cfm dnat status` (the CLI is a separate process).
@@ -465,6 +466,10 @@ $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
   coarse first filter; the Lua module enforces the real peer is loopback
   (`check_loopback()` on `$realip_remote_addr`) AND the bridge token
   (`check_token()`), else `403`. No browser identity is accepted.
+- `/cfm-admin/edge-stats` (`configs/cfm-edge.conf`, both web servers) — cfm-edge's `cfm_stats`, read by the daemon (`edgenative.FetchLive`).
+  `allow 127.0.0.1; allow ::1; deny all;` is a coarse first filter (a trusted proxy can name any client); cfm-edge itself
+  checks the bridge token, else `403`. It holds client
+  addresses, hosts and paths (never a query) of every site. No browser identity is accepted.
 - `/cfm-admin/native-stats` (`configs/cfm-edge.conf:1894`, `:3508`) — what cfm-edge's native module does
   (`cfm_native_status_v1`) and whether its country and ASN decide; read
   by the daemon for `edge_health` checks N and O (`edgenative.Fetch`). The same two

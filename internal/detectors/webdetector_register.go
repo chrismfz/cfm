@@ -294,6 +294,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 			_ = TryWireClamBridge()
 
 			go b.RunExpireLoop(pctx)
+			go b.RunEdgeStats(pctx)
 			w.srvWG.Add(1)
 			go func() {
 				defer w.srvWG.Done()

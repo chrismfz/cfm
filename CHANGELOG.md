@@ -37,6 +37,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## 2027.01.01
 
 ### Added
+- **Live: what the edge does right now.** A new cfm-admin page, `GET /api/v1/system/edge-stats` and the MCP tool `edge_stats` show in one look whether a node is under attack or loaded, and by
+  what: requests a second by who answered (the sites, the cache, the challenge, a block), open connections, the requests being answered this moment and what each waits for, TLS
+  connections that asked nothing (by client; only counted), the challenge, the load of the edge's workers and of CFM's daemon, and how much cfm-edge does without Lua. With the last 24 hours,
+  and words for what is out of the ordinary. Needs the new cfm-edge (`cfm_stats`), which the package asks for. `docs/edge-stats.md`.
+
+### Added
 - **A new WAF rule that only logs SQL injection in a single field of a request** (454; `docs/waf.md`, "SQL injection in one field, read alone"). It needs the cfm-edge that is released with this version; an older one leaves it out.
 
 ### Changed
