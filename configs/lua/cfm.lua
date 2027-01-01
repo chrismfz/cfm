@@ -264,6 +264,7 @@ end
 -- apart): it skipped the WAF, and a page an origin renders for a crawler (an
 -- SEO prerender, a hacked site's spam cloaked for Googlebot) must never reach a
 -- visitor, nor a visitor's page a crawler.
+-- NATIVE: cfm-edge's `way` (modules/ngx_cfm/src/cache.rs) is this and cfm_cache.micro_gate for the GETs it does itself (cfm-middle.conf).
 local function micro_cache_target()
   if ngx.ctx.cfm_no_micro then micro_skip("waf"); return nil end
   -- A WebSocket handshake stays in its location: the @cfm_micro_<n>s ones do

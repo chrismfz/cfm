@@ -219,6 +219,47 @@ eq((ngx.header["X-CFM-Cache"]):match("store=%S+"), "store=yes", "or that it was"
 -- ---- a cfm-edge without the functions, and one that raises -------------------------------------
 metrics.data = {}
 switch = { site_cache = true, micro_cache_enforce = true }
+-- ---- cfm-edge remembers the pages that cannot be stored ------------------------------------
+do
+  local why, calls = nil, 0
+  local with = setmetatable({ cfm_cache_marked_v1 = function(_, to, cap)
+    calls = calls + 1
+    if not why then return 0 end
+    ffi.copy(to, why, math.min(#why, tonumber(cap)))
+    return #why
+  end }, { __index = edge })
+  cache._reset(with, ffi, function() return "r" end)
+  says.page = { 1, 9, 60 }
+  eq(page(), "@cfm_micro_60s", "not remembered")
+  why = "uncacheable:setcookie:PHPSESSID"
+  eq(out({}, "remembered by cfm-edge"), why, "and its reason, as it says it")
+  eq(calls, 2, "asked once for each")
+  -- the dict is an older cfm-edge's: neither read nor written
+  why = nil
+  request(); marks.data[KEY] = "=x"
+  eq(cache.micro_gate(), "@cfm_micro_60s", "the Lua's own marks do not count")
+  request({ cfm_upstream = "cfm_apache_micro", upstream_cache_status = "MISS", upstream_status = "404" })
+  ngx.ctx.cfm_micro_unstorable = "status:404"
+  cache.micro_note()
+  eq(next(marks.data), nil, "nor does it write one")
+  -- a page on trial that cfm-edge sent to its site itself: the policy's version is in the key's variable
+  says.answer = { 0, 8, 3600, "setcookie:a", site = 1 }
+  request({ cfm_upstream = "cfm_apache", cfm_micro_why = "trial", upstream_status = "200", cfm_cache_gen = "t277" })
+  cache.micro_setcookie_filter()
+  eq(asked.version, 77, "asked by the version it was let in by")
+  -- one that has the function and no memory for them: the dict, read and written
+  local without = setmetatable({ cfm_cache_marked_v1 = function() return -1 end }, { __index = edge })
+  cache._reset(without, ffi, function() return "r" end)
+  says.page = { 1, 9, 60 }
+  request(); marks.data[KEY] = "=x"
+  eq(cache.micro_gate(), nil, "the dict's mark counts"); eq(ngx.var.cfm_micro_why, "uncacheable:setcookie:x", "with its reason")
+  request({ cfm_upstream = "cfm_apache_micro", upstream_cache_status = "MISS", upstream_status = "404" })
+  ngx.ctx.cfm_micro_unstorable = "status:404"
+  cache.micro_note()
+  eq(marks.data[KEY], "status:404", "and one is written")
+  cache._reset(edge, ffi, function() return "r" end)
+end
+
 cache._reset(false)
 eq(page(), nil, "an older cfm-edge: no page"); eq(answer("MISS"), "1", "nothing stored")
 eq(cache.stats().native, false, "and says so"); eq(next(metrics.data), nil, "without a count")

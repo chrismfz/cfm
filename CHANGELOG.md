@@ -28,6 +28,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and words for what is out of the ordinary. Needs the new cfm-edge (`cfm_stats`), which the package asks for. `docs/edge-stats.md`.
 
 ### Changed
+- **The pages of a site with the Site Cache on no longer need the edge's Lua to be looked up**, where cfm-edge does a site's GETs itself (`/etc/cfm-edge/cfm-middle.conf`) and has the next version: same copies,
+  same rules, same reasons in the log. cfm-edge also remembers which pages cannot be stored. An older cfm-edge leaves these sites to the Lua as before.
 - **A client who has solved a challenge is refused for a serious WAF hit also where a lighter one stands in front of it** (with the cfm-edge released with this version). In the logs of four nodes there were six such requests, none of a visitor from Greece or Cyprus.
 - **Site cache page: "Worth a trial" lists only sites that could save an hour of the site's time a day or more.** With 10 minutes it had 143 sites over the fleet, with an hour 13. The others
   stay under "All", and the slow ones under "Need a look", with the most that each could save.
