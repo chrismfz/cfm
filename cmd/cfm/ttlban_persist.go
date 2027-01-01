@@ -212,6 +212,7 @@ func watchTTLBanShutdown(s *ttlban.Store, be firewall.Backend) {
 		saveFormAbuseOnShutdown(sig.String())
 		saveAsnRepOnShutdown(sig.String())
 		saveChallengeFlowOnShutdown(sig.String())
+		saveCrowdFilesOnShutdown(sig.String())
 		saveVhostArmsOnShutdown(sig.String())
 		saveVhostVolumeOnShutdown(sig.String())
 		saveSiteCacheHistoryOnShutdown(sig.String())

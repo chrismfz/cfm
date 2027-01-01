@@ -2,7 +2,6 @@ package webdetector
 
 import (
 	"hash/fnv"
-	"hash/maphash"
 	"math/bits"
 	"regexp"
 	"slices"
@@ -138,10 +137,10 @@ type crowdHost struct {
 }
 
 // crowdFilesT remembers which clients loaded files of which vhost. It runs
-// with the crowd's reading, so it knows the visitors when the switch goes on.
+// with the crowd's reading, so it knows the visitors when the switch goes on,
+// and is kept across a restart (challenge_crowd_persist.go).
 type crowdFilesT struct {
 	mu                    sync.Mutex
-	seed                  maphash.Seed
 	hosts                 map[string]*crowdHost
 	kept                  int   // clients of every vhost
 	full                  int64 // the last time crowdBudget refused one
@@ -152,7 +151,7 @@ type crowdFilesT struct {
 var crowdFiles = newCrowdFiles()
 
 func newCrowdFiles() *crowdFilesT {
-	return &crowdFilesT{seed: maphash.MakeSeed(), hosts: map[string]*crowdHost{}}
+	return &crowdFilesT{hosts: map[string]*crowdHost{}}
 }
 
 // crowdAdminPath: an application's back office, whose files its staff load from
@@ -162,6 +161,13 @@ var crowdAdminPath = regexp.MustCompile(`^/([^/]+/)?(wp-admin|wp-login\.php|admi
 // crowdFile reports a static file; .avif is one isStaticAssetPath does not name.
 func crowdFile(path string) bool { return groupStaticFile(path) || strings.HasSuffix(path, ".avif") }
 
+// crowdFileBit is a file's bit in a client's mask, the same after a restart.
+func crowdFileBit(path string) uint64 {
+	h := fnv.New32a()
+	h.Write([]byte(path))
+	return 1 << (h.Sum32() >> 26)
+}
+
 // observe books what a browser was served on host (normalised): a file, or a
 // page to a client of a clean ASN (clean, asked only when it matters).
 func (s *crowdFilesT) observe(rec LogRec, host string, browser bool, at time.Time, clean func(ip string) bool) {
@@ -170,7 +176,10 @@ func (s *crowdFilesT) observe(rec LogRec, host string, browser bool, at time.Tim
 		return
 	}
 	now := min(at.Unix(), time.Now().Unix()) // a clock ahead must not hold a client longer
-	client := maphash.String(s.seed, ipkey.Client(rec.IP))
+	client, ok := packClientKey(ipkey.Client(rec.IP))
+	if !ok {
+		return
+	}
 	path, qs, _ := strings.Cut(rec.URI, "?")
 	file := crowdFile(path)
 	if !strings.EqualFold(rec.Method, "get") || rec.Status != 200 && rec.Status != 206 && rec.Status != 304 ||
@@ -183,7 +192,7 @@ func (s *crowdFilesT) observe(rec LogRec, host string, browser bool, at time.Tim
 	}
 	if file {
 		s.mu.Lock()
-		s.file(host, client, maphash.String(s.seed, path), now)
+		s.file(host, client, crowdFileBit(path), now)
 		s.mu.Unlock()
 		return
 	}
@@ -227,7 +236,7 @@ func (s *crowdFilesT) stillHere(host string, client uint64, now int64) {
 }
 
 // file books a file loaded. Caller holds mu.
-func (s *crowdFilesT) file(host string, client, file uint64, now int64) {
+func (s *crowdFilesT) file(host string, client, bit uint64, now int64) {
 	h := s.host(host, now)
 	if h == nil {
 		return
@@ -260,7 +269,7 @@ func (s *crowdFilesT) file(host string, client, file uint64, now int64) {
 		c.mask = 0
 	}
 	c.at = max(c.at, now)
-	c.mask |= 1 << (file % 64)
+	c.mask |= bit
 	h.clients[client] = c
 	if p, ok := h.people[client]; ok && !p.files && c.browses() {
 		p.files = true
@@ -363,7 +372,8 @@ func (s *crowdFilesT) spares(host, ip string, at time.Time) string {
 	if h == nil {
 		return "no_visitors"
 	}
-	if c, ok := h.clients[maphash.String(s.seed, ipkey.Client(ip))]; ok {
+	client, _ := packClientKey(ipkey.Client(ip))
+	if c, ok := h.clients[client]; ok {
 		if c.browses() && now-c.at < int64(crowdMemory/time.Second) {
 			return "loaded_files"
 		}

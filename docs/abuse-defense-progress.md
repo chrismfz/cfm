@@ -380,6 +380,29 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2027-01-01 — the crowd challenge, 2 days on qualityweb (read-only)
+
+On since 2026-12-30 17:39 EET (`CHALLENGE_CROWD_ARM`, `challenge-arming.md` §4.5).
+
+- **People: the bar is met.** 214,426 client and vhost pairs got a
+  `crowd_challenge=` line. 92 were GR/CY: 90 on hosting (HostRoyale 82, NTT 8),
+  2 on a home ISP (Nova, Cyta), both solved. Of its solves one had strong input,
+  and the vhost's own arm covered it too: none had `crowd` as its only source.
+- **Pages served by the origin** (200, no static file; 12-28 / 12-29 / 12-31):
+  inharmony.gr 54,172 / 65,011 / 41,225, epiplavouniozou.gr 52,596 / 33,430 /
+  17,185, ventus.com.gr 70,842 / 65,752 / 33,086. Other arms ran on them too, so
+  the fall is not all its own. The node's CPU was ~95 % idle before and after.
+- **The node's `reached_req` did not fall** (21,471 on 12-29, 34,213 on 12-31):
+  panagos-service.gr alone is 25,269 of the latter, and there it stands down.
+- **Three holes.** (1) Every restart emptied its memory of the visitors: 9 restarts
+  in 2 days, `no_visitors` for 15 min by day, 4.4 h (inharmony) and 6.9 h (epiplavouniozou)
+  from 12-31 01:48. Fixed the same day (`crowd_files.json`). (2) Shops with almost no clean
+  visitors (panagos-service 14 GR/CY visits a day, kourtakashome 35,
+  charakidas-store) stay out of its reach, by design. (3) On inharmony a second farm,
+  ~200 addresses with dozens of pages each, no files and a rotating UA: not a crowd.
+- **Recommended to the operator:** keep it on qualityweb, the fix first, then the
+  other 7 nodes.
+
 ### 2026-12-30 — whom a targeted challenge would meet: `distributed_vhost`, `url_crawl`, repeat addresses, the segment arm (8 nodes, read-only)
 
 Client ledger to 12-30 ~12:40 EET, as far back as each node keeps it (orion from 12-27, virgo from 12-23), so the totals mix periods. "Person" = 3+ page files, a POST or a solve with input: a floor, since a client that stays challenged loads no file. Home ISP = GR/CY without the hosting and relay networks known to sit there (HostRoyale, NTT and others; Lancom was not in the list and counts as home here).

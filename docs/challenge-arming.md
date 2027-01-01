@@ -1037,6 +1037,11 @@ products alike.
   93 % on nearly every shop with a crowd, 0 to 13 % on the CDN, news and
   redirecting names. So it also stands down on www.arkoudis-service.gr (4 of 245),
   www.charakidas-store.gr (82 of 394) and where no clean ASN's client comes.
+- **Its memory survives a restart** (`challenge_crowd_persist.go`, 2027-01-01):
+  the clean ASNs' people of the last 24 h and the clients that loaded files in the
+  last hour, in `/var/lib/cfm/crowd_files.json` (every 5 min and on stop). Before, each restart
+  stood it down (`no_visitors`) for 15 minutes by day and up to 7 hours at night.
+  The crowd itself is read anew, which takes some minutes.
 - **The crowd must span 10 networks** (IPv4 /24, IPv6 /32) with requests that ask
   for a page as a browser does, so a few addresses of one block in a visitor's
   browser, or browsers loading an image script from here, challenge nobody.
