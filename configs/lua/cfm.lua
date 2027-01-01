@@ -824,14 +824,17 @@ end
 -- HELPERS
 -- ─────────────────────────────────────────────────────────────────────────────
 
+-- Returns what the daemon was told.
 local function observe_waf(ip, host, uri, method, status, reason, waf_rule_id)
   if not ip or ip == "" then return end
-  tell("observe", "/nginx/observe", cjson.encode({
+  local body = cjson.encode({
     ip = ip, host = host or "", uri = uri or "/",
     method = method or "", status = status or 403, reason = reason or "",
     waf_rule_id = waf_rule_id,
     ua = string.sub(ngx.var.http_user_agent or "", 1, 256),
-  }), { ip = ip, host = host, uri = uri, method = method })
+  })
+  tell("observe", "/nginx/observe", body, { ip = ip, host = host, uri = uri, method = method })
+  return body
 end
 
 -- ── WAF inspection counters (hit-rate denominator) ──────────────────────────
@@ -1736,6 +1739,11 @@ if waf_runs then
       local p_host = ngx.var.host or host
       local p_uri  = ngx.ctx.cfm_resumed_uri or ngx.var.request_uri or uri
       local p_meth = method
+      -- NATIVE: on a host that is `all` in cfm-middle.conf a hit on a request without a body does not get here: cfm-edge does all of this
+      -- (modules/ngx_cfm/src/hit.rs; its NATIVE-FLOW.md, step 5.5). Of the others it is told what was done, and counts whether it would have done the same
+      -- (edge_health `native-flow`).
+      local held = waf.hold and not ngx.ctx.cfm_resumed_post and waf.hold()
+      local function said(...) if held then waf.said(...) end end
 
       -- Post-clearance challenge-loop prevention: if the request already
       -- holds a valid cfm_clearance, re-challenging is pointless. What the
@@ -1810,9 +1818,14 @@ if waf_runs then
         -- A WAF test address ([webdetector] WAF_TEST_IPS) skips the push
         -- cooldown: a test run wants every hit in cfm.waf.log (the daemon
         -- keeps no state for it and logs it "test":true).
-        if waf.should_push and ((_bridge_cfg.waf_test_ips or {})[ip]
-                                or waf.should_push(SH, ip, reason, waf_action, waf_rule_id,
-                                                       waf.site_own and waf.site_own(waf_action, waf_rule_id, waf_hits))) then
+        local push_it, push_key, push_secs = waf.should_push ~= nil
+        if push_it and not (_bridge_cfg.waf_test_ips or {})[ip] then
+          push_it, push_key, push_secs = waf.should_push(SH, ip, reason, waf_action, waf_rule_id,
+                                                         waf.site_own and waf.site_own(waf_action, waf_rule_id, waf_hits))
+        end
+        if not push_it then
+          said(1, nil, push_key, push_secs)
+        else
           -- Forensic fields (UA / Referer / Content-Type) are always
           -- attached. The single cfm.waf.log now emits one JSON record
           -- per trigger carrying everything Go knows: timestamp, action,
@@ -1868,11 +1881,13 @@ if waf_runs then
             end
           end
           local about = { ip = ip, host = p_host, uri = p_uri, method = p_meth }
+          local body = cjson.encode(push)
+          said(1, body, push_key, push_secs)
           if waf_challenge_tier then
             -- its mark is there before the visitor is at the challenge, whose page asks for it
-            decision:rpc("ip_push", "POST", "/nginx/ip", cjson.encode(push), about)
+            decision:rpc("ip_push", "POST", "/nginx/ip", body, about)
           else
-            tell("ip_push", "/nginx/ip", cjson.encode(push), about)
+            tell("ip_push", "/nginx/ip", body, about)
           end
         end
         log_route(ngx.INFO, "waf_" .. waf_action .. " ip=" .. ip .. " host=" .. host ..
@@ -1912,7 +1927,7 @@ if waf_runs then
           " reason=" .. tostring(reason) .. " waf_rule_id=" .. tostring(waf_rule_id))
         ngx.header["X-CFM-Action"] = "login_capped_pc"
         ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
-        observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
+        said(2, observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id))
         return exit_refused(CFG.block_code)
       end
 
@@ -1942,6 +1957,7 @@ if waf_runs then
             path = path:gsub("^[/\\]+", "/")
           end
           local nq = waf.query_without_field(q or "", "add-to-cart")
+          local to = path .. ((nq ~= "") and ("?" .. nq) or "")
           push_and_log_waf_hit()
           log_route(ngx.INFO, "cart_crawl_redirect ip=" .. ip .. " host=" .. host ..
             " waf_rule_id=" .. tostring(waf_rule_id))
@@ -1949,7 +1965,8 @@ if waf_runs then
           ngx.header["Cache-Control"] = "no-store"
           ngx.header["Vary"] = "User-Agent"
           ngx.var.cfm_upstream = "cfm_redirect"; ngx.var.cfm_pass = ""
-          return ngx.redirect(path .. ((nq ~= "") and ("?" .. nq) or ""), 301)
+          said(3, to)
+          return ngx.redirect(to, 301)
         end
       end
 
@@ -1986,7 +2003,7 @@ if waf_runs then
           -- rule's block, its 403s count for no ban (rule_block_403.go).
           ngx.var.cfm_upstream = "cfm_block_rule"
         else
-          observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
+          said(2, observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id))
         end
       else -- challenge tier: "challenge", "challenge_v2" or "challenge_click" (only reachable
            -- when clearance_allow == false). They all serve the SAME challenge

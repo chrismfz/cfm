@@ -427,6 +427,18 @@ type Flow struct {
 	GetRefused   int64 `json:"get_refused"`
 	GetFailed    int64 `json:"get_failed"`
 	GetFailedAt  int64 `json:"get_failed_at"`
+	// Hits of the WAF (step 5.5): done by cfm-edge where the host is `all`; the daemon told of them, or not, for it had heard of that client lately; what it could
+	// not be told. Those that cfm.lua did, next to what cfm-edge would have told and done: the same, or something else.
+	HitDone     int64 `json:"hit_done"`
+	HitTold     int64 `json:"hit_told"`
+	HitQuiet    int64 `json:"hit_quiet"`
+	HitUntold   int64 `json:"hit_untold"`
+	HitUntoldAt int64 `json:"hit_untold_at"`
+	HitSame     int64 `json:"hit_same"`
+	HitDiffer   int64 `json:"hit_differ"`
+	HitDifferAt int64 `json:"hit_differ_at"`
+	HitLost     int64 `json:"hit_lost"` // windows given up before their end, for want of room: that client is told of once more
+
 	Lacked       int64 `json:"lacked"` // left to cfm.lua because cfm-edge did not have something, and when last
 	LackedAt     int64 `json:"lacked_at"`
 	// Why the others there were cfm.lua's: what they are, and what cfm-edge does not have.

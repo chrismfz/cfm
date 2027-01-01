@@ -44,6 +44,12 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 			line += fmt.Sprintf("; and %d while FP_POLICY is 0", f.LeftPolicies)
 		}
 	}
+	if f.HitDone > 0 {
+		line += fmt.Sprintf("; it did %d hits of the WAF itself (told this daemon of %d, and not of %d whose client it had heard of lately)", f.HitDone, f.HitTold, f.HitQuiet)
+	}
+	if f.HitSame+f.HitDiffer > 0 {
+		line += fmt.Sprintf("; of cfm.lua's hits without a body it would have told and done the same with %d, and something else with %d", f.HitSame, f.HitDiffer)
+	}
 	switch {
 	case f.GetFailed > 0 && now.Unix()-f.GetFailedAt < 3600:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests of its own, which passed; ", f.GetFailed)+line, ev, "\"a request's way failed\" in the edge's error log")
@@ -61,6 +67,14 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 	if ends := f.MiddleDiffer + f.MiddleShort; ends > 0 && now.Unix()-f.MiddleAt < 3600 || f.MiddleFact >= 5 && f.MiddleFact*1000 > other+f.MiddleSame {
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have sent %d requests elsewhere than cfm.lua did (another end %d, another fact %d, another question %d); ", other, f.MiddleDiffer, f.MiddleFact, f.MiddleShort)+line, ev,
 			"\"middle_differ\" in the edge's error log has what was known and both ends; nobody is sent anywhere by it")
+	}
+	if f.HitDiffer > 0 && now.Unix()-f.HitDifferAt < 3600 {
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have told or done something else than cfm.lua with %d hits of the WAF; ", f.HitDiffer)+line, ev,
+			"\"hit_differ\" in the edge's error log names the fields that differ; turn no host to `all` in /etc/cfm-edge/cfm-middle.conf")
+	}
+	if f.HitUntold > 10 && now.Unix()-f.HitUntoldAt < 3600 {
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge could not tell this daemon of %d hits of the WAF that it did itself: no record, no ban; ", f.HitUntold)+line, ev,
+			"\"the daemon was not told\" in the edge's error log")
 	}
 	return sev.add(check, "ok", line, ev, "")
 }

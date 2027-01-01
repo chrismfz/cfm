@@ -21,6 +21,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **The WAF's hits on requests without a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.5): what this daemon is told, how often for one client, and where
+  the request goes. `edge_health` `native-flow` counts them (`hit_same`, `hit_differ`) and warns of any that differs. Nothing changes for a visitor. Afterwards a site, or all, can have them done by cfm-edge with `all` instead of `on` in
+  `/etc/cfm-edge/cfm-middle.conf`, only where that cfm-edge runs.
 - **Live: what the edge does right now.** A new cfm-admin page, `GET /api/v1/system/edge-stats` and the MCP tool `edge_stats` show in one look whether a node is under attack or loaded, and by
   what: requests a second by who answered (the sites, the cache, the challenge, a block), open connections, the requests being answered this moment and what each waits for, TLS
   connections that asked nothing (by client; only counted), the challenge, the load of the edge's workers and of CFM's daemon, and how much cfm-edge does without Lua. With the last 24 hours,

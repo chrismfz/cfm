@@ -43,6 +43,10 @@ func TestNativeFlowFinding(t *testing.T) {
 		{name: "all the way, too many questions", stats: is(`,"middle":true,"get_site":1000,"left_busy":150,"lacked":150,"lacked_at":1799999900`), sev: "warn", text: "or had too many questions at once (150)"},
 		{name: "all the way, no policies", stats: is(`,"middle":true,"left_policies":1500`), sev: "ok", text: "and 1500 while FP_POLICY is 0"},
 		{name: "all the way, without them at the start", stats: is(`,"middle":true,"get_site":100000,"left_lists":150,"lacked":150,"lacked_at":1799990000`), sev: "ok", text: "it had 100000 itself"},
+		{name: "hits", stats: is(`,"middle":true,"hit_done":9,"hit_told":4,"hit_quiet":5,"hit_untold":3,"hit_untold_at":1799999900,"hit_same":130000,"hit_differ":1,"hit_differ_at":1799990000`), sev: "ok",
+			text: "it did 9 hits of the WAF itself (told this daemon of 4, and not of 5 whose client it had heard of lately); of cfm.lua's hits without a body it would have told and done the same with 130000, and something else with 1"},
+		{name: "a hit that differs", stats: is(`,"middle":true,"hit_same":130000,"hit_differ":1,"hit_differ_at":1799999000`), sev: "warn", text: "something else than cfm.lua with 1 hits"},
+		{name: "hits that nobody heard of", stats: is(`,"middle":true,"hit_done":90,"hit_untold":11,"hit_untold_at":1799999000`), sev: "warn", text: "could not tell this daemon of 11 hits"},
 		{name: "a list it does not have", stats: is(`,"differ":0,"none":4,"none_at":1799999000`), sev: "warn", text: "was asked 4 times about bans"},
 		{name: "one it did not have yesterday", stats: is(`,"differ":0,"none":4,"none_at":1799900000`), sev: "ok", text: "15 requests"},
 	} {

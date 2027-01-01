@@ -59,6 +59,7 @@ local ACTION = { "logonly", "challenge", "challenge_v2", "challenge_click", "blo
 local WAS = { "none", "logonly", "challenge", "challenge_v2", "challenge_click", "block" }
 local COUNTS = { [501] = 1, [502] = 2, [512] = 4 } -- in `uncounted`
 
+local C_push, C_hold, C_said -- what the daemon was told of hits, and the comparison of step 5.5; nil: an older cfm-edge
 local CFG, own, silent -- cfm_waf.lua's settings, those of the node's own that are the engine's, its native_silent
 local started, on, why = false, false, "start"
 local of_any_method = false -- the engine keeps a DELETE's or a GET's body from every rule but 448 (engine 23)
@@ -156,6 +157,19 @@ local function start()
   if told and tell_all then
     -- (the budget of a request that names no type of body: the engine reads the query by it too)
     pcall(tell_all, CFG.enabled == true and 1 or 0, (util.header_lines()), math.min(util.body_budget({}), 1e9))
+  end
+  -- and do what follows from a hit (step 5.5): how often it may tell the daemon of one client, and whether rule 530 sends a crawler on. A window that
+  -- is no whole number of seconds within a day it is not told, and then hits stay here
+  pcall(ffi.cdef, [[
+    void cfm_hit_told_v1(uint32_t push_secs, int redirect);
+    int cfm_hit_hold_v1(void *r);
+    void cfm_hit_said_v1(void *r, int what, const char *text, size_t len, const char *key, size_t key_len, uint32_t secs);
+    int cfm_waf_push_v1(const char *key, size_t len, uint32_t secs);
+  ]])
+  C_push, C_hold, C_said = symbol("cfm_waf_push_v1"), symbol("cfm_hit_hold_v1"), symbol("cfm_hit_said_v1")
+  local tell_hits = symbol("cfm_hit_told_v1")
+  if told and tell_hits and _M.whole_secs(CFG.push_cooldown_sec) then
+    pcall(tell_hits, CFG.push_cooldown_sec, CFG.wc_cart_crawl_redirect == false and 0 or 1)
   end
 end
 
@@ -271,6 +285,26 @@ function _M.decide(ctx, line)
   return v
 end
 
+function _M.whole_secs(n) return type(n) == "number" and n >= 1 and n <= 86400 and n % 1 == 0 end
+
+-- Is this the first time in `secs` that the daemon is told of `key`? One count for this Lua and for cfm-edge's own requests. nil: cfm-edge has
+-- none (an older one), or cannot say.
+function _M.push_first(key, secs)
+  if not C_push or not _M.whole_secs(secs) then return nil end
+  local n = tonumber(C_push(key, #key, secs))
+  if n < 0 then return nil end
+  return n == 1
+end
+
+-- Right after the verdict on this request: does cfm-edge hold what follows against what it would do itself (NATIVE-FLOW.md, step 5.5)? Then it
+-- is told all of it, in order: said(1, <what the daemon was told, or nil: it had heard of this client>, <key>, <seconds>), said(2, <what it was told of the refusal>),
+-- said(3, <where a crawler was sent>).
+function _M.hold() return C_hold ~= nil and C_said ~= nil and C_hold(get_request()) == 1 end
+function _M.said(what, text, key, secs)
+  text, key = text or "", key or ""
+  C_said(get_request(), what, text, #text, key, #key, secs or 0)
+end
+
 -- cfm_waf.lua's, at a worker's first request, whatever becomes of that: cfm-edge itself waits for it.
 function _M.begin() if not started then start() end end
 
@@ -281,6 +315,6 @@ function _M.init(cfg, own_settings, native_silent)
 end
 
 -- tests only: starts the worker anew; functions: in place of the engine's, by name.
-function _M._restart(functions) started, on, why, of_any_method, C = false, false, "start", false, functions end
+function _M._restart(functions) started, on, why, of_any_method, C = false, false, "start", false, functions; C_push, C_hold, C_said = nil end
 
 return _M
