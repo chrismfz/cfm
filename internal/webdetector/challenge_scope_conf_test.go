@@ -53,6 +53,7 @@ func exactLocations(t *testing.T, conf, path string) []string {
 func TestVerifyLocations_WebListenersClearTheScopeHeaders(t *testing.T) {
 	clearPanel := regexp.MustCompile(`proxy_set_header\s+X-CFM-Panel-Port\s+"";`)
 	clearPort := regexp.MustCompile(`proxy_set_header\s+X-Forwarded-Port\s+"";`)
+	tls := regexp.MustCompile(`(?m)^\s*proxy_set_header\s+X-CFM-TLS\s+\$cfm_tls_stamp;`)
 	for _, f := range []string{"../../configs/cfm-edge.conf"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -65,6 +66,9 @@ func TestVerifyLocations_WebListenersClearTheScopeHeaders(t *testing.T) {
 		for i, loc := range locs {
 			if !clearPanel.MatchString(loc) || !clearPort.MatchString(loc) {
 				t.Errorf("%s: /__cfm_verify #%d does not clear X-CFM-Panel-Port and X-Forwarded-Port — a client could claim a panel scope", f, i+1)
+			}
+			if len(tls.FindAllString(loc, -1)) != 1 {
+				t.Errorf("%s: /__cfm_verify #%d does not set X-CFM-TLS once, by cfm-edge: a client could send its own and choose its fingerprint", f, i+1)
 			}
 		}
 	}

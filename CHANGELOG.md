@@ -21,6 +21,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`cfm edge check` says when `cfm.lua` does not run, or fails on visitors' requests** (`edge-lua`). Such a request passes to its site without WAF and challenge, and until now only a line in the edge's error log said so.
 - **The WAF's hits on requests without a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.5): what this daemon is told, how often for one client, and where
   the request goes. `edge_health` `native-flow` counts them (`hit_same`, `hit_differ`) and warns of any that differs. Nothing changes for a visitor. Afterwards a site, or all, can have them done by cfm-edge with `all` instead of `on` in
   `/etc/cfm-edge/cfm-middle.conf`, only where that cfm-edge runs.
@@ -30,12 +31,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   needs the cfm-edge that is released with this version. The Lua can lose the end of a transfer to a server that reads slowly and still sends: of 3 MB, 60 KB arrived in the test, and all of it by cfm-edge.
 
 ### Changed
+- **What the daemon is told of a client's connection with a solved challenge is cfm-edge's own text now** (`$cfm_tls_stamp`; `edge-native/0026-tls-stamp`), on the web's ports and the panel's: the same fields, byte for byte.
+  **It needs the cfm-edge that has it**: upgrade that first, or both together.
+- cfm-admin's "temporarily unavailable" answer, while the daemon is down, needs no Lua.
 - **How often this daemon is told of one client's WAF hits is counted by cfm-edge** (the next one), for its own requests and the Lua's together; an older cfm-edge leaves it to the Lua as before. An unblock still ends it, of an IPv6 address now for its whole /64, and
   `cfm unblock` names it as "a WAF hit lately" instead of a number of keys. The dashboard's card "WAF push cooldowns" counts clients, not keys.
 - **No WAF rule runs inside a cPanel / WHM / webmail session on the panel ports** (`/cpsess…/`). Opening `information_schema` in phpMyAdmin was a 403 of rule 301. cPanel itself lets nobody in there who is not logged in.
 - **Port 2222 is redirected to the edge only where DirectAdmin may be.** On a cPanel node without it nothing listens behind the port, and only strangers tried it. The daemon drops the redirect and its firewall accept at its start.
 
 ### Fixed
+- **The DNAT failsafe hears of a broken `cfm.lua` again.** Since cfm-edge takes a request's first steps itself (`cfm-flow.conf` `on`), its health probe `/__ssl_debug` no longer went through `cfm.lua` and said 200 while
+  every request that needs it was a 500: the sites would not have been handed to their own server. No node had a broken one.
 - **While the CFM daemon is down, cPanel's login opens instead of a 502**, and also while only the part of it that serves the challenge page is. On the panel ports a browser was sent to the challenge, whose page is the daemon's. The same where the edge cannot
   read the daemon's secret: there the challenge came back for ever. A blocked address stays blocked.
 

@@ -74,6 +74,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | X | `native-ask` | the edge's `/cfm-admin/native-stats` |
 | Y | `native-http3` | `/var/lib/cfm/http3.policy`, `/run/cfm/http3.policy`, the edge's `/cfm-admin/native-stats` |
 | Z | `native-post` | the edge's `/cfm-admin/native-stats` |
+| AB | `edge-lua` | the edge's `/__ssl_debug`, its error log |
 | AA | `panel-front-door` | the daemon's own question to the panel ports, `/var/log/cfm-edge/access-panel.log` |
 
 ### A. Engine + version trap (`engine-version-trap`)
@@ -633,7 +634,7 @@ without, at each reading. Never behind a trusted proxy.
 | `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
 | `*_run` | how many had none since the last one seen |
 | `syn` (the daemon's count, since its start) | TLS connections with the client's SYN (`$cfm_syn`) and without, by their first request: `seen`, `none`, and `none_run`, how many in a row had none |
-| `tuple` | the requests that needed a `tls_fp`: `seen` (by 16 per worker), `none`, `none_at` the last time there was none, `panel_seen` and `panel_none` on the panel ports. `tuple_measured` is false until one was counted: with `FP_POLICY = 0` only a WAF hit and `/__cfm_verify` need one |
+| `tuple` | the requests that needed a `tls_fp`: `seen` (by 16 per worker), `none`, `none_at` the last time there was none, `panel_seen` and `panel_none` on the panel ports. `tuple_measured` is false until one was counted: with `FP_POLICY = 0` only a WAF hit needs one |
 
 `warn`:
 - one request without a `tls_fp` in the last 24 h;
@@ -837,6 +838,18 @@ Two looks at the redirected panel ports (`docs/panel-dnat.md`), both only report
   three addresses or more, a tenth of all or more, and three times the share of the day before (half of all where that day has under 200 requests: the log is new after each night's rotation). What an armed policy refuses does not count. It is there because the first question comes from the node itself, which the WAF and the policies leave alone.
 
 `would_off` is how often since the daemon's start the question failed three times in a row: the evidence for letting it switch the panel DNAT off. The way in is `cfm dnat cpanel off`.
+
+### AB. Does `cfm.lua` run (`edge-lua`)
+
+What cfm-edge does not answer itself goes through `cfm.lua`. It can fail in two ways:
+
+- It does not load, or stops at once: a 500 for each of those requests. `/__ssl_debug` goes through it too (`cfm_flow off;` in that location), so the DNAT failsafe hears of it and hands the sites to their own server. `critical`.
+- It stops later, on a visitor's request. That request passes to its site without WAF and challenge, and the probe does not hear of it, for the node's own requests leave `cfm.lua` before. The edge's error log says
+  `[cfm] request_failure`, with the line in the Lua. `critical` from the first one in the last hour.
+- Only its question to the WAF stops (`[cfm] waf_error`): that request goes on without the WAF, and the rest still runs for it. `critical` too.
+
+`warn`: `cfm_panel.lua` failed on a request, which went to cPanel unchecked (`[cfm_panel] request_failure`); another Lua of the edge stopped (`lua entry thread aborted`); `/__ssl_debug` is neither its own answer nor an error.
+It reads the newest 50,000 lines of the log, and no further back than its last rotation.
 
 ## Output
 
