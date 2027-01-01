@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Requests with a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.6): whether the body is read, all that the WAF is asked, what an upload is handed to
+  ClamAV as, and the hits of the WAF on them. `edge_health` `native-flow` counts them (`body_same`, `body_differ`) and warns of any that differs. Nothing changes for a visitor. Afterwards a site, or all, can have forms, logins and uploads done by cfm-edge with
+  `whole` in `/etc/cfm-edge/cfm-middle.conf`, only where that cfm-edge runs, and with `on` in `cfm-post.conf`.
+  cfm-edge hears from the Lua what `CFM_POST_RESUME_ENABLE`, `_MAX_LEN` and `_TTL_SEC` say (an hour at the most), and `edge_health` warns of a challenged form that is lost, of one that came back and passed unread, and of a request that passed
+  without this daemon's word.
+
+### Fixed
+- `cfm edge check` (`native-fp`) no longer says "unknown" because no request read its fingerprint for the policies, where cfm-edge did the requests itself: it reads the
+  fingerprint there, and the Lua that counted it never ran. It still says so when `cfm.lua` had a thousand requests and read none.
 
 ## 2027.01.01
 
@@ -33,12 +42,6 @@ _Nothing yet._
   check also watches what real visitors get there, and says when browsers get the login without the challenge. It only reports: nothing is switched.
 - **cfm-edge can carry a cPanel account transfer itself**, by port, in the place of `cfm_panel_tunnel.lua` (`/etc/cfm-edge/cfm-tunnel-2087.conf`; `docs/panel-dnat.md`, "Account transfers"). Off until the file is there; it
   needs the cfm-edge that is released with this version. The Lua can lose the end of a transfer to a server that reads slowly and still sends: of 3 MB, 60 KB arrived in the test, and all of it by cfm-edge.
-
-- **Requests with a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.6): whether the body is read, all that the WAF is asked, what an upload is handed to
-  ClamAV as, and the hits of the WAF on them. `edge_health` `native-flow` counts them (`body_same`, `body_differ`) and warns of any that differs. Nothing changes for a visitor. Afterwards a site, or all, can have forms, logins and uploads done by cfm-edge with
-  `whole` in `/etc/cfm-edge/cfm-middle.conf`, only where that cfm-edge runs, and with `on` in `cfm-post.conf`.
-  cfm-edge hears from the Lua what `CFM_POST_RESUME_ENABLE`, `_MAX_LEN` and `_TTL_SEC` say (an hour at the most), and `edge_health` warns of a challenged form that is lost, of one that came back and passed unread, and of a request that passed
-  without this daemon's word.
 
 ### Changed
 - **What the daemon is told of a client's connection with a solved challenge is cfm-edge's own text now** (`$cfm_tls_stamp`; `edge-native/0026-tls-stamp`), on the web's ports and the panel's: the same fields, byte for byte.
