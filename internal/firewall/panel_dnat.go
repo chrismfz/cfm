@@ -28,6 +28,15 @@ func PanelDNATMappings() []PanelDNATMapping {
 
 const directAdminPort = 2222
 
+// The user agents of the daemon's own question to the redirected panel ports
+// (internal/dnat/panel_front_door.go), as a program and as a browser. Here for
+// the packages that have to know it again: the challenge server shows it the
+// page, and cfm-edge.conf and edge_health leave it out of the visitors.
+const (
+	PanelFrontDoorUA        = "cfm-panel-front-door/1"
+	PanelFrontDoorBrowserUA = "Mozilla/5.0 (X11; Linux x86_64) " + PanelFrontDoorUA
+)
+
 // Where the panels live; vars for tests.
 var (
 	cpanelRoot      = "/usr/local/cpanel"

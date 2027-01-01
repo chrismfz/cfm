@@ -8,6 +8,7 @@ package apiserver
 //     the WAF and the policies leave alone, so an edge that refuses everybody else shows only here.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 
 	"cfm/internal/dnat"
 	"cfm/internal/edgelog"
+	"cfm/internal/firewall"
 )
 
 const (
@@ -29,6 +31,10 @@ const (
 	edgeHealthPanelMinClients = 3
 	edgeHealthPanelMinShare   = 0.10
 	edgeHealthPanelTimes      = 3.0
+	// With fewer than this to hold it against (the log is new after each night's rotation) only half of all is many.
+	edgeHealthPanelBase     = 200
+	edgeHealthPanelAlone    = 0.50
+	edgeHealthPanelStaleSec = 300
 )
 
 var (
@@ -40,7 +46,8 @@ var (
 	panelUpRe     = regexp.MustCompile(` up=(\S*)`)
 	panelClientRe = regexp.MustCompile(` client=(\S+)`)
 	// what $cfm_upstream says when cfm_panel.lua ended the request itself, or nobody set it
-	panelEdgesOwnRe = regexp.MustCompile(`^(cfm_panel_\d+|cfm_block\S*|-|)$`)
+	// (not cfm_block_policy: an operator armed that)
+	panelEdgesOwnRe = regexp.MustCompile(`^(cfm_panel_\d+|-|)$`)
 )
 
 // panelSeen is one kind of request in one span of time.
@@ -75,6 +82,10 @@ func panelKind(uri string) string {
 func panelFrontDoorFinding(ctx context.Context, now time.Time, sev *severityTracker) map[string]any {
 	const check = "panel-front-door"
 	door := edgeHealthPanelDoor()
+	if door.Error != "" || (!door.At.IsZero() && now.Sub(door.At) > edgeHealthPanelStaleSec*time.Second) {
+		return sev.add(check, "unknown", "the daemon cannot ask the panel ports: "+cmp.Or(door.Error, "its last question is of "+door.At.Format(time.RFC3339)),
+			map[string]any{"measured": false, "asked": door}, "")
+	}
 	if door.At.IsZero() {
 		return sev.add(check, "ok", "the panel ports do not go through the edge here (or the daemon has just started and has not asked yet)",
 			map[string]any{"measured": false, "would_off": door.WouldOff}, "")
@@ -83,7 +94,7 @@ func panelFrontDoorFinding(ctx context.Context, now time.Time, sev *severityTrac
 	seen := map[string]*[2]panelSeen{"sessions": {}, "front door": {}}
 	_, scanned, err := edgeHealthPanelScan(ctx, edgeHealthPanelTail, func(line string) {
 		// DirectAdmin's port on a node without it (an older CFM: strangers only), and the daemon's own question
-		if strings.Contains(line, ":12222 ") || strings.Contains(line, dnat.PanelFrontDoorUA) {
+		if strings.Contains(line, ":12222 ") || strings.Contains(line, firewall.PanelFrontDoorUA) {
 			return
 		}
 		line = stripQuoted(line) // what a client wrote cannot pass for a field of ours
@@ -130,7 +141,8 @@ func panelFrontDoorFinding(ctx context.Context, now time.Time, sev *severityTrac
 		}
 		line = append(line, fmt.Sprintf("%s: %d of %d in the last hour, %d of %d in the day before", kind, h.bad, h.all, d.bad, d.all))
 		if h.bad >= edgeHealthPanelMinBad && len(h.clients) >= edgeHealthPanelMinClients &&
-			h.share() >= edgeHealthPanelMinShare && h.share() >= edgeHealthPanelTimes*d.share() {
+			(d.all >= edgeHealthPanelBase && h.share() >= edgeHealthPanelMinShare && h.share() >= edgeHealthPanelTimes*d.share() ||
+				d.all < edgeHealthPanelBase && h.share() >= edgeHealthPanelAlone) {
 			worse = append(worse, kind)
 		}
 	}

@@ -161,7 +161,11 @@ func TestPanelListenerConfig_DecideRouteIsInternalOnlyWhileChallengeAndVerifySta
 	s := string(b)
 
 	exactDecide := "location = /__cfm_panel_decide { internal;"
-	exactChallenge := "location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge;"
+	// where the page does not come, the panel's login does (docs/panel-dnat.md): one named location for each listener
+	exactChallenge := "location = /__cfm_challenge { access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge;"
+	if named, all := strings.Count(s, "location @cfm_panel_no_challenge { access_by_lua_block { return; } content_by_lua_block {"), strings.Count(s, exactChallenge); named != all {
+		t.Fatalf("%d listeners name @cfm_panel_no_challenge, %d have it", all, named)
+	}
 	// The verify location stamps the client's TLS ClientHello (X-CFM-TLS) so
 	// panel solves carry a fingerprint like web solves do — see Phase 2b in
 	// docs/edge-unification-plan.md. The clear-then-pcall(stamp) shape mirrors

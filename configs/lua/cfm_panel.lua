@@ -229,8 +229,13 @@ end
 -- file's client's, and cfm-edge's own, which every site's requests feed.
 local function panel_daemon_away(err)
     if type(err) == "string" and err ~= "" then
-        return err:sub(1, 5) ~= "http " and err ~= "decode_failed"
+        if err:sub(1, 5) ~= "http " and err ~= "decode_failed" then return true end
     end
+    -- its decisions may come while its challenge page does not: another listener of its
+    -- (@cfm_panel_no_challenge in the panel listeners, which marks it)
+    local sh = ngx.shared.cfm_decisions
+    if sh and sh:get("panel_challenge_gone") then return true end
+    if err then return false end
     if panel_decision then
         local okb, open = pcall(panel_decision.breaker_should_skip, panel_decision, "decision")
         if okb and open == true then return true end
@@ -1062,8 +1067,12 @@ end
 -- A page inside a cPanel / WHM / webmail session. cpsrvd lets nobody in there who is not logged
 -- in (the number and the session's cookie have to fit), and what is done there is what a WAF looks
 -- for: SQL in phpMyAdmin's addresses, PHP in the file editor.
-local function is_session_uri(uri)
-    return uri:find("^/cpsess%d+/") ~= nil
+-- Both as nginx reads the path and as it was sent: cpsrvd gets the latter, so one that only
+-- becomes a session's by its dot segments is none. DirectAdmin has no such sessions.
+local function is_session_uri(uri, origin)
+    if not uri:find("^/cpsess%d+/") or origin:find(":2222", 1, true) then return false end
+    local raw = (ngx.var.request_uri or ""):match("^[^?]*"):lower():gsub("%%2e", "."):gsub("%%2f", "/"):gsub("%%5c", "/"):gsub("\\", "/")
+    return raw:find("^/cpsess%d+/") ~= nil and not (raw .. "/"):find("/%.%.?/")
 end
 
 local function is_human_entry_uri(uri)
@@ -1271,7 +1280,7 @@ end
 -- Not inside a session (operator decision 2027-01-01; before, opening `information_schema` in phpMyAdmin
 -- was a 403 of rule 301). The fingerprint policy below still covers it.
 local waf_mode = resolve_panel_mode("CFM_PANEL_WAF", panel_bridge_cfg and panel_bridge_cfg.panel_waf_mode)
-if waf_mode ~= "off" and not is_session_uri(uri) and uri ~= decision_uri and uri ~= "/__cfm_verify" then
+if waf_mode ~= "off" and not is_session_uri(uri, origin) and uri ~= decision_uri and uri ~= "/__cfm_verify" then
     local waf_enforce = (waf_mode == "enforce")
     local okp, waf_action, waf_reason = pcall(panel_waf_probe, client_ip, normalized_host, uri, ngx.var.args or "", method, ua, panel_scope, waf_enforce)
     if okp and waf_enforce and waf_action == "block" then
@@ -1341,6 +1350,8 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
     -- operator can see WHY the cookie was rejected without flipping the
     -- whole error_log level. Successful validations still log at NOTICE.
     local trace_level = (clearance_ok and ngx.NOTICE) or ngx.WARN
+    -- (the daemon's own question, once a minute on every port: internal/dnat/panel_front_door.go)
+    if client_ip == "127.0.0.1" and ua:find("cfm-panel-front-door/", 1, true) then trace_level = ngx.NOTICE end
     ngx.log(
         trace_level,
         "[cfm_panel_trace] phase=validate_next",
@@ -1436,7 +1447,7 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
         -- of cPanel's own login, so the browser goes there (operator decision 2027-01-01: no
         -- service stops because CFM does). Only what is known of the node opens this door: an
         -- answer that did not come, never one visitor's failed page.
-        if panel_daemon_away(dec_err) then
+        if PANEL_FAIL_OPEN and panel_daemon_away(dec_err) then
             local sh = ngx.shared.cfm_decisions
             if not sh or sh:add("panel_daemon_away", 1, 60) then
                 ngx.log(ngx.ERR, "[cfm_panel] the daemon does not answer (", tostring(dec_err or "left alone"),

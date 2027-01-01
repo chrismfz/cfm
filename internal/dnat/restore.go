@@ -55,7 +55,7 @@ func RestoreOnStartup(ctx context.Context, scope DNATScope, backend firewall.Bac
 		if enabled, present := LoadIntent(scope); !present || !enabled {
 			return
 		}
-		on, _ := scopeStatus(scope, backend)
+		on, statusErr := scopeStatus(scope, backend)
 		if on {
 			// Only a chain the previous run left in place (on at the first
 			// check): one that came up while we waited was installed now, by
@@ -68,7 +68,9 @@ func RestoreOnStartup(ctx context.Context, scope DNATScope, backend firewall.Bac
 			}
 			return
 		}
-		first = false
+		if statusErr == nil {
+			first = false // it was off; one that could not be read is asked again
+		}
 		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		ok, reason := probeEdgeHealthy(probeCtx, scope, ports)
 		cancel()
@@ -172,12 +174,22 @@ func reapplyPanelPortsIfChanged(backend firewall.Backend) {
 	if len(have) == 0 || maps.Equal(have, want) {
 		return
 	}
+	// `cfm dnat cpanel off` takes the table away and then writes its intent: looked at once more right before, and after.
+	off := func() bool { enabled, present := LoadIntent(ScopeCPanel); return !present || !enabled }
+	if on, err := scopeStatus(ScopeCPanel, backend); err != nil || !on || off() {
+		return
+	}
 	if err := scopeEnable(ScopeCPanel, backend); err != nil {
 		state := "ON"
 		if on, _ := scopeStatus(ScopeCPanel, backend); !on {
 			state = "OFF"
 		}
 		LogTransition(ScopeCPanel, state, "startup", fmt.Sprintf("re-apply the panel ports failed: %v", err))
+		return
+	}
+	if off() {
+		err := backend.PanelDNATOff()
+		LogTransition(ScopeCPanel, "OFF", "startup", fmt.Sprintf("re-applied the panel ports, and took them away again: it was switched off meanwhile (%v)", err))
 		return
 	}
 	LogTransition(ScopeCPanel, "ON", "startup", fmt.Sprintf("re-applied: the redirected panel ports are %s now", strings.Join(slices.Sorted(maps.Keys(want)), ", ")))

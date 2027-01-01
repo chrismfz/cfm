@@ -87,7 +87,7 @@ local function run(opts)
       scheme = "https", args = "",
     },
     req = { get_method = function() return "GET" end, get_uri_args = function() return {} end, is_internal = function() return false end },
-    shared = { cfm_decisions = { get = function() return nil end, set = function() end, add = function() return true end, delete = function() end },
+    shared = { cfm_decisions = { get = function(_, k) return opts.page_gone and k == "panel_challenge_gone" and 1 or nil end, set = function() end, add = function() return true end, delete = function() end },
                cfm_stats = { get = function() return nil end, set = function() end } },
     now = function() return 1000 end, time = function() return 1000 end,
     log = function(_, ...)
@@ -271,6 +271,11 @@ do
     end
     local _, last = run({ mode = mode, verdict = allow })
     assert_true(last and last.action == "redirect", "the daemon is there (" .. mode .. "): the challenge")
+  end
+  -- its decisions come, its challenge page does not
+  for _, v in ipairs({ allow, with("http 500 body=x") }) do
+    local ngx, last = run({ mode = "enforce", verdict = v, page_gone = true })
+    assert_true(last == nil and ngx.var.cfm_upstream == "cfm_panel_origin", "nobody serves the page: no challenge")
   end
   local _, last = run({ mode = "enforce", verdict = { ip_action = "block", vhost_action = "allow" }, breaker_open = true })
   assert_true(last and last.code == 403, "a block stays a block")

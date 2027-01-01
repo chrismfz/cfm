@@ -19,9 +19,18 @@ type panelPortsBackend struct {
 	ons       []int
 	accepts   int
 	onErr     error
+	offs      int
+	during    func() // while it is installed
+	failFirst int    // status reads that fail
 }
 
+func (b *panelPortsBackend) PanelDNATOff() error { b.offs++; return nil }
+
 func (b *panelPortsBackend) PanelDNATStatus() (bool, string, error) {
+	if b.failFirst > 0 {
+		b.failFirst--
+		return false, "", fmt.Errorf("nft: timeout")
+	}
 	var s strings.Builder
 	s.WriteString("table inet cfm_panel_redirect {\n\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat - 1; policy accept;\n\t\tiif \"lo\" accept\n")
 	for _, p := range b.ports {
@@ -33,6 +42,9 @@ func (b *panelPortsBackend) PanelDNATStatus() (bool, string, error) {
 
 func (b *panelPortsBackend) PanelDNATOn(priority int) error {
 	b.ons = append(b.ons, priority)
+	if b.during != nil {
+		b.during()
+	}
 	return b.onErr
 }
 
@@ -90,5 +102,28 @@ func TestRestoreOnStartup_ReappliesThePanelPorts(t *testing.T) {
 	RestoreOnStartup(context.Background(), ScopeCPanel, b)
 	if len(b.ons) != 1 {
 		t.Fatal("DirectAdmin's port was not added")
+	}
+
+	// the first read fails (nft is slow at a start): the next one still compares
+	t.Setenv("HTTP_PORT", "1")
+	t.Setenv("HTTPS_PORT", "1")
+	t.Setenv("CFM_DNAT_STARTUP_STEP_MS", "10")
+	b = &panelPortsBackend{ports: six, failFirst: 1}
+	RestoreOnStartup(context.Background(), ScopeCPanel, b)
+	if len(b.ons) != 1 {
+		t.Fatal("after a read that failed the ports were not compared")
+	}
+
+	// switched off while it is re-applied: it stays off
+	b = &panelPortsBackend{ports: six, during: func() { _ = PersistIntent(ScopeCPanel, false) }}
+	RestoreOnStartup(context.Background(), ScopeCPanel, b)
+	if len(b.ons) != 1 || b.offs != 1 {
+		t.Fatalf("installed %d times, taken away %d times", len(b.ons), b.offs)
+	}
+	// and right before
+	b = &panelPortsBackend{ports: six}
+	reapplyPanelPortsIfChanged(b)
+	if len(b.ons) != 0 {
+		t.Fatal("re-applied although it is switched off")
 	}
 }

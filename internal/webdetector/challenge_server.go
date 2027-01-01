@@ -1889,15 +1889,22 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// next (single parse + sanitize; reused below)
 		next := normalizeChallengeNext(r.URL.Query().Get("next"))
 
+		// The daemon's own question whether the page comes, on the panel ports
+		// (internal/dnat/panel_front_door.go): from 127.0.0.1, which is ignored, and
+		// which would be "solved" every minute. It gets the page, and nothing is booked.
+		frontDoor := ip.IsLoopback() && r.UserAgent() == firewall.PanelFrontDoorBrowserUA && strings.HasPrefix(clearanceScope(r), "panel:")
+
 		// Global ignore: auto-solve + release (no challenge page, no abuse tracking).
-		if s.shouldIgnoreIP(ip) {
+		if !frontDoor && s.shouldIgnoreIP(ip) {
 			host := trustedForwardedHost(r)
 			s.autoSolveAndRelease(w, r, ip, host, next, "page")
 			return
 		}
 
 		// Self-protection: rate limit challenge page requests per IP.
-		if ok, retry, bannedNow := s.rlAllow(ip.String(), rlKindPage); !ok {
+		if frontDoor {
+			// (not counted)
+		} else if ok, retry, bannedNow := s.rlAllow(ip.String(), rlKindPage); !ok {
 			if bannedNow {
 				s.rlLogAbuse(r, ip.String(), rlKindPage, retry)
 				s.rlPageFirewallBlock(ip, trustedForwardedHost(r))

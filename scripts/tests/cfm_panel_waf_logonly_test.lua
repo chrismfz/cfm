@@ -79,12 +79,12 @@ local function run(opts)
     HTTP_TEMPORARY_REDIRECT = 307, HTTP_FORBIDDEN = 403, HTTP_NOT_FOUND = 404, HTTP_INTERNAL_SERVER_ERROR = 500,
     header = {}, ctx = {},
     var = {
-      uri = opts.uri or "/", request_uri = opts.uri or "/",
+      uri = opts.uri or "/", request_uri = opts.raw or opts.uri or "/",
       host = "cpanel.example.com",
       remote_addr = opts.ip or "203.0.113.9", http_authorization = "",
       http_user_agent = opts.ua or "Mozilla/5.0", http_cookie = "",
       cookie_cfm_ok = "", cookie_cfm_clearance = "",
-      cfm_panel_origin = "https://127.0.0.1:2087", cfm_panel_challenge_mode = "forced",
+      cfm_panel_origin = opts.origin or "https://127.0.0.1:2087", cfm_panel_challenge_mode = "forced",
       cfm_panel_challenge_location = "/__cfm_challenge", server_port = "12087",
       scheme = "https", args = opts.args or "",
     },
@@ -238,6 +238,15 @@ do
     local _, last = run({ mode = "enforce", waf_hit = hit, uri = u })
     assert_true(#checks == 1 and last and last.code == 403, "no session: " .. u)
   end
+  -- cpsrvd gets the address as it was sent: what only nginx's reading makes a session's is none
+  for _, raw in ipairs({ "/a/../cpsess1/y", "/a/%2e%2E/cpsess1/y?q=1", "//cpsess1/y", "/%63psess1/y", "/cpsess1/x/../y", "/cpsess1/x/%2E./y", "/cpsess1/x%2f..%2fy", "/cpsess1/x\\..\\y", "/cpsess1/x/.." }) do
+    local _, last = run({ mode = "enforce", waf_hit = hit, uri = "/cpsess1/y", raw = raw })
+    assert_true(#checks == 1 and last and last.code == 403, "no session by its raw address: " .. raw)
+  end
+  local ngx = run({ mode = "enforce", waf_hit = hit, uri = "/cpsess1/a b..c", raw = "/cpsess1/a%20b..c?x=/../" })
+  assert_true(#checks == 0 and ngx.var.cfm_upstream == "cfm_panel_origin", "dots in a name, or behind the ?, are no segment")
+  local _, last = run({ mode = "enforce", waf_hit = hit, uri = "/cpsess1/y", origin = "https://127.0.0.1:2222" })
+  assert_true(#checks == 1 and last and last.code == 403, "DirectAdmin has no such sessions")
 end
 
 -- 9) ENFORCE but a non-block hit (logonly/challenge tier) must NOT deny — only

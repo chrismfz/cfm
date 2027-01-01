@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,35 +52,60 @@ func TestCheckFrontDoor(t *testing.T) {
 		return out
 	}
 	cpanel := map[string]doorAnswer{"program /": {st: 200}}
+	none := map[string]doorAnswer{}
 	for _, tc := range []struct {
 		name        string
 		edge, panel map[string]doorAnswer
 		want        string // "": all well
 	}{
-		{"well", well, nil, ""},
-		{"an absolute address", with("browser /", doorAnswer{st: 307, loc: "https://x.example:2083" + page}), nil, ""},
-		{"cPanel wants a login first", with("program /", doorAnswer{st: 401}), nil, ""},
-		{"the login without a challenge (no daemon)", with("browser /", doorAnswer{st: 200}), nil, ""},
-		{"cPanel's own redirect", with("browser /", doorAnswer{st: 301, loc: "https://x.example:2083/"}), nil, ""},
-		{"the Lua does not load", with("program /", doorAnswer{st: 500}), cpanel, "through the edge: status 500; cPanel itself answers"},
-		{"everybody is refused", with("program /", doorAnswer{st: 403}), cpanel, "status 403"},
-		{"the edge hangs", with("program /", down), cpanel, "no answer"},
+		{"well", well, none, ""},
+		{"an absolute address", with("browser /", doorAnswer{st: 307, loc: "https://x.example:2083" + page}), none, ""},
+		{"cPanel wants a login first", with("program /", doorAnswer{st: 401}), none, ""},
+		{"the login without a challenge (no daemon)", with("browser /", doorAnswer{st: 200}), none, ""},
+		{"cPanel's own redirect", with("browser /", doorAnswer{st: 301, loc: "https://x.example:2083/"}), none, ""},
+		{"the Lua does not load", with("browser /", doorAnswer{st: 500}), cpanel, "a browser: status 500; cPanel itself answers"},
+		{"programs are refused", with("program /", doorAnswer{st: 403}), cpanel, "status 403; cPanel itself answers"},
+		{"the edge hangs", with("browser /", down), cpanel, "no answer"},
 		{"cPanel restarts", with("program /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": down}, ""},
 		{"cPanel is broken itself", with("program /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": {st: 503}}, ""},
-		{"browsers are refused", with("browser /", doorAnswer{st: 403}), nil, "a browser: status 403"},
-		{"the challenge page does not come", with("browser "+page, doorAnswer{st: 502}), nil, "a browser's challenge page: status 502"},
+		{"the login, and cPanel restarts", with("browser /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": down}, ""},
+		{"the challenge page does not come", with("browser "+page, doorAnswer{st: 502}), cpanel, "a browser's challenge page: status 502"},
+		{"nobody serves it", with("browser "+page, doorAnswer{st: 307, loc: "/"}), cpanel, "nobody serves it"},
+		{"it is a redirect, as for a solved one", with("browser "+page, doorAnswer{st: 303, loc: "/"}), cpanel, "a browser's challenge page: status 303"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			edge, _ := door(t, tc.edge)
 			panel, direct := door(t, tc.panel)
-			got := checkFrontDoor(context.Background(), firewall.PanelDNATMapping{From: 2083, To: 12083}, edge, panel)
+			got := checkFrontDoor(context.Background(), firewall.PanelDNATMapping{From: 2083, To: 12083}, true, edge, panel)
 			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
 				t.Fatalf("%q, want %q", got, tc.want)
 			}
-			if tc.panel == nil && len(*direct) != 0 {
+			if len(tc.panel) == 0 && len(*direct) != 0 {
 				t.Fatal("cPanel was asked directly although the edge answered")
 			}
 		})
+	}
+}
+
+// As a program only the port whose turn it is, and all of them while something is wrong.
+func TestFrontDoorRound_Turns(t *testing.T) {
+	maps := firewall.PanelDNATMappings()
+	for turn, want := range map[int]int{-1: len(maps), 0: 1, 3: 1, 2*len(maps) + 1: 1} {
+		var mu sync.Mutex
+		asked := map[string]map[int]bool{firewall.PanelFrontDoorUA: {}, firewall.PanelFrontDoorBrowserUA: {}}
+		edge := func(_ context.Context, port int, ua, _ string) (int, string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			asked[ua][port] = true
+			return 200, "", nil
+		}
+		if bad := frontDoorRound(context.Background(), maps, turn, edge, nil); len(bad) != 0 {
+			t.Fatalf("turn %d: %v", turn, bad)
+		}
+		p := asked[firewall.PanelFrontDoorUA]
+		if len(asked[firewall.PanelFrontDoorBrowserUA]) != len(maps) || len(p) != want || turn >= 0 && !p[maps[turn%len(maps)].To] {
+			t.Fatalf("turn %d: %v", turn, asked)
+		}
 	}
 }
 
@@ -113,8 +139,12 @@ func TestNoteFrontDoor(t *testing.T) {
 	if _, ok := GetPanelFrontDoor().Bad["x"]; ok {
 		t.Fatal("the state can be changed from outside")
 	}
+	unknownFrontDoor(errors.New("nft: timeout"))
+	if s := GetPanelFrontDoor(); s.Error == "" || s.WouldOff != 2 {
+		t.Fatalf("not readable: %+v", s)
+	}
 	forgetFrontDoor()
-	if s := GetPanelFrontDoor(); !s.At.IsZero() || s.Rounds != 0 || s.WouldOff != 2 {
+	if s := GetPanelFrontDoor(); !s.At.IsZero() || s.Rounds != 0 || s.WouldOff != 2 || s.Error != "" {
 		t.Fatalf("the DNAT is off: %+v", s)
 	}
 }
@@ -122,7 +152,7 @@ func TestNoteFrontDoor(t *testing.T) {
 // A real answer over TLS with a certificate for nobody here: no redirect is followed.
 func TestAskPanelPort(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.UserAgent() != PanelFrontDoorUA || r.URL.Path != "/a" {
+		if r.UserAgent() != firewall.PanelFrontDoorUA || r.URL.Path != "/a" {
 			w.WriteHeader(http.StatusTeapot)
 			return
 		}
@@ -131,11 +161,11 @@ func TestAskPanelPort(t *testing.T) {
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
-	st, loc, err := askPanelPort(func(int) bool { return false })(context.Background(), port, PanelFrontDoorUA, "/a")
+	st, loc, err := askPanelPort(func(int) bool { return false })(context.Background(), port, firewall.PanelFrontDoorUA, "/a")
 	if err != nil || st != 307 || loc != "/b" {
 		t.Fatalf("%d %q %v", st, loc, err)
 	}
-	if _, _, err := askPanelPort(func(int) bool { return false })(context.Background(), 1, PanelFrontDoorUA, "/a"); err == nil {
+	if _, _, err := askPanelPort(func(int) bool { return false })(context.Background(), 1, firewall.PanelFrontDoorUA, "/a"); err == nil {
 		t.Fatal("a closed port answered")
 	}
 }
