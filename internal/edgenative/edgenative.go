@@ -422,6 +422,7 @@ type Flow struct {
 	MiddleFact   int64 `json:"middle_fact"`   // what cfm-edge found out itself (the cookie, its being taken back, an armed deny) is not what cfm.lua found
 	// GETs that were cfm-edge's from the first step to the last (step 5.4), where the host has it on; GetFailed passed, with an alarm.
 	GetSite      int64 `json:"get_site"`
+	GetPage      int64 `json:"get_page"` // of those, from the page cache or to be stored in it
 	GetChallenge int64 `json:"get_challenge"`
 	GetRefused   int64 `json:"get_refused"`
 	GetFailed    int64 `json:"get_failed"`

@@ -32,6 +32,7 @@ local function micro_enforce_enabled() return bcfg.get().micro_cache_enforce == 
 -- cfm-edge
 
 local _ffi, _C, _out, _request
+local _mark -- cfm-edge remembers the pages that cannot be stored: room for its reason
 
 local function native()
   if _C ~= nil then return _C end
@@ -48,6 +49,7 @@ local function native()
     int cfm_cache_old_v1(void *r, int64_t secs);
     int cfm_cache_drop_v1(void *r);
   ]])
+  pcall(ffi.cdef, "int cfm_cache_marked_v1(void *r, unsigned char *out, size_t cap);")
   -- all or none: `old` in an answer is a cfm-edge's that has cfm_cache_old_v1, padding in an older one's
   local found = pcall(function()
     local C = ffi.C
@@ -55,6 +57,7 @@ local function native()
       C.cfm_cache_drop_v1
   end)
   if found then _C, _ffi, _out, _request = ffi.C, ffi, ffi.new("cfm_cache_v1_t"), base.get_request end
+  if found and pcall(function() return ffi.C.cfm_cache_marked_v1 end) then _mark = ffi.new("unsigned char[96]") end
   return _C
 end
 
@@ -77,6 +80,7 @@ local function ask(f, ...)
 end
 
 local function c_page(C) return C.cfm_cache_page_v1(_request(), _out) end
+local function c_marked(C) return tonumber(C.cfm_cache_marked_v1(_request(), _mark, 96)) end
 local function c_asset(C) return C.cfm_cache_asset_v1(_request(), _out) end
 local function c_answer(C, gen, edge, strip) return C.cfm_cache_answer_v1(_request(), gen, edge, #edge, strip or 1, _out) end
 
@@ -119,6 +123,8 @@ end
 
 -- ---------------------------------------------------------------------------
 -- Remembered pages (nginx has no hit-for-pass).
+-- NATIVE: cfm-edge remembers them itself, in its log handler, and answers cfm_cache_marked_v1 (its modules/cfm_cache/src/marks.rs;
+-- NATIVE-FLOW.md, step 5.4). What is here, with the dict, is for a cfm-edge from before that.
 --
 -- A page whose answer cannot be stored is never cached, yet every request for it still takes the cache lock:
 -- the others queue behind the one in flight (in 500 ms steps, up to the 5 s lock_timeout). micro_note()
@@ -173,7 +179,8 @@ end
 local function trial_answer(v)
   if v.cfm_micro_why ~= "trial" or v.upstream_status ~= "200" then return end
   local edge = v.cfm_edge_sc
-  local n = ask(c_answer, get_ctx("cfm_micro_trial") or 0, type(edge) == "string" and edge or "", 0)
+  -- (the policy it was asked by: cfm-edge, where it did the request without the Lua, has it in $cfm_cache_gen)
+  local n = ask(c_answer, get_ctx("cfm_micro_trial") or policy_gen(v), type(edge) == "string" and edge or "", 0)
   if n and not n.ok then v.cfm_micro_why = ("uncacheable:" .. n.why):sub(1, 80) end
 end
 
@@ -208,6 +215,7 @@ end
 -- Log phase, for a request a micro location fetched. A fetch that could have been stored and was not (its wait for
 -- the lock timed out) is never marked, nor one cfm-edge said nothing of.
 function _M.micro_note()
+  if native() and _mark then return end -- cfm-edge has done it
   local v = ngx.var
   local st = v.upstream_cache_status
   if st ~= "MISS" and st ~= "EXPIRED" or v.cfm_upstream ~= "cfm_apache_micro" then return end
@@ -232,6 +240,10 @@ local function page_verdict()
   local n = ask(c_page)
   if not n or n.why == "unarmed" then return nil end
   if not n.ok then return n, n.why end
+  if _mark then
+    local ok, len = pcall(c_marked, _C)
+    return n, ok and len > 0 and _ffi.string(_mark, len) or nil
+  end
   local dict = ngx.shared[UNCACHEABLE_DICT]
   local m = dict and dict:get(mark_key())
   if m ~= nil then return n, marked_why(m) end
@@ -315,7 +327,8 @@ function _M.stats()
 end
 
 function _M._reset(C, ffi, request) -- tests
-  _C, _ffi, _request = C, ffi, request
+  _C, _ffi, _request, _mark = C, ffi, request, nil
+  if ffi and C and pcall(function() return C.cfm_cache_marked_v1 or error() end) then _mark = ffi.new("unsigned char[96]") end
   if ffi and C then _out = ffi.new("cfm_cache_v1_t") end
 end
 _M._mark_ttl, _M._mark_key, _M._micro_bucket = mark_ttl, mark_key, micro_bucket
