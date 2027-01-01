@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2027.01.01
+
 ### Added
 - **`cfm edge check` says when `cfm.lua` does not run, or fails on visitors' requests** (`edge-lua`). Such a request passes to its site without WAF and challenge, and until now only a line in the edge's error log said so.
 - **The WAF's hits on requests without a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.5): what this daemon is told, how often for one client, and where
@@ -44,8 +48,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   every request that needs it was a 500: the sites would not have been handed to their own server. No node had a broken one.
 - **While the CFM daemon is down, cPanel's login opens instead of a 502**, and also while only the part of it that serves the challenge page is. On the panel ports a browser was sent to the challenge, whose page is the daemon's. The same where the edge cannot
   read the daemon's secret: there the challenge came back for ever. A blocked address stays blocked.
-
-## 2027.01.01
 
 ### Added
 - **Live: what the edge does right now.** A new cfm-admin page, `GET /api/v1/system/edge-stats` and the MCP tool `edge_stats` show in one look whether a node is under attack or loaded, and by
