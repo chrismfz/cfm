@@ -3140,6 +3140,22 @@ func challengeHTML() string {
   }
   // END cfmRetryTarget
 
+  // BEGIN cfmSolvedTarget (run in node by TestChallengePage_SolvedTargetLogic)
+  // Where a passed verify goes ('': it did not pass). The verify answers a
+  // pass with a redirect to next, which the BROWSER has to follow, once: when
+  // fetch followed it (until 2027-01-01), a waiting POST (cfm_rt) was replayed
+  // for the fetch, its answer was thrown away, and the visitor got the page
+  // without it; one that led to another site (a bank's) failed in the fetch.
+  // So fetch follows nothing (redirect: 'manual') and may not say where it
+  // led either; its cookies are set all the same. Every redirect of a POST to
+  // /__cfm_verify is to next (TestVerify_PassedGoesToNext). A browser
+  // that does not know 'manual' has followed it: as before.
+  function cfmSolvedTarget(res, next) {
+    if (res.type === 'opaqueredirect') return next;
+    return res.redirected ? res.url : '';
+  }
+  // END cfmSolvedTarget
+
   // WebCrypto (crypto.subtle) requires a secure context in modern browsers.
   // If we were reached over plain HTTP, auto-upgrade to HTTPS to avoid
   // infinite reload loops (PoW would fail on insecure context).
@@ -3621,7 +3637,8 @@ func challengeHTML() string {
       method: "POST",
       headers: hdr,
       body: hsBody(),
-      credentials: "include"
+      credentials: "include",
+      redirect: "manual" // see cfmSolvedTarget
     });
   }
 
@@ -3716,10 +3733,11 @@ func challengeHTML() string {
 
   function send(sol, ctok, clicked) {
     postVerify(sol, ctok, clicked).then(function(res){
-      if (res.redirected) {
+      var solved = cfmSolvedTarget(res, next);
+      if (solved) {
         cfmSession.del('cfm_v2r');
         cfmSession.del('cfm_vf');
-        window.location = res.url; return;
+        window.location = solved; return;
       }
       var confirmTok = '';
       try { confirmTok = cfmConfirmToken(res.status, res.headers.get('X-CFM-Confirm')); } catch (e) {}

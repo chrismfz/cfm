@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -339,6 +340,12 @@ func postVerifyAt(t *testing.T, base, path, clientIP, host, ua, body string, hdr
 	return postVerifyCookie(t, base, path, clientIP, host, ua, body, randomCookieValue(), hdr)
 }
 
+// postVerifyNext is postVerify for a page whose next is this one.
+func postVerifyNext(t *testing.T, base, clientIP, host, ua, body, next string) *http.Response {
+	t.Helper()
+	return postVerifyAt(t, base, verifyPath+"?next="+url.QueryEscape(next), clientIP, host, ua, body, nil)
+}
+
 // postVerifyCookie is postVerifyAt with the page's cfm_chal cookie given.
 func postVerifyCookie(t *testing.T, base, path, clientIP, host, ua, body, cookie string, hdr map[string]string) *http.Response {
 	t.Helper()
@@ -363,7 +370,11 @@ func postVerifyCookie(t *testing.T, base, path, clientIP, host, ua, body, cookie
 		t.Fatal("could not solve the PoW")
 	}
 
-	req, _ := http.NewRequest(http.MethodPost, base+path+"?next=/", strings.NewReader(body))
+	sep := "?next=/"
+	if strings.Contains(path, "?next=") {
+		sep = ""
+	}
+	req, _ := http.NewRequest(http.MethodPost, base+path+sep, strings.NewReader(body))
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("X-Real-IP", clientIP)
 	req.Header.Set("X-Forwarded-Host", host)
