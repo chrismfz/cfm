@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -183,8 +184,8 @@ func parseLegacyPanelAccept(fields []string) (from, to int, ok bool) {
 	return int(f), int(t), true
 }
 
-// EnsurePanelDNATAccepts makes each panel mapping have exactly one tagged
-// accept before the default drop. A tagged accept already in place is kept.
+// EnsurePanelDNATAccepts makes each active panel mapping (ActivePanelDNATMappings)
+// have exactly one tagged accept before the default drop, and the others none. A tagged accept already in place is kept.
 // Otherwise a new one is inserted first, and only then are the others for
 // that mapping (misplaced, duplicate or legacy) deleted, so an accept that
 // was working stays in force until its replacement exists. Only a failed
@@ -201,8 +202,10 @@ func EnsurePanelDNATAccepts(ops NFTTextOps) ([]string, error) {
 	beforeHandle := FirstInputDefaultDropHandle(out)
 	rules := panelAcceptRules(out)
 	changes := []string{}
+	active := ActivePanelDNATMappings()
 	for _, m := range PanelDNATMappings() {
 		key := panelDNATAcceptKey(m.From, m.To)
+		wanted := slices.Contains(active, m)
 		keep := false
 		legacy := false
 		var stale []string
@@ -210,14 +213,14 @@ func EnsurePanelDNATAccepts(ops NFTTextOps) ([]string, error) {
 			if r.key != key {
 				continue
 			}
-			if !keep && !r.legacy && r.beforeDrop {
+			if wanted && !keep && !r.legacy && r.beforeDrop {
 				keep = true
 				continue
 			}
 			legacy = legacy || r.legacy
 			stale = append(stale, r.handle)
 		}
-		if !keep {
+		if wanted && !keep {
 			if err := ops.Run(PanelDNATAcceptRule(m.From, m.To, beforeHandle)); err != nil {
 				return changes, err
 			}
@@ -235,6 +238,9 @@ func EnsurePanelDNATAccepts(ops NFTTextOps) ([]string, error) {
 			removed++
 		}
 		switch {
+		case !wanted && removed > 0:
+			changes = append(changes, fmt.Sprintf("removed scoped %d->%d: nothing is behind it on this node (nft cfm/input)", m.From, m.To))
+		case !wanted:
 		case !keep && legacy:
 			changes = append(changes, fmt.Sprintf("re-created scoped %d->%d with its %s comment (nft cfm/input)", m.From, m.To, PanelDNATAcceptNamespace))
 		case !keep:
@@ -285,10 +291,10 @@ func RemovePanelDNATAccepts(ops NFTTextOps) ([]string, error) {
 // PanelDNATAcceptState reports each panel listener port as "open" (an accept
 // sits before the default drop), "blocked" (the chain lists, but no accept is
 // in force) or "unknown" (the chain can't be listed). A legacy accept counts:
-// it admits the traffic just the same.
+// it admits the traffic just the same. A port this node does not redirect is not in it.
 func PanelDNATAcceptState(ops NFTTextOps) map[int]string {
 	state := map[int]string{}
-	for _, m := range PanelDNATMappings() {
+	for _, m := range ActivePanelDNATMappings() {
 		state[m.To] = "unknown"
 	}
 	out, err := ops.ListInput()
@@ -296,7 +302,7 @@ func PanelDNATAcceptState(ops NFTTextOps) map[int]string {
 		return state
 	}
 	rules := panelAcceptRules(out)
-	for _, m := range PanelDNATMappings() {
+	for _, m := range ActivePanelDNATMappings() {
 		key := panelDNATAcceptKey(m.From, m.To)
 		found, open := false, false
 		for _, r := range rules {

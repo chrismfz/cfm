@@ -161,7 +161,11 @@ func TestPanelListenerConfig_DecideRouteIsInternalOnlyWhileChallengeAndVerifySta
 	s := string(b)
 
 	exactDecide := "location = /__cfm_panel_decide { internal;"
-	exactChallenge := "location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge;"
+	// where the page does not come, the panel's login does (docs/panel-dnat.md): one named location for each listener
+	exactChallenge := "location = /__cfm_challenge { access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge;"
+	if named, all := strings.Count(s, "location @cfm_panel_no_challenge { access_by_lua_block { return; } content_by_lua_block {"), strings.Count(s, exactChallenge); named != all {
+		t.Fatalf("%d listeners name @cfm_panel_no_challenge, %d have it", all, named)
+	}
 	// The verify location stamps the client's TLS ClientHello (X-CFM-TLS) so
 	// panel solves carry a fingerprint like web solves do — see Phase 2b in
 	// docs/edge-unification-plan.md. The clear-then-pcall(stamp) shape mirrors
@@ -268,7 +272,17 @@ func TestPanelListenerConfig_TunnelEndpointPrecedesStreamingLocation(t *testing.
 	}
 	s := string(b)
 
-	tunnel := "location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; }"
+	tunnel := "location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-"
+	// cfm-edge's own tunnel takes the Lua's place where the operator puts one in, by port (docs/panel-dnat.md):
+	// behind the Lua's line, for the last of the two is the location's, and with its own listener's port.
+	for _, port := range []string{"2082", "2083", "2086", "2087", "2095", "2096"} {
+		at := strings.Index(s, tunnel+port+".con[f]; }")
+		origin := strings.LastIndex(s[:max(at, 0)], "set $cfm_panel_origin ")
+		if at < 0 || strings.Count(s, tunnel+port+".con[f]; }") != 1 || origin < 0 ||
+			!strings.Contains(strings.SplitN(s[origin:], "\n", 2)[0], ":"+port+"\"") {
+			t.Fatalf("the listener of %s has not its own cfm-tunnel drop-in behind the Lua", port)
+		}
+	}
 	streaming := "location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) {"
 
 	const expectedCPanelListenerCount = 6

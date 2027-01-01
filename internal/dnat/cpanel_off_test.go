@@ -68,7 +68,7 @@ func TestPanelOffPerformsFullCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("panelOff returned error: %v", err)
 	}
-	wantCalls := []string{"delete table", "remove allowlist", "persist off", "apply off", "reload listener"}
+	wantCalls := []string{"delete table", "persist off", "remove allowlist", "apply off", "reload listener"}
 	if !reflect.DeepEqual(*calls, wantCalls) {
 		t.Fatalf("calls=%v want %v", *calls, wantCalls)
 	}
@@ -131,7 +131,7 @@ func TestPanelCLIOffUsesSharedCleanupOutput(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", token, out)
 		}
 	}
-	wantCalls := []string{"delete table", "remove allowlist", "persist off", "apply off", "reload listener"}
+	wantCalls := []string{"delete table", "persist off", "remove allowlist", "apply off", "reload listener"}
 	if !reflect.DeepEqual(*calls, wantCalls) {
 		t.Fatalf("calls=%v want %v", *calls, wantCalls)
 	}

@@ -74,6 +74,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | X | `native-ask` | the edge's `/cfm-admin/native-stats` |
 | Y | `native-http3` | `/var/lib/cfm/http3.policy`, `/run/cfm/http3.policy`, the edge's `/cfm-admin/native-stats` |
 | Z | `native-post` | the edge's `/cfm-admin/native-stats` |
+| AA | `panel-front-door` | the daemon's own question to the panel ports, `/var/log/cfm-edge/access-panel.log` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -821,6 +822,17 @@ too, and says whether it would have put back the same), `on` (`/etc/cfm-edge/cfm
   fault of its own (`failed`).
 - `ok` with counts: `kept`, `waiting`, `back`, `same`, `not_theirs` (too late, another client, or a second time), `unfit` (another path, or no
   plain GET), `refused` (no room), `pushed_out` (for a newer one), `gone` (compared, and cfm-edge's had to go already; `cfm.lua` has no limit for a client). Few come back: nearly all that meet a challenge with a POST are bots.
+
+### AA. Does cPanel answer through the edge (`panel-front-door`)
+
+Two looks at the redirected panel ports (`docs/panel-dnat.md`), both only reporting:
+
+- The daemon's question, once a minute, on each port that a panel of this node stands behind: as a browser (sent to the challenge, whose page has to come), and one port, in turn, as a program through to cPanel; all of them while something is wrong. Where the edge does not do, cPanel is asked directly: when it does not
+  answer either, it is cPanel's own trouble and no failure of the edge. That, and a browser that gets the login without the challenge (its page is not served, the edge takes the daemon for away, or it cannot read the daemon's secret), keeps nobody out because of CFM: `warn`, and no failed round. `critical` after three rounds in a row, `warn` before; `unknown` where the daemon cannot read whether the panel DNAT is on, has not asked yet, or not for 5 minutes.
+- What visitors got in the last hour, from the edge's panel log: requests in a session and at the front door that the edge itself refused (403) or failed on (5xx). `warn` when there are 20 or more, from
+  three addresses or more, a tenth of all or more, and three times the share of the day before (half of all where that day has under 200 requests: the log is new after each night's rotation). What an armed policy refuses does not count. It is there because the first question comes from the node itself, which the WAF and the policies leave alone.
+
+`would_off` is how often since the daemon's start the question failed three times in a row: the evidence for letting it switch the panel DNAT off. The way in is `cfm dnat cpanel off`.
 
 ## Output
 

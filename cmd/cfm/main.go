@@ -1738,6 +1738,8 @@ func runDaemon(args []string) {
 	go dnat.RestoreOnStartup(ctx, dnat.ScopeCPanel, be)
 	dnat.StartFailSafe(ctx, be)
 	dnat.StartPanelFailSafe(ctx, be)
+	// Asks cPanel through the edge once a minute, as a visitor does. It only reports.
+	dnat.StartPanelFrontDoor(ctx, be)
 
 	// ── Deferred deny load ───────────────────────────────────────────────────────
 	// cfm.deny is applied LAST, once every edge-critical subsystem (sslcollector,
