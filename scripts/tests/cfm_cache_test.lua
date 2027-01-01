@@ -247,6 +247,16 @@ do
   request({ cfm_upstream = "cfm_apache", cfm_micro_why = "trial", upstream_status = "200", cfm_cache_gen = "t277" })
   cache.micro_setcookie_filter()
   eq(asked.version, 77, "asked by the version it was let in by")
+  -- one that has the function and no memory for them: the dict, read and written
+  local without = setmetatable({ cfm_cache_marked_v1 = function() return -1 end }, { __index = edge })
+  cache._reset(without, ffi, function() return "r" end)
+  says.page = { 1, 9, 60 }
+  request(); marks.data[KEY] = "=x"
+  eq(cache.micro_gate(), nil, "the dict's mark counts"); eq(ngx.var.cfm_micro_why, "uncacheable:setcookie:x", "with its reason")
+  request({ cfm_upstream = "cfm_apache_micro", upstream_cache_status = "MISS", upstream_status = "404" })
+  ngx.ctx.cfm_micro_unstorable = "status:404"
+  cache.micro_note()
+  eq(marks.data[KEY], "status:404", "and one is written")
   cache._reset(edge, ffi, function() return "r" end)
 end
 

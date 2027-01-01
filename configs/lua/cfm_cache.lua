@@ -80,7 +80,16 @@ local function ask(f, ...)
 end
 
 local function c_page(C) return C.cfm_cache_page_v1(_request(), _out) end
+-- Why cfm-edge remembers this page as one that cannot be stored: false, it does not; nil, it remembers none (an older one,
+-- or it had no memory for it): the Lua's own dict has them then.
 local function c_marked(C) return tonumber(C.cfm_cache_marked_v1(_request(), _mark, 96)) end
+local function edge_marked()
+  local C = native()
+  if not C or not _mark then return nil end
+  local ok, len = pcall(c_marked, C)
+  if not ok or not len or len < 0 then return nil end
+  return len > 0 and _ffi.string(_mark, len)
+end
 local function c_asset(C) return C.cfm_cache_asset_v1(_request(), _out) end
 local function c_answer(C, gen, edge, strip) return C.cfm_cache_answer_v1(_request(), gen, edge, #edge, strip or 1, _out) end
 
@@ -97,6 +106,8 @@ end
 -- Which location a page goes to: the first of the conf's tiers that may hold it that long, its old copy
 -- included (a copy nobody asks for goes with its tier's `inactive`). check_site_cache_config.sh: the
 -- same list as the conf's zones and @cfm_micro_<n>s locations.
+-- NATIVE: cfm-edge has the same list for the requests it does itself (TIERS in its modules/ngx_cfm/src/cache.rs); its
+-- tests/cfm-conf.sh holds the two to each other, and MICRO_KEY_MARK. Change both, cfm-edge first.
 local MICRO_BUCKETS = { 60, 300, 3600, 86400 }
 local function micro_bucket(secs)
   for _, b in ipairs(MICRO_BUCKETS) do
@@ -108,6 +119,7 @@ end
 -- In front of the purge generation in a page's key ($cfm_cache_gen: "t2<gen>", a crawler's "ct2<gen>"). A
 -- copy keeps the first fetch's tracking lines, which only an edge that knows the name takes out on a HIT: bump
 -- it when cfm-edge's built-in list grows.
+-- NATIVE: cfm-edge writes it too (KEY_MARK in its cache.rs).
 local MICRO_KEY_MARK = "t2"
 local function policy_gen(v)
   local g = type(v.cfm_cache_gen) == "string" and v.cfm_cache_gen:match("^c?" .. MICRO_KEY_MARK .. "(%d+)$")
@@ -215,13 +227,13 @@ end
 -- Log phase, for a request a micro location fetched. A fetch that could have been stored and was not (its wait for
 -- the lock timed out) is never marked, nor one cfm-edge said nothing of.
 function _M.micro_note()
-  if native() and _mark then return end -- cfm-edge has done it
   local v = ngx.var
   local st = v.upstream_cache_status
   if st ~= "MISS" and st ~= "EXPIRED" or v.cfm_upstream ~= "cfm_apache_micro" then return end
   local why = get_ctx("cfm_micro_unstorable")
   local dict = ngx.shared[UNCACHEABLE_DICT]
   if not dict or not why or why == "not-reported" then return end
+  if edge_marked() ~= nil then return end -- cfm-edge has done it, or does
   local ttl = mark_ttl(st, v.upstream_status)
   if ttl then dict:set(mark_key(), mark_value(why), ttl) end
 end
@@ -240,10 +252,8 @@ local function page_verdict()
   local n = ask(c_page)
   if not n or n.why == "unarmed" then return nil end
   if not n.ok then return n, n.why end
-  if _mark then
-    local ok, len = pcall(c_marked, _C)
-    return n, ok and len > 0 and _ffi.string(_mark, len) or nil
-  end
+  local why = edge_marked()
+  if why ~= nil then return n, why or nil end
   local dict = ngx.shared[UNCACHEABLE_DICT]
   local m = dict and dict:get(mark_key())
   if m ~= nil then return n, marked_why(m) end
@@ -263,6 +273,8 @@ end
 --   * $cfm_micro_conf: "1" only in that server's `location /`; it survives an internal redirect, hence is_internal.
 --   * $cfm_micro_max: a conf with other tiers than these (the package deploys the conf only when `-t` passes)
 --     has other locations: nothing is cached until it is deployed.
+-- NATIVE: for a host that is `on` in cfm-middle.conf cfm-edge does this itself for who passes (`way` in its cache.rs; NATIVE-FLOW.md,
+-- step 5.4). What stays here: a crawler, a request that came to cfm.lua for another reason, an older cfm-edge.
 function _M.micro_gate(class)
   if not site_cache_enabled() or not micro_enforce_enabled() then return nil end
   local v = ngx.var
