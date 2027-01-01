@@ -1009,7 +1009,7 @@ input), because before the challenge the key knows only tls_fp, device,
 host and path. G1's read is the share of such clients per group, and G2's
 exit contract is set from it.
 
-### 4.5 The crowd challenge (built 2026-12-30, `CHALLENGE_CROWD_ARM`, default off)
+### 4.5 The crowd challenge (built 2026-12-30, `CHALLENGE_CROWD_ARM`, default on since 2027-01-01)
 
 `challenge_crowd_gate.go`. While `signal=distributed_vhost` (§5.3) reads a
 crowd, 30+ clients of one exact browser UA on one vhost, a page or two each,
@@ -1064,7 +1064,10 @@ products alike.
 - **Exit contract (the bar proposed):** 2 days on one node. People = strong-input
   solves whose only source is `crowd`, and GR/CY home ISP clients with a
   `crowd_challenge=` line and no solve: under 1 % of the outcomes, and the
-  `reached_req` of the node's crowds down.
+  `reached_req` of the node's crowds down. Read on qualityweb 2027-01-01
+  (journal): the people's half met, `reached_req` not down (the vhosts where it
+  stands down outweigh the rest). On all 8 nodes that evening, and default on
+  (operator): what the fleet read of 2027-01-03 finds is corrected in the code.
 
 ### 4.6 The honest risk
 
@@ -1991,7 +1994,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | after the deploy | P4 built 2026-12-13, both switches off (`CHALLENGE_VHOST_HUMANS_LIFT`, `CHALLENGE_VHOST_BACKOFF`); a third, `CHALLENGE_VHOST_FARM_BACKOFF`, 2026-12-24. Arming them is the operator's; the goal is fewer people under arms so `UNIQIP_ON` can rise (~250+) once the farm readings carry it. After arming: `auto_off reason=humans` per label, `arm_held_humans` and the farms that came in during a rest, `hold_applied` on re-arms | operator |
 | ~~2026-12-22~~ | ~~D3 review of the traffic mix's `automation` class and the distributed tell (§5.3)~~ read 12-22 (journal). Proposed: `automation` stays a label (0.4 % of the browser class's origin time, some visitors in it); `distributed` feeds a would-challenge shadow keyed on the exact UA on one vhost (9,202 farm, 1 person among the flagged clients that met a challenge; 43 % of today's reached the site unchallenged). Both accepted (operator, 12-22); the shadow is built: `signal=distributed_vhost` |  |
 | ~~a week after its deploy (~2026-12-30)~~ | ~~`signal=distributed_vhost`: the first week's read (§5.3)~~ read 12-30 (journal): 41 GR/CY home persons of 2.77 M visits → the crowd challenge, §4.5 (operator, same day) | done |
-| 2 days after it is switched on on a node | **The crowd challenge** (`CHALLENGE_CROWD_ARM`, §4.5): its exit contract → the other nodes, a change, or off | operator |
+| 2027-01-03 | **The crowd challenge** (`CHALLENGE_CROWD_ARM`, §4.5; on all 8 nodes since 2027-01-01, default on): its exit contract on the fleet, and `no_visitors` after restarts with the kept memory → a change, or off | operator |
 | ~~3–4 days after its deploy~~ read 12-30 | `signal=url_crawl`: the first read (§5.3) → an emergency recipe in cfm-admin from the recorded patterns, then a path-scoped arm. AI crawlers on filters (ClaudeBot, Meta: bot UAs, left out here) are a separate decision | operator |
 | ~2026-12-15 (proposed) | UNIQUA `would_challenge` lines, a week at bar 12: people-like shapes (`mobile_only=1`, one carrier ASN), then the guards (crawler ASN, carrier NAT) and the enforce cost (~200 ms per tick at 20 000 addresses) before any `enforce` | operator |
 | ~~2026-12-18~~ | ~~P1 `contra`: the two-week read since 12-04~~ read 12-18 (journal): precise at the arm (1 people of 487), 25 % recall, 113 of 153 unarmed hosts below 150 unlabelled. Open: the operator's call on keeping it a reading, and whether to measure `contra` + a farm arm in the last 24 h as a shadow | operator |

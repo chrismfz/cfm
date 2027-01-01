@@ -20,7 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **A crowd of one browser on one site is challenged by default (`CHALLENGE_CROWD_ARM`, on).** While 30+ addresses from 10+ networks use one exact browser on
+  one site, a page or two each and almost none loading a file, page requests with that browser there are challenged; the site's other visitors are not.
+  Challenge only, never a block. In its first 2 days on one server it challenged 214,426 clients; 2 were on a Greek or Cypriot home network, and both solved.
+  `CHALLENGE_CROWD_ARM = 0` turns it off. A `detectors.d` file that sets it to 1 is no longer needed. `docs/challenge-arming.md` §4.5.
 
 ## 2027.01.01
 

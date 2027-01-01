@@ -15,7 +15,7 @@ import (
 )
 
 // The crowd challenge (2026-12-30; docs/challenge-arming.md §4.5),
-// CHALLENGE_CROWD_ARM, default OFF: while distributed_vhost.go reads a crowd
+// CHALLENGE_CROWD_ARM, default on since 2027-01-01: while distributed_vhost.go reads a crowd
 // (many clients of ONE EXACT browser UA on ONE vhost, a page or two each,
 // almost none loading a file of the site), a page request of that UA on that
 // vhost is challenged. The rest of the vhost is not: it is the arm that
@@ -112,7 +112,7 @@ const (
 var crowdArmOn atomic.Bool
 
 // ConfigureChallengeCrowdArm applies CHALLENGE_CROWD_ARM (every reload;
-// default off).
+// the key's default is on, webdetector_register.go).
 func ConfigureChallengeCrowdArm(on bool) { crowdArmOn.Store(on) }
 
 type crowdClient struct {

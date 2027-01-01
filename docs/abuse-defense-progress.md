@@ -401,8 +401,8 @@ On since 2026-12-30 17:39 EET (`CHALLENGE_CROWD_ARM`, `challenge-arming.md` §4.
   visitors (panagos-service 14 GR/CY visits a day, kourtakashome 35,
   charakidas-store) stay out of its reach, by design. (3) On inharmony a second farm,
   ~200 addresses with dozens of pages each, no files and a rotating UA: not a crowd.
-- **Recommended to the operator:** keep it on qualityweb, the fix first, then the
-  other 7 nodes.
+- **Operator (same day):** the fix (#2397), then the other 7 nodes, ~22:42 EET
+  (`/etc/cfm/detectors.d/79-crowd-arm.conf`), and default on in the package.
 
 ### 2026-12-30 — whom a targeted challenge would meet: `distributed_vhost`, `url_crawl`, repeat addresses, the segment arm (8 nodes, read-only)
 
