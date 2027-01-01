@@ -32,7 +32,10 @@ for line in conf:gmatch("[^\n]+") do
   end
   if l ~= "" and l:sub(1, 1) ~= "#" then prev = l end
 end
-check(own > 10 and own == off, "off exactly where cfm.lua does not run (" .. own .. " blocks, " .. off .. " off)")
+-- and in the health probe of the DNAT failsafe, which is there to hear of a cfm.lua that does not run
+local _, probes = conf:gsub("\n        location = /__ssl_debug {\n            cfm_flow off;\n            allow 127.0.0.1;", "")
+check(probes == 2, "the probe goes through cfm.lua, on both listeners: " .. probes)
+check(own > 10 and own == off - probes, "off exactly where cfm.lua does not run (" .. own .. " blocks, " .. off .. " off, " .. probes .. " of them the probe)")
 local map = conf:match("\n    map %$host %$cfm_front {(.-)\n    }") or ""
 check(map:find("\n%s+default compare;") and map:find("include /etc/cfm-edge/cfm-flow.con[f];", 1, true), "$cfm_front: compared, but for the hosts of the drop-in")
 

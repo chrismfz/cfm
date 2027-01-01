@@ -101,7 +101,7 @@ type Print struct {
 
 	// H2FP is the client's HTTP/2 fingerprint: cfm-edge's $cfm_h2fp (Akamai's
 	// SETTINGS|WINDOW_UPDATE|PRIORITY|PSEUDO plus the first HEADERS frame's
-	// priority), re-encoded by cfm_tlsfp.lua as field 10 with "/" between the
+	// priority), re-encoded by cfm-edge (cfm_flow's stamp.rs) as field 10 with "/" between the
 	// parts, "," in SETTINGS, the pseudo-headers as letters ("masp") and "_"
 	// for a truncated list. SHADOW: logged, never part of the id, and nothing
 	// decides on it. It describes the client's HTTP/2 stack, which an HTTPS
