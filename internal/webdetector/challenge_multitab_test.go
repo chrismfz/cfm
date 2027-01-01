@@ -2,11 +2,14 @@ package webdetector
 
 import (
 	"crypto/rand"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -399,6 +402,72 @@ console.log("ok");
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// A passed verify is followed by the browser, once: a fetch that follows the
+// redirect itself spends a waiting POST (cfm_rt) and throws its answer away.
+func TestChallengePage_SolvedTargetLogic(t *testing.T) {
+	html := challengeHTML()
+	if !strings.Contains(html, `redirect: "manual"`) || strings.Count(html, `fetch("/__cfm_verify?next=`) != 1 {
+		t.Fatal("the page's one verify fetch has to leave the redirect to the browser (redirect: \"manual\")")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("node is required in CI for the challenge-page solved test")
+		}
+		t.Skip("node not installed")
+	}
+	begin := strings.Index(html, "// BEGIN cfmSolvedTarget")
+	end := strings.Index(html, "// END cfmSolvedTarget")
+	if begin < 0 || end < 0 {
+		t.Fatal("cfmSolvedTarget markers not found in the challenge page")
+	}
+	script := html[begin:end] + `
+const assert = require("assert");
+const next = "/save?a=1&cfm_rt=T";
+// What a browser says of a redirect it did not follow: no status, no address.
+assert.strictEqual(cfmSolvedTarget({ type: "opaqueredirect", status: 0, redirected: false, url: "https://x/__cfm_verify?next=%2F" }, next), next);
+// One that followed it all the same.
+assert.strictEqual(cfmSolvedTarget({ type: "basic", status: 200, redirected: true, url: "https://x/save?a=1" }, next), "https://x/save?a=1");
+// A reject, a confirm step, an error: not solved.
+for (const status of [403, 409, 429, 500, 200]) assert.strictEqual(cfmSolvedTarget({ type: "basic", status, redirected: false, url: "https://x/__cfm_verify" }, next), "");
+console.log("ok");
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// The page goes to the next it was given, not to where the verify's redirect
+// leads, so the two have to be one.
+func TestVerify_PassedGoesToNext(t *testing.T) {
+	base, _ := startVerifyServer(t)
+	for i, next := range []string{"/", "/save?a=1&b=%CE%B1+b&cfm_rt=0123456789abcdef", "/a%20b/%CE%B1?x=%2F", "//evil.example/x", "https://evil.example/", "/x?next=/y&z"} {
+		ip := "203.0.113." + strconv.Itoa(10+i)
+		req, _ := http.NewRequest(http.MethodGet, base+challengePath+"?next="+url.QueryEscape(next), nil)
+		req.Header.Set("User-Agent", confirmUA)
+		req.Header.Set("X-Real-IP", ip)
+		req.Header.Set("X-Forwarded-Host", "shop.example")
+		resp, err := noFollow().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		m := regexp.MustCompile(`(?m)^\s*var next = (.*);$`).FindSubmatch(page)
+		if m == nil {
+			t.Fatalf("%q: no next in the page (%d)", next, resp.StatusCode)
+		}
+		var has string
+		if err := json.Unmarshal(m[1], &has); err != nil {
+			t.Fatalf("%q: %s: %v", next, m[1], err)
+		}
+		r := postVerifyNext(t, base, ip, "shop.example", confirmUA, `{"v":1,"wd":false,"ptr":40,"tch":0,"key":0,"mv":900}`, has)
+		if got := r.Header.Get("Location"); r.StatusCode != http.StatusSeeOther || got != has {
+			t.Errorf("next %q: the page has %q, the verify answers %d to %q", next, has, r.StatusCode, got)
+		}
 	}
 }
 
