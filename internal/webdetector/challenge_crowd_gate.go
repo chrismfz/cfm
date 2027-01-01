@@ -42,8 +42,8 @@ import (
 //     files: half while they are up to crowdFewPeople, crowdMinShare from
 //     crowdManyPeople on, in between in between. Measured 2026-12-30, share of them
 //     per vhost: 27 to 93 % on nearly every shop a crowd was read on, 0 to 13 %
-//     on the news sites and the CDN ones. A restart forgets them, so the
-//     challenge starts on a vhost once its visitors are seen again.
+//     on the news sites and the CDN ones. A restart keeps them
+//     (challenge_crowd_persist.go).
 //   - unknown: this vhost's or the node's client table is full, so whether
 //     this client loaded files is not known.
 //   - relay_net, no_asn, vhost_excluded: as the group challenge's

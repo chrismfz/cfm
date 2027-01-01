@@ -23,7 +23,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Fixed
 - **The crowd challenge (`CHALLENGE_CROWD_ARM`) no longer stands down after a restart.** It forgot who a site's visitors are, and left every crowd alone until
   five of them had come back: 15 minutes by day, up to 7 hours at night. It now keeps them in `/var/lib/cfm/crowd_files.json` (every 5 minutes and on stop),
-  and the visitor in the middle of a visit too. Reading the crowd itself again still takes some minutes. The first restart into this version has no file yet.
+  and the visitor in the middle of a visit too. The crowd itself is still read anew, for 15 minutes or more after each restart. The first restart into this version has no file yet.
 - **`cfm edge check` no longer says UNKNOWN for `native-fp` on a node whose traffic needs little Lua.** It counted only the fingerprints that the Lua read; cfm-edge applies the fingerprint policies by its own reading. They ran all along.
 
 ## 2027.01.01

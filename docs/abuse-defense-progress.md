@@ -396,7 +396,8 @@ On since 2026-12-30 17:39 EET (`CHALLENGE_CROWD_ARM`, `challenge-arming.md` §4.
   panagos-service.gr alone is 25,269 of the latter, and there it stands down.
 - **Three holes.** (1) Every restart emptied its memory of the visitors: 9 restarts
   in 2 days, `no_visitors` for 15 min by day, 4.4 h (inharmony) and 6.9 h (epiplavouniozou)
-  from 12-31 01:48. Fixed the same day (`crowd_files.json`). (2) Shops with almost no clean
+  from 12-31 01:48. Fixed the same day (`crowd_files.json`);
+  the 15 min a crowd takes to be read after a start stay. (2) Shops with almost no clean
   visitors (panagos-service 14 GR/CY visits a day, kourtakashome 35,
   charakidas-store) stay out of its reach, by design. (3) On inharmony a second farm,
   ~200 addresses with dozens of pages each, no files and a rotating UA: not a crowd.

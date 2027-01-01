@@ -16,7 +16,9 @@ import (
 // two days. Both halves are kept: the clean networks' people (24 h), and the
 // clients that load files (1 h), or the visitor in the middle of a visit would
 // be challenged right after a restart. The times are kept with them, so what is
-// past its memory is forgotten however long the daemon was down.
+// past its memory is forgotten however long the daemon was down. The crowd
+// itself (distributed_vhost.go) is not kept: after a start each vhost is read
+// for dvWarm, 15 minutes, before one can open.
 
 const (
 	// CrowdFilesSaveEvery is how often the daemon saves the store.
@@ -124,8 +126,8 @@ func (s *crowdFilesT) restore(hosts []crowdHostSave, now int64) (n int) {
 	return n
 }
 
-// SaveCrowdFiles writes the store to CrowdFilesPath atomically; an empty one
-// while the crowd's reading is off.
+// SaveCrowdFiles writes the store to CrowdFilesPath atomically: an empty one
+// once the tick saw the crowd's reading off (flushCrowdFiles).
 func SaveCrowdFiles() error {
 	if !crowdFilesLoaded.Load() {
 		return nil

@@ -16,8 +16,8 @@ func withCrowdFilesFile(t *testing.T) {
 	t.Cleanup(func() { CrowdFilesPath = old; crowdFilesLoaded.Store(oldLoaded) })
 }
 
-// After a restart the crowd is challenged at once, and the visitor in the
-// middle of a visit is not.
+// With the crowd read again after a restart, its clients are challenged, and
+// the visitor in the middle of a visit is not.
 func TestCrowdFiles_SurviveARestart(t *testing.T) {
 	r := newCrowdRig(t, crowdMinVisitors)
 	withCrowdFilesFile(t)
@@ -52,7 +52,10 @@ func TestCrowdFiles_SurviveARestart(t *testing.T) {
 	if h := crowdFiles.hosts[crowdHst]; !reflect.DeepEqual(h.clients, was[crowdHst].clients) || !reflect.DeepEqual(h.people, was[crowdHst].people) || crowdFiles.kept != kept {
 		t.Errorf("restored %+v, kept %d; was %+v, %d", h, crowdFiles.kept, was[crowdHst], kept)
 	}
-	// the two files of .8 and one more: the same bits after a restart
+	// the running reading's tick keeps what was restored
+	on := &Engine{}
+	on.cfg.AbuseShadow = true
+	on.flushCrowdFiles(r.now)
 	for ip, want := range map[string]string{"203.0.113.10": "challenge", "198.51.100.7": "allow", "2001:db8:1:2::99": "allow", "198.51.100.8": "challenge"} {
 		if _, vh := r.decide(ip); vh != want {
 			t.Errorf("%s: %q, want %q", ip, vh, want)
@@ -70,6 +73,13 @@ func TestCrowdFiles_SurviveARestart(t *testing.T) {
 	crowdFiles = newCrowdFiles()
 	if n, err := LoadCrowdFiles(); n != 0 || err != nil {
 		t.Errorf("after off: %d %v", n, err)
+	}
+}
+
+// A file's bit is the same in every process, or a restart counts it twice.
+func TestCrowdFileBit_Stable(t *testing.T) {
+	if a, b := crowdFileBit("/style.css"), crowdFileBit("/js/app.js"); a != 0x400 || b != 0x200000 {
+		t.Errorf("%#x %#x", a, b)
 	}
 }
 
