@@ -327,7 +327,8 @@ printf 'x cfm_certs_alone_v1\n' >"$tmp/old-edge"; printf 'x cfm_certs_own_v1\n' 
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1\n' >"$tmp/no-guard-edge"
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard\n' >"$tmp/no-throttle-edge"
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle\n' >"$tmp/no-log-edge"
-printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to\n' >"$tmp/new-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to\n' >"$tmp/no-stats-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats\n' >"$tmp/new-edge"
 ow() { bash -c 'set -euo pipefail; die() { echo "$*" >&2; exit 1; }; EDGE_CONF_DIR=/x EDGE_SRC_CONF="$1" EDGE_BIN="$2"; eval "$3"; require_own_store' sh "$1" "$2" "$owfn"; }
 if out="$(ow configs/cfm-edge.conf "$tmp/old-edge" 2>&1)"; then fail "an old cfm-edge is not refused"; fi
 grep -qF 'upgrade cfm-edge' <<<"$out" || fail "the refusal does not say what to do: $out"
@@ -339,6 +340,8 @@ if out="$(ow configs/cfm-edge.conf "$tmp/no-throttle-edge" 2>&1)"; then fail "a 
 grep -qF 'no cfm_throttle' <<<"$out" || fail "the refusal does not name cfm_throttle: $out"
 if out="$(ow configs/cfm-edge.conf "$tmp/no-log-edge" 2>&1)"; then fail "a cfm-edge without cfm_log is not refused"; fi
 grep -qF 'no cfm_log' <<<"$out" || fail "the refusal does not name cfm_log: $out"
+if out="$(ow configs/cfm-edge.conf "$tmp/no-stats-edge" 2>&1)"; then fail "a cfm-edge without cfm_stats is not refused"; fi
+grep -qF 'no cfm_stats' <<<"$out" || fail "the refusal does not name cfm_stats: $out"
 ow configs/cfm-edge.conf "$tmp/new-edge" || fail "a cfm-edge with own= is refused"
 ow configs/cfm-edge.conf "$tmp/absent" 2>/dev/null || fail "an unreadable binary must be left to the config test"
 awk '/^adopt_cfm_edge\(\)/,/^}/' "$SCRIPT" | awk '/require_own_store/{a=NR} /mkdir -p "\$EDGE_CONF_DIR"/&&!m{m=NR} END{exit !(a&&m&&a<m)}' \

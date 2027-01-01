@@ -425,6 +425,10 @@ require_own_store() {
     rc=0
     grep -qaF "a line of each request to" "$EDGE_BIN" || rc=$?
     [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_log): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
+    # and what the edge does now (cfm-edge NATIVE-STATUS.md)
+    rc=0
+    grep -qaF cfm_stats "$EDGE_BIN" || rc=$?
+    [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_stats): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
 }
 
 adopt_cfm_edge() {

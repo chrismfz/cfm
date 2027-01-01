@@ -21,6 +21,7 @@
 export const MENU_GROUPS = [
   { title: "Overview", items: [
     { label: "Dashboard", href: "/cfm-admin/", icon: "gauge" },
+    { label: "Live", href: "/cfm-admin/live/", icon: "bolt", aka: ["Edge status", "Server status", "Connections"] },
     { label: "Health", href: "/cfm-admin/health/", icon: "pulse" },
     { label: "Alerts", href: "/cfm-admin/alerts/", icon: "bell" },
     { label: "Audit", href: "/cfm-admin/audit/", icon: "audit", aka: ["SSH keys", "Crontabs", "Persistence audit"] },

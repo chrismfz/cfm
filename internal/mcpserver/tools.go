@@ -67,6 +67,7 @@ func registerTools(srv *mcp.Server, d Deps) {
 	registerDetectorSources(srv, d)
 	registerConfigDrift(srv, d)
 	registerEdgeHealth(srv, d)
+	registerEdgeStats(srv, d)
 	registerSystemHealth(srv, d)
 	registerProcessList(srv, d)
 	registerProcessHealth(srv, d)

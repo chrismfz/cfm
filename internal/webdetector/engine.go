@@ -2002,6 +2002,10 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if host == "" {
 		return
 	}
+	// The daemon's own question to the edge, every few seconds (edge_stats.go).
+	if isEdgeStatsAsk(&rec) {
+		return
+	}
 	// A WAF test address (WAF_TEST_IPS) is not traffic: its run of attack
 	// samples must feed no counter (403 / 404 / 40x, malpath, the vhost-wide
 	// signals), or it ends in a ban or a vhost challenge for everyone.
@@ -2017,6 +2021,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 			at = time.Now()
 		}
 		trafficMix.observe(rec, host, NormalizeUA(rec.UA), at)
+		edgeStatsLine(&rec, at)
 		// The arm ledger: a request the edge answered with the challenge,
 		// booked to the host's open automatic arm (vhost_arm_ledger.go).
 		if strings.HasPrefix(rec.UpstreamName, "cfm_challenge") {
