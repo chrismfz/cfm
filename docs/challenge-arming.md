@@ -72,6 +72,8 @@ PASSES AN ARMED VHOST: bypass-list crawlers and CDNs, FCrDNS-verified good bots,
   a client holding a clearance cookie (60 min in the reference conf, sliding).
 DOES NOT PASS: the fleet whitelist, cfm.allow and every other nft allow; the ignore list; a traffic-rule allow.
 
+ONE CLIENT OF A VHOST, armed or not: a live farm group's member (G3) or a crowd's exact
+  browser (§4.5), pages only.
 ONE CLIENT (per-IP): malpath hit, rate / error / no-UA thresholds, 220 paths or 10 hosts
   in the 2-minute window, a busy /24; WAF challenge tiers and operator fp / geo policies.
   The nft allows and the fleet whitelist DO skip these.
@@ -557,6 +559,7 @@ address is in one of the seven networks:
 | What did the arm cost? | `action=arm_outcome` (or `detection_history type=challenge_vhost_arm_outcome node=all`): `challenged`, `solved`, `solve_share`, `rejected_unsolved`, `asked_clients`, `arm_farm`, `off_reason` |
 | Was a client let through by an exclude? | `action=exclude_lift` (once per host per minute); bridge stats `challenge_exclude_lifts` |
 | Was one client challenged per-IP? | `challenge_issued` lines / history rows with the rule name; `unsolved_hold` lines |
+| Was one client challenged on a vhost that is not armed? | `group_challenge=` (G3, §4) and `crowd_challenge=` (the crowd, §4.5) lines with its `ip`; the outcome's `src=` |
 | Who were the challenged requests? | edge access log `/var/log/cfm-edge/access.log`: `up=cfm_challenge` with `uri`, `method`, `ua` |
 
 The MCP `cfm_log_tail` grep is plain text: ask for one action at a time
@@ -1057,7 +1060,11 @@ products alike.
   each, is not met, and one address loading many files with the crowd's UA hides
   the crowd (the reading's bars are shares of requests). A visitor with the
   crowd's browser from a network the node does not know meets one challenge at the
-  first page. An iframe, or a script endpoint no list names, reads as a page.
+  first page. An iframe, or a script endpoint no list names, reads as a page,
+  and there the challenge is not one but a wall: a program with a browser's name cannot
+  run it, and in another site's iframe its cookies (SameSite=Lax) do not stick. The way
+  out is an Access-Control entry on the path (§2.2). Read 2027-01-01 on 8 nodes (journal):
+  no widget and no shop's own program among the 85 busiest one-path crowds.
   Real visitors with the crowd's browser count among its clients and networks, so
   faking a crowd in a visitor's browser takes outweighing them. One line on a clean
   ASN can stand it down on a vhost by asking pages from many addresses.
@@ -1362,7 +1369,7 @@ flow counts all of them the same way, per hour:
 
 - **A row** is a mechanism × `total` / `host` / `cc` / `asn` × a value.
   Mechanisms: `all` (each client once), the source families of `src=`
-  (`vhost`, `group`, `rule`, `form`, `waf`, `ip`, `fp`, `geo`, `list`),
+  (`vhost`, `group`, `crowd`, `rule`, `form`, `waf`, `ip`, `fp`, `geo`, `list`),
   `unsolicited`, `os_lie`, `ask`, `segment`. `family:id` is one member, with
   `total` and `host` rows only.
 - **It counts clients** (`ipkey.Client`), once per hour, vhost, mechanism and

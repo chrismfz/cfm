@@ -401,6 +401,14 @@ On since 2026-12-30 17:39 EET (`CHALLENGE_CROWD_ARM`, `challenge-arming.md` §4.
   visitors (panagos-service 14 GR/CY visits a day, kourtakashome 35,
   charakidas-store) stay out of its reach, by design. (3) On inharmony a second farm,
   ~200 addresses with dozens of pages each, no files and a rotating UA: not a crowd.
+- **Who cannot pass** (8 nodes: the crowds of 12-31 and 01-01 against the access log
+  of 01-01). 214 of 435 crowds sat mostly on one path. Of the 85 busiest read one by
+  one, nearly all were farms on a filter or a listing. Four were programs: a scraper on
+  www.aposto.gr `/view.php` and www.trimel.gr `/api/classes/thumbnail.php`, a stock watcher on
+  www.papadellis.com.gr, GeedoShop's product finder on eloop.gr. None was a shop's own
+  program or a widget, and none of the four had been challenged. The other 129 were
+  not read. On qualityweb, no `verify_reject` line among 198,669 pairs (an iframe's
+  lost cookie would write one).
 - **Operator (same day):** the fix (#2397), then the other 7 nodes, ~22:42 EET
   (`/etc/cfm/detectors.d/79-crowd-arm.conf`), and default on in the package.
 
