@@ -2,12 +2,9 @@
 -- signal). Run with:
 --   luajit scripts/tests/cfm_tlsfp_test.lua
 --
--- The two properties that matter here are safety properties, not feature ones:
---
---  1. what is no tuple of cfm-edge's never reaches the header (it ends up in a
---     log line, so header splitting is the risk), and
---  2. a client-supplied X-CFM-TLS is always cleared, even when there is no
---     handshake to describe — otherwise a client picks its own fingerprint.
+-- What goes with a solved challenge is cfm-edge's $cfm_tls_stamp (its
+-- modules/cfm_flow/tests/stamp.rs, tests/t/cfm_tls_stamp.t). stamp() is there for a
+-- live configuration from before it: it hands that on, and never a client's own.
 --
 -- Fields 1-7 are cfm-edge's ($cfm_tls_tuple): how it cleans and cuts them is
 -- tested there (modules/cfm_fp/tests/tls.rs, tests/t/cfm_tls_tuple.t).
@@ -61,30 +58,16 @@ reset()
 local CHROME = "1|TLSv1.3|TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256|X25519:prime256v1|h2|HTTP/2.0|."
 vars.ssl_protocol, vars.ssl_ciphers = "TLSv1.2", "ANOTHER" -- not read
 vars.cfm_tls_tuple = CHROME
-fp.stamp()
-check(headers["X-CFM-TLS"] == CHROME and fp.value() == CHROME, "stamps the edge's tuple")
+check(fp.value() == CHROME, "the edge's tuple")
 
--- 3. plain HTTP: nothing to describe, and no stale header left behind
-reset()
-headers["X-CFM-TLS"] = "1|attacker|chosen|value|h2|HTTP/2.0|"
-fp.stamp()
-check(headers["X-CFM-TLS"] == nil,
-  "clears a client-supplied header even when there is no handshake to stamp")
-
--- 4. a client-supplied header is replaced, never appended to
-reset()
-headers["X-CFM-TLS"] = "1|attacker|chosen|value|h2|HTTP/2.0|"
-vars.cfm_tls_tuple = BARE
-fp.stamp()
-check(headers["X-CFM-TLS"] == BARE, "replaces a client-supplied header with the edge value")
-
--- 5. a control character is never sent, whatever the edge says
-for _, bad in ipairs({ "1|TLSv1.3|AES\r\nX-Injected: 1||||", "1|TLSv1.3|||||\n", "1|\0||||" }) do
+-- 2. stamp(): cfm-edge's text in the place of a client's own; without one, or on
+--    an edge that does not know the variable, no header at all
+for _, t in ipairs({ { CHROME .. "|a|b", CHROME .. "|a|b" }, { "", nil }, { nil, nil }, { "raise", nil } }) do
   reset()
-  headers["X-CFM-TLS"] = "1|attacker"
-  vars.cfm_tls_tuple = bad
-  fp.stamp()
-  check(headers["X-CFM-TLS"] == nil, "no header with a control character")
+  headers["X-CFM-TLS"] = "1|attacker|chosen|value|h2|HTTP/2.0|"
+  vars.cfm_tls_tuple = CHROME -- not read
+  if t[1] == "raise" then raise_on.cfm_tls_stamp = true else vars.cfm_tls_stamp = t[1] end
+  check(pcall(fp.stamp) and headers["X-CFM-TLS"] == t[2], "stamp(): " .. tostring(t[1]))
 end
 
 -- 6. TLS on an edge without the variable, or with `cfm_fp off;`: no fingerprint,
@@ -197,166 +180,11 @@ vars.realip_remote_addr = "172.70.1.1"
 check(fp.value() == nil, "proxied: no fingerprint, no JA4")
 edge = {}
 
--- 11. the HTTP/2 fingerprint ($cfm_h2fp, cfm-edge only, SHADOW) is field 10,
---     re-encoded into clean()'s characters, and only when it has its shape.
-local CHROME_H2 = "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"
-local CHROME_F10 = "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256"
+-- 11. what the decision RPC sends of the connection ($cfm_tls_rtt, $cfm_syn):
+--     only of the patches' shapes, and nothing on an edge without them
 reset()
-vars.cfm_tls_tuple = "1|TLSv1.3|||h2||"
-vars.cfm_h2fp = CHROME_H2
-check(fp.value(true) == "1|TLSv1.3|||h2|||||" .. CHROME_F10,
-  "no JA4: fields 8 and 9 are written empty so the h2fp stays field 10")
-edge = PAIR
-check(fp.value(true) == "1|TLSv1.3|||h2||" .. "|" .. J4R .. "|" .. J4 .. "|" .. CHROME_F10,
-  "with a JA4: the h2fp follows it as field 10")
-edge = {}
-
--- 11b. truncation and unknown pseudo-header marks survive as "_" and "x"
-reset()
-vars.cfm_tls_tuple = BARE
-vars.cfm_h2fp = "3:100;4:65536;~|1|0|m,?,s,p,~|0"
-local t = fp.value(true)
-check(t == "1|TLSv1.3||||||||3:100,4:65536,_/1/0/mxsp_/0", "~ -> _ and ? -> x: " .. tostring(t))
-
--- 11c. anything not of the five-part shape is dropped, never guessed
-for _, bad in ipairs({ "1:2|3|0|masp", "a|b|c|d|e|f", "1:2|3|0|m,a|0\r\nX: y",
-                       "1:2|3|0|m a|0", "1:2|3|0|m\"|0", "-", "" }) do
-  reset()
-  vars.cfm_tls_tuple = BARE
-  vars.cfm_h2fp = bad
-  check(fp.value(true) == "1|TLSv1.3|||||", "malformed h2fp dropped: " .. (bad:gsub("%c", "?")))
-end
-reset()
-vars.cfm_tls_tuple = BARE
-vars.cfm_h2fp = string.rep("1:2;", 400) .. "|3|0|masp|0"
-check(fp.value(true) == "1|TLSv1.3|||||", "an oversized h2fp is dropped, not cut")
-
--- 11d. an edge without the variable (OpenResty) raises on the read:
---      the tuple is the one it was before field 10
-reset()
-vars.cfm_tls_tuple = BARE
-raise_on.cfm_h2fp = true
-check(fp.value(true) == "1|TLSv1.3|||||", "unknown $cfm_h2fp: the seven-field tuple")
-
--- 11e. a trusted proxy's connection carries the proxy's h2 too: nothing
-reset()
-vars.cfm_tls_tuple = BARE
-vars.cfm_h2fp = CHROME_H2
-vars.remote_addr = "203.0.113.7"
-vars.realip_remote_addr = "172.70.1.1"
-check(fp.value(true) == nil, "proxied: no fingerprint, no h2fp")
-
--- 11f. only stamp() (value(true)) carries field 10; the per-request readers'
---      value() never reads the variable
-reset()
-vars.cfm_tls_tuple = BARE
-vars.cfm_h2fp = CHROME_H2
-check(fp.value() == "1|TLSv1.3|||||", "value(): no field 10")
-fp.stamp()
-check(headers["X-CFM-TLS"] == "1|TLSv1.3||||||||" .. CHROME_F10, "stamp(): field 10 in the header")
-reset()
-vars.cfm_tls_tuple = BARE
-raise_on.cfm_h2fp = true
-check(fp.value() == "1|TLSv1.3|||||", "value(): the variable is not even read")
-
--- 11g. at the bound: the h2fp is appended when the whole value is exactly
---      MAX_TOTAL (2048) and dropped one byte over it, never cutting 1-9 and
---      never losing the whole value; with and without a JA4 pair
-for _, with_ja4 in ipairs({ false, true }) do
-  edge = with_ja4 and PAIR or {}
-  local extra = 1 + #CHROME_F10 + (with_ja4 and 0 or 2) -- base0 carries the JA4 pair
-  local function at_len(over)
-    reset()
-    local function tuple(curves) vars.cfm_tls_tuple = "1|TLSv1.3|" .. ("x"):rep(1000) .. "|" .. curves .. "|||" end
-    tuple("")
-    vars.cfm_h2fp = CHROME_H2
-    local base0 = #fp.value()                -- curves empty (a JA4 included)
-    tuple(("y"):rep(2048 - extra - base0 + over))
-    return fp.value(), fp.value(true)
-  end
-  local tag = with_ja4 and " (JA4)" or " (no JA4)"
-  local base, full = at_len(0)
-  check(#full == 2048 and full == base .. (with_ja4 and "" or "||") .. "|" .. CHROME_F10,
-    "exactly 2048: the h2fp is appended" .. tag .. ": " .. #full)
-  check(with_ja4 == (base:find(J4, 1, true) ~= nil), "the JA4 pair is where expected" .. tag)
-  local base1, over = at_len(1)
-  check(over ~= nil and over == base1, "2049: the h2fp is dropped, fields 1-9 kept" .. tag)
-end
-edge = {}
-
--- 11h. the shared fixture (internal/tlsfp reads the same file): every raw
---      $cfm_h2fp nginx can render maps to the field-10 value on its line
-do
-  local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
-  local f = assert(io.open(here .. "/fixtures/h2fp_field.txt"))
-  local n = 0
-  for line in f:lines() do
-    if line ~= "" and line:sub(1, 1) ~= "#" then
-      local raw, want = line:match("^([^\t]*)\t(.*)$")
-      reset()
-      vars.cfm_tls_tuple = BARE
-      vars.cfm_h2fp = raw
-      local got = fp.value(true)
-      local exp = "1|TLSv1.3|||||" .. (want ~= "" and ("|||" .. want) or "")
-      check(got == exp, "fixture: " .. raw .. " -> " .. tostring(got))
-      n = n + 1
-    end
-  end
-  f:close()
-  check(n >= 10, "fixture lines read: " .. n)
-end
-
--- 12. fields 11 (tls_rtt) and 12 (tcpfp), cfm-edge's $cfm_tls_rtt and
---     $cfm_syn (SHADOW): only in stamp()'s value, only of the patches'
---     shapes, the optional fields before them written empty to keep places.
-local RTT = "4842/3953/1142/0"
-local TCP_RAW, TCP = "mnwnns/64240/1452/8/123/d", "mnwnns/64240/1452/8/123/d"
-reset()
-vars.cfm_tls_tuple = BARE
-vars.cfm_tls_rtt = RTT
-vars.cfm_syn = TCP_RAW
-check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "|" .. RTT .. "|" .. TCP,
-  "no JA4, no h2fp: fields 8-10 empty, then 11 and 12")
-check(fp.value() == "1|TLSv1.3|||||", "value(): no field 11 or 12")
-vars.cfm_syn = nil
-check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "|" .. RTT, "rtt alone: field 11, no 12")
-vars.cfm_tls_rtt = nil
-vars.cfm_syn = TCP_RAW
-check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "||" .. TCP, "tcpfp alone: field 11 empty, 12")
-vars.cfm_tls_rtt = RTT
-vars.cfm_h2fp = CHROME_H2
-edge = PAIR
-check(fp.value(true) == "1|TLSv1.3|||||" .. "|" .. J4R .. "|" .. J4 .. "|" .. CHROME_F10 .. "|" .. RTT .. "|" .. TCP,
-  "with a JA4 and an h2fp: 11 and 12 follow field 10")
-edge = {}
-vars.cfm_h2fp = nil
-reset()
-vars.cfm_tls_tuple = BARE
-raise_on.cfm_tls_rtt = true
-raise_on.cfm_syn = true
-check(fp.value(true) == "1|TLSv1.3|||||", "unknown variables (no patch): the seven-field tuple")
-reset()
-vars.cfm_tls_tuple = BARE
-vars.cfm_tls_rtt = RTT
-vars.cfm_syn = TCP_RAW
-vars.remote_addr = "203.0.113.7"
-vars.realip_remote_addr = "172.70.1.1"
-check(fp.value(true) == nil, "proxied: no fingerprint, no rtt, no tcpfp")
--- at the bound: when 11 and 12 do not fit together, 11 alone is kept;
--- neither cuts fields 1-7
-do
-  reset()
-  local function tuple(curves) vars.cfm_tls_tuple = "1|TLSv1.3|" .. ("x"):rep(1000) .. "|" .. curves .. "|||" end
-  tuple("")
-  local base0 = #fp.value()
-  local rtt_tail = 4 + #RTT                  -- "|||" .. "|" .. RTT
-  tuple(("y"):rep(2048 - base0 - rtt_tail))
-  vars.cfm_tls_rtt = RTT
-  vars.cfm_syn = TCP_RAW
-  local got = fp.value(true)
-  check(got ~= nil and #got == 2048 and got == fp.value() .. "|||" .. "|" .. RTT,
-    "no room for 12: field 11 alone, fields 1-7 kept (" .. tostring(got and #got) .. ")")
-end
+raise_on.cfm_tls_rtt, raise_on.cfm_syn = true, true
+check(fp.rtt_field() == "" and fp.tcp_field() == "", "unknown variables: nothing")
 -- the shared fixture (internal/tlsfp reads the same file)
 do
   local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
@@ -366,17 +194,9 @@ do
     if line ~= "" and line:sub(1, 1) ~= "#" then
       local kind, raw, want = line:match("^([^\t]*)\t([^\t]*)\t(.*)$")
       reset()
-      vars.cfm_tls_tuple = BARE
-      local exp
-      if kind == "rtt" then
-        vars.cfm_tls_rtt = raw
-        exp = "1|TLSv1.3|||||" .. (want ~= "" and ("|||" .. "|" .. want) or "")
-      else
-        vars.cfm_syn = raw
-        exp = "1|TLSv1.3|||||" .. (want ~= "" and ("|||" .. "||" .. want) or "")
-      end
-      local got = fp.value(true)
-      check(got == exp, "fixture " .. kind .. ": " .. raw .. " -> " .. tostring(got))
+      if kind == "rtt" then vars.cfm_tls_rtt = raw else vars.cfm_syn = raw end
+      local got = fp[kind .. "_field"]()
+      check(got == want, "fixture " .. kind .. ": " .. raw .. " -> " .. tostring(got))
       n = n + 1
     end
   end

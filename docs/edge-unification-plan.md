@@ -144,8 +144,8 @@ with it (`MCP.md` "Removed tools").
 The panel listeners got the shared pieces of the web pipeline (decision 2):
 - the bridge decision client extracted to `cfm_decision.lua`;
 - the panel WAF;
-- `cfm_tlsfp.stamp()` on the panel `/__cfm_verify`, so panel solves carry a
-  fingerprint (`configs/cfm-panel-listeners.conf.in:93`). The plain-HTTP
+- what the client's connection says of it (`X-CFM-TLS`, cfm-edge's `$cfm_tls_stamp`) on the panel `/__cfm_verify`, so panel solves carry a
+  fingerprint. The plain-HTTP
   ports 2082/2086/2095 correctly have none;
 - per-scope cookies (decision 3).
 

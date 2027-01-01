@@ -95,7 +95,7 @@ package webdetector
 //     challenge-DNAT redirect — the one path where clients reached this
 //     server directly and authored their own headers — is RETIRED
 //     (docs/edge-unification-plan.md; the 9099 TLS listener is gone). The
-//     reference edge confs' /__cfm_verify blocks clear+re-stamp X-CFM-TLS
+//     reference edge confs' /__cfm_verify blocks set X-CFM-TLS (cfm-edge's)
 //     AND re-stamp X-Forwarded-Host = $host, so solve.Host / the fp id are
 //     edge-authoritative on current confs. Defense-in-depth residuals, not
 //     live paths: (a) a deployed edge conf predating the XFH re-stamp leaves

@@ -27,6 +27,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   needs the cfm-edge that is released with this version. The Lua can lose the end of a transfer to a server that reads slowly and still sends: of 3 MB, 60 KB arrived in the test, and all of it by cfm-edge.
 
 ### Changed
+- **What the daemon is told of a client's connection with a solved challenge is cfm-edge's own text now** (`$cfm_tls_stamp`; `edge-native/0026-tls-stamp`), on the web's ports and the panel's: the same fields, byte for byte.
+  **It needs the cfm-edge that has it**: upgrade that first, or both together.
+- cfm-admin's "temporarily unavailable" answer, while the daemon is down, needs no Lua.
 - **No WAF rule runs inside a cPanel / WHM / webmail session on the panel ports** (`/cpsess…/`). Opening `information_schema` in phpMyAdmin was a 403 of rule 301. cPanel itself lets nobody in there who is not logged in.
 - **Port 2222 is redirected to the edge only where DirectAdmin may be.** On a cPanel node without it nothing listens behind the port, and only strangers tried it. The daemon drops the redirect and its firewall accept at its start.
 

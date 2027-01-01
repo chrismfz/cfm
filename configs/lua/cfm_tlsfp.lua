@@ -1,5 +1,9 @@
--- cfm_tlsfp.lua — stamp a summary of the client's TLS ClientHello onto the
--- request the edge forwards to the CFM daemon.
+-- cfm_tlsfp.lua — a summary of the client's TLS ClientHello, for what asks by it
+-- at the edge (the fingerprint policies, the WAF's hits) and for the daemon.
+--
+-- What goes with a solved challenge (X-CFM-TLS on /__cfm_verify) is cfm-edge's
+-- $cfm_tls_stamp, without this file; the Lua that made it is in
+-- edge-native/0026-tls-stamp.
 --
 -- WHY THIS EXISTS
 --
@@ -17,9 +21,9 @@
 -- not the extension list or its order, which is what a real JA4 hashes. They are
 -- what the fingerprint id is made of. The real JA4 rides in fields 8-9, in
 -- shadow, and is not part of the id. cfm-edge computes both (its NATIVE-FP.md);
--- the proxy check, fields 10-12's encoding and the header are here.
+-- the proxy check is here.
 --
--- The STAMP itself decides nothing — it exists so the daemon can record the
+-- The header decides nothing — it exists so the daemon can record the
 -- value beside the UA and solve latency, and so the fingerprint↔UA mapping can
 -- be DERIVED FROM REAL TRAFFIC (never from a hand-written "what Chrome 118
 -- looks like" table — the exact mistake internal/uaplausible's doc warns
@@ -31,12 +35,9 @@
 
 local M = {}
 
-local HEADER = "X-CFM-TLS"
-
 -- The whole tuple. It must stay <= internal/tlsfp.maxHeader, which rejects
 -- anything longer outright; cfm-edge holds fields 1-7 within it.
 local MAX_TOTAL = 2048
-local MAX_FIELD = 1024 -- field 10
 
 -- getvar reads an nginx variable without ever raising: on an edge without it the
 -- name does not exist. Unlike naming it in a proxy_set_header, it cannot stop
@@ -102,57 +103,15 @@ end
 --                            hello past 8 KB, `cfm_fp off`, an older cfm-edge)
 --   9 ja4n                   the same without the session-resumption
 --                            extensions (41, 42): the value for "same stack"
---  10 h2fp                   the client's HTTP/2 fingerprint ($cfm_h2fp,
---                            cfm-edge's patches/nginx/0002, SHADOW), in
---                            h2_field's encoding; only on an HTTP/2
---                            connection of a cfm-edge carrying that patch,
---                            and only in stamp()'s header (value(true)).
---                            When it is there and the JA4 is not, fields 8
---                            and 9 are written empty so it keeps its place.
---  11 tls_rtt                the handshake's round trip twice ($cfm_tls_rtt,
---                            cfm-edge's patches/nginx/0003, SHADOW):
---                            tls_us/tcp_srtt_us/tcp_rttvar_us/retrans, or
---                            tls_us/-/-/- without TCP_INFO. A relay that
---                            carries TCP but not TLS (a CONNECT / SOCKS
---                            proxy) makes the first longer than the second.
---  12 tcpfp                  the client's TCP SYN ($cfm_syn, patch 0004):
---                            OPTIONS/WINDOW/MSS/SCALE/TTL/FLAGS
---                            (mnwnns/64240/1452/8/123/d).
---                            Both only on cfm-edge carrying those patches
---                            and only in stamp()'s header (value(true)).
---                            When they are there and an earlier optional
---                            field is not, the missing ones are written
---                            empty so each keeps its place.
+--  10-12                     the client's HTTP/2, its handshake's round trip
+--                            and its TCP SYN: in the header alone, and
+--                            cfm-edge's (modules/cfm_flow/src/stamp.rs)
 --
 -- Fields 8-12 are NOT part of the fingerprint id (internal/tlsfp hashes
 -- fields 1-5, cfm_fppolicy.key_input reads 1-5), so adding them changed no id,
 -- no armed policy and no verdict.
 
--- h2_field turns $cfm_h2fp into field 10. nginx renders it in Akamai's format
--- plus a fifth field, SETTINGS|WINDOW_UPDATE|PRIORITY|PSEUDO|HEADERS_PRIO
--- (e.g. Chrome's "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"),
--- but "|" is the tuple's separator and ";", "~" and "?" are outside the
--- characters the tuple is made of. So, without losing anything:
---   "|" -> "/"   ";" -> ","   the pseudo-header commas dropped ("masp")
---   "~" (a truncated list) -> "_"   "?" (an unknown pseudo-header) -> "x"
--- giving "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256". Anything
--- not of that five-part shape is dropped: "", never a guess. The variable
--- exists only on cfm-edge; elsewhere getvar reads nil, and the confs never
--- name it (an unknown $variable would stop the edge from starting).
-local function h2_field()
-  local raw = getvar("cfm_h2fp")
-  if raw == nil or raw == "" then return "" end
-  raw = tostring(raw)
-  if #raw > MAX_FIELD then return "" end
-  local s, w, p, ps, hp = raw:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)$")
-  if s == nil then return "" end
-  local v = table.concat({ (s:gsub(";", ",")), w, p, (ps:gsub(",", "")), hp }, "/")
-  v = v:gsub("~", "_"):gsub("%?", "x")
-  if v:find("[^%w:,_/]") then return "" end
-  return v
-end
-
--- rtt_field is $cfm_tls_rtt as field 11 when it has the patch's shape
+-- rtt_field is $cfm_tls_rtt when it has the patch's shape
 -- ("N/N/N/N" or "N/-/-/-"), else "". Unknown elsewhere: getvar reads nil.
 local function rtt_field()
   local raw = getvar("cfm_tls_rtt")
@@ -168,7 +127,7 @@ local function rtt_field()
   return raw
 end
 
--- tcp_field is $cfm_syn as field 12, when it has the patch's shape,
+-- tcp_field is $cfm_syn when it has the patch's shape,
 -- OPTIONS/WINDOW/MSS/SCALE/TTL/FLAGS (mstnw/64240/1460/7/57/d): a letter per TCP
 -- option (or x and its number), "-" for what is absent. internal/tlsfp (syn.go)
 -- checks the same. Anything else is dropped: "", never a guess.
@@ -214,7 +173,7 @@ local function count(has)
   if native then pcall(native.tuple_count, ngx.var, has) end
 end
 
-function M.value(with_h2)
+function M.value()
   if via_trusted_proxy() then return nil end
   local v = getvar("cfm_tls_tuple")
   if type(v) ~= "string" or v == "" then
@@ -227,40 +186,8 @@ function M.value(with_h2)
   -- 8 and 9 only when known and when they fit: fields 1-7 decide the id and the
   -- fppolicy key, so they are the same with or without a JA4 (an oversized hello
   -- loses its JA4, never a field of 1-7).
-  local with_ja4 = false
   if ja4 and #v + #ja4 + #ja4n + 2 <= MAX_TOTAL then
     v = v .. "|" .. ja4 .. "|" .. ja4n
-    with_ja4 = true
-  end
-  -- 10 the same way: only when known and when it fits, never cutting 1-9.
-  -- Only for stamp() (the /__cfm_verify header the daemon logs): the
-  -- per-request readers (cfm.lua Step 0c, the WAF push, the panel gate) key
-  -- on fields 1-5 and need no h2fp, so they do not pay for reading it.
-  local h2 = with_h2 and h2_field() or ""
-  local nf = with_ja4 and 9 or 7 -- the fields v holds
-  if h2 ~= "" then
-    local pre = with_ja4 and "" or "||"
-    if #v + #pre + 1 + #h2 <= MAX_TOTAL then
-      v = v .. pre .. "|" .. h2
-      nf = 10
-    end
-  end
-  -- 11 and 12 the same way (stamp() only), each only when known and when
-  -- it fits, the fields before them written empty to keep their places.
-  if with_h2 then
-    local rtt, tcp = rtt_field(), tcp_field()
-    local tail = ""
-    if tcp ~= "" then
-      tail = string.rep("|", 10 - nf) .. "|" .. rtt .. "|" .. tcp
-    elseif rtt ~= "" then
-      tail = string.rep("|", 10 - nf) .. "|" .. rtt
-    end
-    if tail ~= "" and #v + #tail > MAX_TOTAL and rtt ~= "" then
-      tail = string.rep("|", 10 - nf) .. "|" .. rtt -- field 11 alone
-    end
-    if tail ~= "" and #v + #tail <= MAX_TOTAL then
-      v = v .. tail
-    end
   end
   -- Unreachable (cfm-edge holds 1-7 within it, the rest is only added when it
   -- fits), and kept as a hard backstop. Note what it does NOT do: it does not
@@ -271,17 +198,12 @@ function M.value(with_h2)
   return v
 end
 
--- stamp replaces the header on the request being proxied to the daemon.
---
--- The clear is not optional: this header is edge-generated, and a request that
--- arrives already carrying one is a client trying to choose its own
--- fingerprint. Clearing first means the daemon sees an edge value or nothing.
--- No control character can be in the tuple; one that is there would split the
--- header, so it is never sent.
+-- For a live configuration from before $cfm_tls_stamp, whose /__cfm_verify calls
+-- it (its deploy was refused): the same header, and never a client's own.
 function M.stamp()
-  ngx.req.clear_header(HEADER)
-  local v = M.value(true)
-  if v and not v:find("%c") then ngx.req.set_header(HEADER, v) end
+  ngx.req.clear_header("X-CFM-TLS")
+  local v = getvar("cfm_tls_stamp")
+  if type(v) == "string" and v ~= "" then ngx.req.set_header("X-CFM-TLS", v) end
 end
 
 return M

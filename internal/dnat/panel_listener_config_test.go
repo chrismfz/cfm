@@ -166,11 +166,8 @@ func TestPanelListenerConfig_DecideRouteIsInternalOnlyWhileChallengeAndVerifySta
 	if named, all := strings.Count(s, "location @cfm_panel_no_challenge { access_by_lua_block { return; } content_by_lua_block {"), strings.Count(s, exactChallenge); named != all {
 		t.Fatalf("%d listeners name @cfm_panel_no_challenge, %d have it", all, named)
 	}
-	// The verify location stamps the client's TLS ClientHello (X-CFM-TLS) so
-	// panel solves carry a fingerprint like web solves do — see Phase 2b in
-	// docs/edge-unification-plan.md. The clear-then-pcall(stamp) shape mirrors
-	// the web `/__cfm_verify` block in cfm-edge.conf.
-	exactVerify := `location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge;`
+	// The verify location tells the daemon what the client's connection says of it (X-CFM-TLS, cfm-edge's $cfm_tls_stamp): docs/edge-unification-plan.md, Phase 2.
+	exactVerify := "location = /__cfm_verify { access_by_lua_block { return; } proxy_pass http://cfm_challenge;"
 
 	decideCount := strings.Count(s, exactDecide)
 	challengeCount := strings.Count(s, exactChallenge)
@@ -198,25 +195,20 @@ func TestPanelListenerConfig_VerifyStampsTLSFingerprint(t *testing.T) {
 	}
 	s := string(b)
 
-	const stamp = `access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) }`
-	const verifyStamped = "location = /__cfm_verify { " + stamp
 	const expectedPanelListenerCount = 7
-
-	// Every verify location carries the stamp; none is left bare.
-	if got := strings.Count(s, verifyStamped); got != expectedPanelListenerCount {
-		t.Fatalf("expected %d stamped verify locations, got %d", expectedPanelListenerCount, got)
+	// Every verify location has it, once: proxy_set_header replaces a client's own, and an empty value sends none.
+	n := 0
+	for _, line := range strings.Split(s, "\n") {
+		if !strings.Contains(line, "location = /__cfm_verify {") {
+			continue
+		}
+		n++
+		if strings.Count(line, "proxy_set_header X-CFM-TLS $cfm_tls_stamp;") != 1 || strings.Count(line, "X-CFM-TLS") != 1 {
+			t.Errorf("a verify location without cfm-edge's stamp: %s", line)
+		}
 	}
-	if strings.Contains(s, "location = /__cfm_verify { access_by_lua_block { return; }") {
-		t.Fatalf("a verify location is still bare; every verify must stamp X-CFM-TLS")
-	}
-
-	// The clear MUST precede the pcall'd stamp: if the module fails to load the
-	// pcall is a no-op, and only the explicit clear then stops a client-supplied
-	// X-CFM-TLS from reaching the daemon. Guard the ordering, not just presence.
-	clearTok := `ngx.req.clear_header("X-CFM-TLS")`
-	stampTok := `require("cfm_tlsfp").stamp()`
-	if ci, si := strings.Index(s, clearTok), strings.Index(s, stampTok); ci < 0 || si < 0 || ci > si {
-		t.Fatalf("clear_header must precede stamp() in the verify block (clear=%d stamp=%d)", ci, si)
+	if n != expectedPanelListenerCount {
+		t.Fatalf("%d verify locations, want %d", n, expectedPanelListenerCount)
 	}
 
 	// Challenge location stays bare (web parity: no solve, no fingerprint).
