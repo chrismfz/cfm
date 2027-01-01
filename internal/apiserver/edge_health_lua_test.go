@@ -28,7 +28,10 @@ func TestEdgeLuaFinding(t *testing.T) {
 		{"the store is not ready", 503, true, nil, nil, nil, "ok", ""},
 		{"it does not load", 500, false, nil, []string{dead}, nil, "critical", "does not run: the edge's own /__ssl_debug is a 500"},
 		{"it is not there", 404, false, nil, nil, nil, "critical", "is a 404"},
-		{"it fails on visitors", 200, true, nil, []string{passed, passed, dead}, nil, "critical", "failed on 2 requests in the last hour (at cfm.lua:1800)"},
+		{"it fails on visitors", 200, true, nil, []string{passed, passed, dead}, nil, "critical", "failed on 2 requests in the last hour (or since the log's rotation) (at cfm.lua:1800)"},
+		{"the WAF fails on visitors", 200, true, nil, []string{at(time.Minute) + ` [error] 77#77: *5 [lua] cfm.lua:1706: [cfm] waf_error request_id=x client=203.0.113.7 host=a uri=/ err=/var/lib/cfm/lua/cfm_waf.lua:331: a fault` + tail}, nil, "critical", "the WAF failed on 1 requests"},
+		{"the panel's fails", 200, true, nil, []string{at(time.Minute) + ` [error] 77#77: *5 [lua] cfm_panel.lua:1483: [cfm_panel] request_failure request_id=x` + tail}, nil, "warn", "cfm_panel.lua failed on 1 requests"},
+		{"somebody else answers", 403, false, nil, nil, nil, "warn", "is a 403, not its answer"},
 		{"another Lua stops", 200, true, nil, []string{dead}, nil, "warn", "stopped 1 times"},
 		{"long ago", 200, true, nil, []string{strings.Replace(passed, at(time.Minute), at(2*time.Hour), 1)}, nil, "ok", ""},
 		{"a client writes it", 200, true, nil, []string{

@@ -846,8 +846,10 @@ What cfm-edge does not answer itself goes through `cfm.lua`. It can fail in two 
 - It does not load, or stops at once: a 500 for each of those requests. `/__ssl_debug` goes through it too (`cfm_flow off;` in that location), so the DNAT failsafe hears of it and hands the sites to their own server. `critical`.
 - It stops later, on a visitor's request. That request passes to its site without WAF and challenge, and the probe does not hear of it, for the node's own requests leave `cfm.lua` before. The edge's error log says
   `[cfm] request_failure`, with the line in the Lua. `critical` from the first one in the last hour.
+- Only its question to the WAF stops (`[cfm] waf_error`): that request goes on without the WAF, and the rest still runs for it. `critical` too.
 
-`warn`: another Lua of the edge stopped (`lua entry thread aborted`).
+`warn`: `cfm_panel.lua` failed on a request, which went to cPanel unchecked (`[cfm_panel] request_failure`); another Lua of the edge stopped (`lua entry thread aborted`); `/__ssl_debug` is neither its own answer nor an error.
+It reads the newest 50,000 lines of the log, and no further back than its last rotation.
 
 ## Output
 

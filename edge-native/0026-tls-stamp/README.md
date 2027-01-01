@@ -34,7 +34,7 @@ header at all where it is empty. It decided at once, without a comparison on the
 
 With it cfm-admin's answer while the daemon is down (`@cfm_admin_upstream_error`) lost its Lua block: `return 502` with the same two texts. Its line in the error log, `[cfm-admin] upstream failure`, is gone; nothing read it.
 
-`stamp()` is still there in three lines, for a live configuration from before this (its deploy was refused): it hands `$cfm_tls_stamp` on, or fields 1 to 9 on a cfm-edge that does not have it.
+`stamp()` is still there, small, for a live configuration from before this (its deploy was refused): it hands `$cfm_tls_stamp` on, or fields 1 to 9 on a cfm-edge that does not have it.
 
 ## Rollback
 
