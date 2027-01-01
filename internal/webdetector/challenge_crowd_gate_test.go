@@ -698,3 +698,20 @@ func BenchmarkCrowded(b *testing.B) {
 }
 
 func crowdKeyOf(ip string) uint64 { k, _ := packClientKey(ip); return k }
+
+// With the reading off the switch does nothing, and the flow says so.
+func TestCrowdChallenge_FlowState(t *testing.T) {
+	t.Cleanup(func() { ConfigureDistributedVhostShadow(true); ConfigureChallengeCrowdArm(false) })
+	for _, c := range []struct {
+		arm, reading bool
+		want         string
+	}{{true, true, "on"}, {false, true, "log"}, {true, false, "off"}} {
+		ConfigureChallengeCrowdArm(c.arm)
+		ConfigureDistributedVhostShadow(c.reading)
+		for _, m := range flowMechanisms() {
+			if m.ID == srcCrowd && m.State != c.want {
+				t.Errorf("arm %v, reading %v: %q, want %q", c.arm, c.reading, m.State, c.want)
+			}
+		}
+	}
+}

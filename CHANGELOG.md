@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **A crowd of one browser on one site is challenged by default (`CHALLENGE_CROWD_ARM`, on).** While 30+ addresses from 10+ networks use one exact browser on
+  one site, a page or two each and almost none loading a file, page requests with that browser there are challenged; the site's other visitors are not.
+  Challenge only, never a block. In its first 2 days on one server it challenged 214,426 client and site pairs; 2 were on a Greek or Cypriot home network, and both solved.
+  It starts on a site once 5+ of its visitors from networks the node knows as people's loaded its files, and needs `ABUSE_SHADOW` and `DISTRIBUTED_VHOST_SHADOW` (both
+  on by default). A program that asks for pages with a browser's name, or a page shown in an iframe of other sites, cannot pass a challenge: a Challenge
+  Access-Control entry on its path lets it through.
+  `CHALLENGE_CROWD_ARM = 0` turns it off. A `detectors.d` file that sets it to 1 is no longer needed. `docs/challenge-arming.md` §4.5.
 
 ## 2027.01.01
 

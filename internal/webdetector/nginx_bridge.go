@@ -2216,7 +2216,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		groupSpared = b.groupArmSpares(host, groupASN)
 		groupArm = groupSpared == ""
 	}
-	// The crowd challenge (CHALLENGE_CROWD_ARM, default off;
+	// The crowd challenge (CHALLENGE_CROWD_ARM, default on;
 	// challenge_crowd_gate.go): a page asked with the browser UA that a crowd
 	// is using on this vhost now. Web scope only, direct clients only (the
 	// crowd's count has no proxied ones). The cheap test, a lock-free lookup
