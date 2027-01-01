@@ -318,7 +318,8 @@ func WebEdgePorts() []EdgePort {
 // CPanelEdgePorts returns the panel listener ports plus a healthz-probe on the
 // canonical /__ssl_debug endpoint. The panel listener configs do not expose
 // /__ssl_debug themselves, but they share the same Lua subsystem as the main
-// 9080/9043 server — if Lua is broken, the panel paths are broken too. So
+// 9080/9043 server — if Lua is broken, the panel paths are broken too (not the other way
+// round: a broken cfm_panel.lua is panel_front_door.go's to find). So
 // each panel port is TCP-dialed and the canonical health endpoint is
 // additionally hit once via 9080/9043.
 func CPanelEdgePorts() []EdgePort {

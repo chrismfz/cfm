@@ -1,5 +1,5 @@
 # raw $cfm_h2fp (cfm-edge patches/nginx/0002) <TAB> cfm_tlsfp field 10 ("" = dropped).
-# Read by scripts/tests/cfm_tlsfp_test.lua (the encoding) and internal/tlsfp
+# Read by cfm-edge (modules/cfm_flow/tests/stamp.rs: the encoding) and internal/tlsfp
 # (TestH2FPFixture: every non-empty right side is accepted by Parse).
 1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256	1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256
 1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s|0:0:42	1:65536,2:0,4:131072,5:16384/12517377/0/mpas/0:0:42

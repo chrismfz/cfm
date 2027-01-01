@@ -199,11 +199,14 @@ function M.value()
 end
 
 -- For a live configuration from before $cfm_tls_stamp, whose /__cfm_verify calls
--- it (its deploy was refused): the same header, and never a client's own.
+-- it (its deploy was refused): the same header, and never a client's own. On a
+-- cfm-edge that has no such variable, which is why a deploy is refused, it is
+-- fields 1-9: what the id and the policies go by.
 function M.stamp()
   ngx.req.clear_header("X-CFM-TLS")
   local v = getvar("cfm_tls_stamp")
-  if type(v) == "string" and v ~= "" then ngx.req.set_header("X-CFM-TLS", v) end
+  if type(v) ~= "string" or v == "" then v = M.value() end
+  if v and not v:find("%c") then ngx.req.set_header("X-CFM-TLS", v) end
 end
 
 return M

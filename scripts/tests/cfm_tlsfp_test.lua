@@ -60,12 +60,13 @@ vars.ssl_protocol, vars.ssl_ciphers = "TLSv1.2", "ANOTHER" -- not read
 vars.cfm_tls_tuple = CHROME
 check(fp.value() == CHROME, "the edge's tuple")
 
--- 2. stamp(): cfm-edge's text in the place of a client's own; without one, or on
---    an edge that does not know the variable, no header at all
-for _, t in ipairs({ { CHROME .. "|a|b", CHROME .. "|a|b" }, { "", nil }, { nil, nil }, { "raise", nil } }) do
+-- 2. stamp(): cfm-edge's text in the place of a client's own; on an edge that
+--    does not have the variable what value() says, and without TLS no header
+for _, t in ipairs({ { CHROME .. "|a|b", CHROME .. "|a|b", CHROME }, { "raise", CHROME, CHROME }, { nil, CHROME, CHROME }, { "", nil, nil },
+  { "raise", nil, "1|\r\nX: y|||||" } }) do
   reset()
   headers["X-CFM-TLS"] = "1|attacker|chosen|value|h2|HTTP/2.0|"
-  vars.cfm_tls_tuple = CHROME -- not read
+  vars.cfm_tls_tuple = t[3]
   if t[1] == "raise" then raise_on.cfm_tls_stamp = true else vars.cfm_tls_stamp = t[1] end
   check(pcall(fp.stamp) and headers["X-CFM-TLS"] == t[2], "stamp(): " .. tostring(t[1]))
 end

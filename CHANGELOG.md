@@ -21,6 +21,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`cfm edge check` says when `cfm.lua` does not run, or fails on visitors' requests** (`edge-lua`). Such a request passes to its site without WAF and challenge, and until now only a line in the edge's error log said so.
 - **`cfm edge check` says whether cPanel answers through the edge** (`panel-front-door`). The daemon asks the panel ports once a minute, as a browser and as a program, and cPanel directly where the edge does not do; the
   check also watches what real visitors get there, and says when browsers get the login without the challenge. It only reports: nothing is switched.
 - **cfm-edge can carry a cPanel account transfer itself**, by port, in the place of `cfm_panel_tunnel.lua` (`/etc/cfm-edge/cfm-tunnel-2087.conf`; `docs/panel-dnat.md`, "Account transfers"). Off until the file is there; it
