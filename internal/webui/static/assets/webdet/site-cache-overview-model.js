@@ -68,7 +68,8 @@ export function timesText(entry) {
 
 const SLOW_MS = 3000; // a page that takes the site this long is its own problem
 const SLOW_PAGES = 50;
-const WORTH = Object.freeze({ people: 200, could: 20, seconds: 600 }); // over a day: less is not worth anybody's time
+// Over a day. An hour (operator, 2027-01-01): with 10 minutes 143 sites of the fleet were listed, with an hour 13.
+const WORTH = Object.freeze({ people: 200, could: 20, seconds: 3600 });
 
 const GOOD = "Works well";
 
@@ -169,7 +170,7 @@ function couldRow(out, gain, scoped) {
   out.worth = c.people >= WORTH.people && num(c.couldPct) >= WORTH.could && num(gain.saved_seconds) >= WORTH.seconds;
   out.tone = out.worth ? "info" : "off";
   out.say = out.worth ? `Could gain: at most ${c.couldPct} of 100 pages, ${hoursText(gain.saved_seconds)} a day. A trial tells`
-    : `${out.files ? "Files only. " : ""}${c.people + c.bots ? "Pages would gain little" : "Not tried yet"}`;
+    : `${out.files ? "Files only. " : ""}${c.people + c.bots ? `Pages would gain little: at most ${hoursText(gain.saved_seconds)} a day` : "Not tried yet"}`;
   if (out.worth || (scoped && !out.files)) Object.assign(out, { act: "trial", button: "Try it for a day", main: out.worth });
 }
 

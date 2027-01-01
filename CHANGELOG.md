@@ -20,7 +20,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **Site cache page: "Worth a trial" lists only sites that could save an hour of the site's time a day or more.** With 10 minutes it had 143 sites over the fleet, with an hour 13. The others
+  stay under "All", with the most that each could save.
 
 ## 2026.12.31
 
