@@ -517,6 +517,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     way);
   - the `webdetector` `ChallengeFlowPath` (`/var/lib/cfm/challenge_flow.json`,
     the same way);
+  - the `webdetector` `CrowdFilesPath` (`/var/lib/cfm/crowd_files.json`, the
+    same way);
   - the `webdetector` `ClientRepeatPath` (`/var/lib/cfm/client_repeat.bin`, the
     same way);
   - the `webdetector` `SiteCacheHistoryPath` and `SiteCacheGainPath`

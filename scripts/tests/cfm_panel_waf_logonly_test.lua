@@ -144,6 +144,13 @@ do
               "control flow UNCHANGED: no-clearance browser is still challenged (not blocked by the WAF)")
 end
 
+-- 1b) one line of the log for one hit, whatever the client put into its address.
+do
+  run({ uri = "/login/\n\r\0\127x", raw = "/login/%0A%0D%00%7Fx", waf_hit = { action = "block", reason = "WAF_SQLI:TEST", rule_id = 320 } })
+  assert_true(has_waf_line("block"), "the hit is logged")
+  for _, l in ipairs(log_lines) do assert_true(not l:find("[%z\1-\31\127]"), "no control character of a client's in a log line: " .. l) end
+end
+
 -- 2) clean request: probe runs, no line.
 do
   run({ waf_hit = nil })

@@ -17,6 +17,8 @@
 --     panel hits in 7 days on six servers). PANEL_WAF_MODE = logonly keeps
 --     the historical observe-only behaviour (docs/edge-unification-plan.md).
 --   - Do not validate WHM/API auth here. cpsrvd does that.
+--   - NATIVE: cfm-edge has this order in Rust (modules/cfm_flow/src/panel.rs; NATIVE-PANEL.md, P2), not in use yet: this file decides. Its CI
+--     runs this file and holds the two together, so a change here goes with one there (panel_cfm.sh makes its files anew).
 --   - Do not require User-Agent or Authorization for API passthrough.
 
 local function fallback_normalize_host(raw)
@@ -37,6 +39,13 @@ local function fallback_normalize_host(raw)
     end
 
     return h
+end
+
+-- What a client sent, for a log line: one line whatever is in it ($uri is decoded, and ngx.log writes as it is told; cfm.lua has the same).
+local function log_clean(v)
+    v = tostring(v)
+    if v:find("[%z\1-\31\127]") then v = v:gsub("[%z\1-\31\127]", function(c) return ("\\x%02X"):format(c:byte()) end) end
+    return v
 end
 
 local ok_clearance, clearance_validator = pcall(require, "cfm_clearance")
@@ -270,7 +279,7 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
     if enforce and panel_client_deny(ip, country) then
         ngx.log(ngx.WARN,
             "[cfm_panel_decision] enforce=block scope=", tostring(scope),
-            " ip=", tostring(ip), " host=", tostring(host), " uri=", tostring(uri),
+            " ip=", tostring(ip), " host=", tostring(host), " uri=", log_clean(uri),
             " ip_action=block vhost_action=allow rule_action=- cached=0 policy_deny=edge")
         return true, "policy"
     end
@@ -290,7 +299,7 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
         ngx.log(ngx.WARN,
             "[cfm_panel_decision] ", (will_enforce and "enforce=block" or "logonly=would_enforce"),
             " scope=", tostring(scope),
-            " ip=", tostring(ip), " host=", tostring(host), " uri=", tostring(uri),
+            " ip=", tostring(ip), " host=", tostring(host), " uri=", log_clean(uri),
             " ip_action=", tostring(ipa), " vhost_action=", tostring(vha),
             " rule_action=", tostring(ra or "-"),
             " cached=", d._cache and "1" or "0")
@@ -436,9 +445,9 @@ local function panel_waf_probe(ip, host, uri, args, method, ua, scope, enforce)
             "[cfm_panel_waf] ", (will_enforce and "enforce=" or "logonly=would_"), action,
             " scope=", tostring(scope),
             " ip=", tostring(ip), " host=", tostring(host),
-            " uri=", tostring(uri), " method=", tostring(method),
+            " uri=", log_clean(uri), " method=", tostring(method),
             " reason=", tostring(reason), " rule_id=", tostring(rule_id or "-"),
-            " ua=", tostring(ua or "-"))
+            " ua=", log_clean(ua or "-"))
     end
 
     return action, reason, rule_id
@@ -827,6 +836,7 @@ local function normalize_validator_reason(reason)
     -- the edge could not check the cookie at all — symptom: cookie present,
     -- validator_reason=validator_error, infinite challenge loop.
     local buckets = {
+        clearance_valid = true,
         missing = true,
         bad_sig = true,
         expired = true,
@@ -1324,13 +1334,13 @@ if fp_mode ~= "off"
             ngx.log(ngx.WARN, "[cfm_panel_fppolicy] enforce=deny",
                 " fpid=", tostring(fp_id or "-"),
                 " ip=", tostring(client_ip), " host=", tostring(normalized_host),
-                " uri=", tostring(uri))
+                " uri=", log_clean(uri))
             return deny(mode, "panel_fp_deny_" .. tostring(fp_id or "-"))
         end
         ngx.log(ngx.WARN, "[cfm_panel_fppolicy] logonly=would_deny",
             " fpid=", tostring(fp_id or "-"),
             " ip=", tostring(client_ip), " host=", tostring(normalized_host),
-            " uri=", tostring(uri))
+            " uri=", log_clean(uri))
     elseif ok_fp and (fp_act == "challenge" or fp_act == "challenge_v2") then
         -- Web-path floor only — observe here (see the block comment above).
         ngx.log(ngx.NOTICE, "[cfm_panel_fppolicy] observe=", tostring(fp_act),

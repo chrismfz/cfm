@@ -1054,6 +1054,8 @@ func runDaemon(args []string) {
 	startAsnRepPersist(ctx)
 	// What each challenge mechanism did, by hour (challenge_flow.go).
 	startChallengeFlowPersist(ctx)
+	// Who loads files of which vhost (the crowd challenge).
+	startCrowdFilesPersist(ctx)
 	// The open automatic vhost arms (P5b): read for the first evaluation to
 	// adopt, saved every 30 s and on shutdown.
 	startVhostArmsPersist(ctx)
