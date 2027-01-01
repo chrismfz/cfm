@@ -73,10 +73,11 @@ Nobody is to be kept out of cPanel because of CFM (operator decision 2027-01-01;
   a line in the edge's error log once a minute (`the daemon does not answer`). Known by the question at the front door that got no answer, or by either breaker being open; an answer that is an error
   (`http 500`) is an answer, and the challenge stays. So does a block. While the daemon is away its own count of failed logins is too: cPHulk, where it is on, does not need it.
 - **Its decisions come, its challenge page does not** (another listener of the daemon's, 127.0.0.1:9098). The first browser is sent there, and where nobody even takes the connection (`@cfm_panel_no_challenge` in the
-  listeners) it goes back to the front door, and it and all others have the login for the next 30 s, each time anew.
+  listeners) it goes back to the front door, and it and all others have the login for the next 30 s, each time anew. Where it takes the connection and does not answer, or answers with an error, the browser gets that: a visitor might bring it about.
+  The daemon says so each time it asks (`panel-front-door`, below).
 - **The edge cannot read the daemon's secret.** No cookie could be good, so nobody is sent to the challenge.
-- **The edge refuses or fails on a panel port.** The daemon asks once a minute, each port as a browser and one of them, in turn, as a program through to cPanel (`internal/dnat/panel_front_door.go`), and cPanel directly where the edge does not do. These requests (from
-  127.0.0.1, `cfm-panel-front-door/1`) are in no access log of the edge. It
+- **The edge refuses or fails on a panel port.** The daemon asks once a minute, each port as a browser and one of them, in turn, as a program through to cPanel (`internal/dnat/panel_front_door.go`), and cPanel directly where the edge does not do. These requests (GET of `/` and of the challenge's page on a panel port, from
+  127.0.0.1, by `cfm-panel-front-door/1`) are in no access log of the edge. It
   only reports: `[dnat:cpanel] front door:` in `cfm.log` at three failures in a row, and `cfm edge check`
   (`panel-front-door`), which also watches what real visitors get. Whether it may switch the panel DNAT off by itself is decided after two weeks of that.
 

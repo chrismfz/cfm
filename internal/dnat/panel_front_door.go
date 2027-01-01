@@ -12,7 +12,9 @@ package dnat
 //     make and a line in its log), and every port while something is wrong.
 //
 // What fails is asked of cPanel directly. cPanel answers there, and not through the edge: the edge's
-// fault. cPanel does not answer either: cPanel's own (it restarts at night), and no failure here.
+// fault. cPanel does not answer either: cPanel's own (it restarts at night), and no failure here, but
+// said (Notes). So is a browser that gets cPanel's login without the challenge: nobody is kept out, and
+// it is not how it should be while this daemon is there to ask.
 //
 // It only reports: a line in the log, and edge_health's `panel-front-door`. Three rounds in a row are
 // counted as "would have switched the panel DNAT off" (WouldOff). Whether it may is the operator's to
@@ -28,6 +30,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -54,7 +57,17 @@ type PanelFrontDoor struct {
 	WouldOff  int               `json:"would_off"`     // times since the daemon's start that three in a row failed
 	WouldLast string            `json:"would_off_last,omitempty"`
 	Error     string            `json:"error,omitempty"` // it cannot be known whether the panel DNAT is on
+	Off       bool              `json:"off,omitempty"`   // the panel DNAT is off: nobody comes through the edge
+
+	// port: what is not as it should be and keeps nobody out because of CFM. Counts in no Rounds.
+	Notes map[string]string `json:"notes,omitempty"`
 }
+
+// The notes.
+const (
+	PanelNoteNoChallenge = "browsers get the login without the challenge"
+	PanelNoteCPanelDown  = "cPanel itself does not answer"
+)
 
 var (
 	frontDoorMu sync.Mutex
@@ -66,10 +79,7 @@ func GetPanelFrontDoor() PanelFrontDoor {
 	frontDoorMu.Lock()
 	defer frontDoorMu.Unlock()
 	s := frontDoor
-	s.Bad = make(map[string]string, len(frontDoor.Bad))
-	for k, v := range frontDoor.Bad {
-		s.Bad[k] = v
-	}
+	s.Bad, s.Notes = maps.Clone(frontDoor.Bad), maps.Clone(frontDoor.Notes)
 	return s
 }
 
@@ -109,80 +119,88 @@ func askPanelPort(plain func(int) bool) frontDoorAsk {
 	}
 }
 
-// refused: no answer, an error of the server's, or a refusal. cPanel's own "log in first" (401) is an answer.
+// refused: no answer, an error of the server's, a refusal, or no front page at all. cPanel's own "log in first" (401) is an answer.
 func refused(status int, err error) string {
 	switch {
 	case err != nil:
 		return "no answer (" + err.Error() + ")"
-	case status >= 500 || status == http.StatusForbidden:
+	case status >= 500 || status == http.StatusForbidden || status == http.StatusNotFound:
 		return fmt.Sprintf("status %d", status)
 	}
 	return ""
 }
 
-// checkFrontDoor asks one port of the edge, and cPanel itself only where the edge did not do. "": all well.
-func checkFrontDoor(ctx context.Context, m firewall.PanelDNATMapping, program bool, edge, panel frontDoorAsk) string {
-	why := askAsBrowser(ctx, m, edge)
+// checkFrontDoor asks one port of the edge, and cPanel itself only where the edge did not do: what keeps
+// people out, and what else is to be said. Both "": all well.
+func checkFrontDoor(ctx context.Context, m firewall.PanelDNATMapping, program bool, edge, panel frontDoorAsk) (why, note string) {
+	why, note = askAsBrowser(ctx, m, edge)
 	if why == "" && program {
 		st, _, err := edge(ctx, m.To, firewall.PanelFrontDoorUA, "/")
 		why = refused(st, err)
 	}
 	if why == "" {
-		return ""
+		return "", note
 	}
 	if st, _, err := panel(ctx, m.From, firewall.PanelFrontDoorUA, "/"); refused(st, err) != "" {
-		return "" // cPanel's own
+		return "", PanelNoteCPanelDown
 	}
-	return why + "; cPanel itself answers"
+	return why + "; cPanel itself answers", note
 }
 
-func askAsBrowser(ctx context.Context, m firewall.PanelDNATMapping, edge frontDoorAsk) string {
+func askAsBrowser(ctx context.Context, m firewall.PanelDNATMapping, edge frontDoorAsk) (why, note string) {
 	st, loc, err := edge(ctx, m.To, firewall.PanelFrontDoorBrowserUA, "/")
 	if why := refused(st, err); why != "" {
-		return "a browser: " + why
+		return "a browser: " + why, ""
 	}
 	u, err := url.Parse(loc)
 	if loc == "" || err != nil || !strings.HasPrefix(u.Path, frontDoorChallenge) {
-		return "" // it got the panel's login (the daemon was away, or nothing challenges here)
+		return "", PanelNoteNoChallenge // the edge takes the daemon for away, or cannot read its secret
 	}
 	st, loc, err = edge(ctx, m.To, firewall.PanelFrontDoorBrowserUA, u.RequestURI())
 	switch {
 	case refused(st, err) != "":
-		return "a browser's challenge page: " + refused(st, err)
+		return "a browser's challenge page: " + refused(st, err), ""
 	case st == http.StatusTemporaryRedirect && loc != "" && !strings.Contains(loc, frontDoorChallenge):
-		return "a browser's challenge page: nobody serves it (browsers reach the login without it)"
+		return "", PanelNoteNoChallenge // nobody serves the page (@cfm_panel_no_challenge)
 	case st != http.StatusOK:
-		return fmt.Sprintf("a browser's challenge page: status %d", st)
+		return fmt.Sprintf("a browser's challenge page: status %d", st), ""
 	}
-	return ""
+	return "", ""
 }
 
 // frontDoorRound asks every port, side by side: as a browser, and the one whose turn it is (-1: all) as a program too.
-func frontDoorRound(ctx context.Context, maps []firewall.PanelDNATMapping, turn int, edge, panel frontDoorAsk) map[string]string {
-	bad := map[string]string{}
+func frontDoorRound(ctx context.Context, ports []firewall.PanelDNATMapping, turn int, edge, panel frontDoorAsk) (bad, notes map[string]string) {
+	bad, notes = map[string]string{}, map[string]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for i, m := range maps {
+	for i, m := range ports {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if why := checkFrontDoor(ctx, m, turn < 0 || i == turn%len(maps), edge, panel); why != "" {
-				mu.Lock()
+			why, note := checkFrontDoor(ctx, m, turn < 0 || i == turn%len(ports), edge, panel)
+			mu.Lock()
+			defer mu.Unlock()
+			if why != "" {
 				bad[fmt.Sprint(m.From)] = why
-				mu.Unlock()
+			}
+			if note != "" {
+				notes[fmt.Sprint(m.From)] = note
 			}
 		}()
 	}
 	wg.Wait()
-	return bad
+	return bad, notes
 }
 
 // noteFrontDoor folds a round in, and says in the log what changed.
-func noteFrontDoor(now time.Time, ports int, bad map[string]string) {
+func noteFrontDoor(now time.Time, ports int, bad, notes map[string]string) {
 	frontDoorMu.Lock()
 	defer frontDoorMu.Unlock()
 	s := &frontDoor
-	s.At, s.Ports, s.Bad, s.Error = now.UTC(), ports, bad, ""
+	if len(notes) > 0 && len(s.Notes) == 0 {
+		logging.Logf("[dnat:cpanel] front door: %s", frontDoorText(notes))
+	}
+	s.At, s.Ports, s.Bad, s.Notes, s.Error, s.Off = now.UTC(), ports, bad, notes, "", false
 	if len(bad) == 0 {
 		if s.Rounds >= frontDoorRounds {
 			logging.Logf("[dnat:cpanel] front door: every panel port answers through the edge again")
@@ -194,22 +212,26 @@ func noteFrontDoor(now time.Time, ports int, bad map[string]string) {
 	if s.Rounds != frontDoorRounds {
 		return
 	}
+	s.WouldOff++
+	s.WouldLast = now.UTC().Format(time.RFC3339) + " " + frontDoorText(bad)
+	logging.Logf("[dnat:cpanel] front door: %d rounds in a row failed, and nothing was switched (this only reports): %s. The way in: cfm dnat cpanel off",
+		s.Rounds, frontDoorText(bad))
+}
+
+func frontDoorText(ports map[string]string) string {
 	var parts []string
-	for p, why := range bad {
-		parts = append(parts, p+" "+why)
+	for p, what := range ports {
+		parts = append(parts, p+" "+what)
 	}
 	slices.Sort(parts)
-	s.WouldOff++
-	s.WouldLast = now.UTC().Format(time.RFC3339) + " " + strings.Join(parts, "; ")
-	logging.Logf("[dnat:cpanel] front door: %d rounds in a row failed, and nothing was switched (this only reports): %s. The way in: cfm dnat cpanel off",
-		s.Rounds, strings.Join(parts, "; "))
+	return strings.Join(parts, "; ")
 }
 
 // forgetFrontDoor: the panel DNAT is off, so nobody comes through the edge. The counts stay.
 func forgetFrontDoor() {
 	frontDoorMu.Lock()
 	defer frontDoorMu.Unlock()
-	frontDoor.At, frontDoor.Ports, frontDoor.Bad, frontDoor.Rounds, frontDoor.Error = time.Time{}, 0, nil, 0, ""
+	frontDoor = PanelFrontDoor{Off: true, WouldOff: frontDoor.WouldOff, WouldLast: frontDoor.WouldLast}
 }
 
 // unknownFrontDoor: whether the panel DNAT is on cannot be read, so nothing was asked.
@@ -222,6 +244,7 @@ func unknownFrontDoor(err error) {
 // StartPanelFrontDoor runs the rounds while the panel DNAT is on.
 func StartPanelFrontDoor(ctx context.Context, backend firewall.Backend) {
 	if backend == nil {
+		forgetFrontDoor()
 		return
 	}
 	edge := askPanelPort(func(port int) bool { return frontDoorPlain(port - 10000) })
@@ -235,30 +258,35 @@ func StartPanelFrontDoor(ctx context.Context, backend firewall.Backend) {
 				return
 			case <-t.C:
 			}
-			next := frontDoorEvery
-			on, _, err := backend.PanelDNATStatus()
-			switch {
-			case err != nil:
-				unknownFrontDoor(err)
-			case !on:
-				forgetFrontDoor()
-			default:
-				maps, who := firewall.ActivePanelDNATMappings(), turn
-				if GetPanelFrontDoor().Rounds > 0 {
-					who = -1
-				}
-				rctx, cancel := context.WithTimeout(ctx, 4*frontDoorTimeout)
-				bad := frontDoorRound(rctx, maps, who, edge, panel)
-				cancel()
-				if ctx.Err() != nil {
-					return
-				}
-				noteFrontDoor(time.Now(), len(maps), bad)
-				if len(bad) > 0 {
-					next = frontDoorAgain
-				}
-			}
-			t.Reset(next)
+			t.Reset(frontDoorTurn(ctx, backend, turn, edge, panel))
 		}
 	}()
+}
+
+// frontDoorTurn is one time of the loop: what it found is booked, and when the next one is comes back.
+func frontDoorTurn(ctx context.Context, backend firewall.Backend, turn int, edge, panel frontDoorAsk) time.Duration {
+	on, _, err := backend.PanelDNATStatus()
+	switch {
+	case err != nil:
+		unknownFrontDoor(err)
+		return frontDoorEvery
+	case !on:
+		forgetFrontDoor()
+		return frontDoorEvery
+	}
+	ports := firewall.ActivePanelDNATMappings()
+	if s := GetPanelFrontDoor(); s.Rounds > 0 || len(s.Notes) > 0 {
+		turn = -1
+	}
+	rctx, cancel := context.WithTimeout(ctx, 4*frontDoorTimeout)
+	defer cancel()
+	bad, notes := frontDoorRound(rctx, ports, turn, edge, panel)
+	if ctx.Err() != nil {
+		return frontDoorEvery // the daemon stops: nothing was found
+	}
+	noteFrontDoor(time.Now(), len(ports), bad, notes)
+	if len(bad) > 0 {
+		return frontDoorAgain
+	}
+	return frontDoorEvery
 }

@@ -51,6 +51,19 @@ func TestActivePanelDNATMappings(t *testing.T) {
 	}
 }
 
+// In doubt the port stays: a path that cannot be read does not say that there is no DirectAdmin.
+func TestActivePanelDNATMappings_Unreadable(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(SetPanelRootsForTest(dir, filepath.Join(file, "directadmin"))) // ENOTDIR
+	if got, want := len(ActivePanelDNATMappings()), len(PanelDNATMappings()); got != want {
+		t.Fatalf("%d of %d ports are redirected", got, want)
+	}
+}
+
 // An accept an older CFM opened for the port is taken away, every other one
 // keeps its handle, and the state does not name a port that is not redirected.
 func TestEnsurePanelDNATAccepts_InactivePortIsClosed(t *testing.T) {

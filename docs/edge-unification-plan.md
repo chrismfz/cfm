@@ -21,7 +21,7 @@ paths (edge Lua vs nft DNAT redirect) and two panel policies (`cfm.lua` vs
 | | What it is | Status |
 |---|---|---|
 | **Edge DNAT** (`cfm dnat on/off`) | Unconditional `:80/:443 → :9080/:9043`, how all web traffic enters the edge (cfm-edge) (`internal/dnat/status.go:11-12`). | Kept: it is edge mode's traffic feed. |
-| **Panel DNAT** (`cfm dnat cpanel on/off`) | `2082→12082 … 2222→12222` (`internal/firewall/panel_dnat.go:12`), putting cPanel/WHM/webmail/DA ports behind CFM's panel listeners (`configs/cfm-panel-listeners.conf.in`). | Kept. |
+| **Panel DNAT** (`cfm dnat cpanel on/off`) | `2082→12082 … 2096→12096`, and `2222→12222` where DirectAdmin may be (`internal/firewall/panel_dnat.go:12`), putting cPanel/WHM/webmail/DA ports behind CFM's panel listeners (`configs/cfm-panel-listeners.conf.in`). | Kept. |
 | **Challenge DNAT** (`challenge_v4/v6` sets, `challenge_guard` chain, the daemon's TLS listener on 9099) | Legacy per-IP enforcement: flagged IPs redirected to the daemon's own challenge listener. | **Retired.** |
 
 The per-IP challenge-DNAT is gone from both backends. All that remains is a

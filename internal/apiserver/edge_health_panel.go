@@ -86,9 +86,13 @@ func panelFrontDoorFinding(ctx context.Context, now time.Time, sev *severityTrac
 		return sev.add(check, "unknown", "the daemon cannot ask the panel ports: "+cmp.Or(door.Error, "its last question is of "+door.At.Format(time.RFC3339)),
 			map[string]any{"measured": false, "asked": door}, "")
 	}
-	if door.At.IsZero() {
-		return sev.add(check, "ok", "the panel ports do not go through the edge here (or the daemon has just started and has not asked yet)",
+	if door.Off {
+		return sev.add(check, "ok", "the panel ports do not go through the edge here",
 			map[string]any{"measured": false, "would_off": door.WouldOff}, "")
+	}
+	if door.At.IsZero() {
+		return sev.add(check, "unknown", "the daemon has not asked the panel ports yet (it does so half a minute after its start)",
+			map[string]any{"measured": false}, "run this again in a minute")
 	}
 	// [kind][0: the last hour, 1: the day before]
 	seen := map[string]*[2]panelSeen{"sessions": {}, "front door": {}}
@@ -156,6 +160,9 @@ func panelFrontDoorFinding(ctx context.Context, now time.Time, sev *severityTrac
 		return sev.add(check, "critical", "nobody gets into cPanel through the edge on "+panelBadPorts(door.Bad)+"; "+visitors, ev, next)
 	case len(door.Bad) > 0:
 		return sev.add(check, "warn", "the last question failed on "+panelBadPorts(door.Bad)+"; "+visitors, ev, "it is asked again within 10 s; run this again")
+	case len(door.Notes) > 0:
+		return sev.add(check, "warn", "nobody is kept out by the edge, but: "+panelBadPorts(door.Notes)+"; "+visitors, ev,
+			"without the challenge: does the daemon's page answer (127.0.0.1:9098), does /var/log/cfm-edge/error.log have [cfm_panel] lines. cPanel: `systemctl status cpanel`")
 	case len(worse) > 0:
 		return sev.add(check, "warn", "the edge turns away many more visitors than the day before ("+strings.Join(worse, ", ")+"); "+visitors, ev, next)
 	case err != nil:

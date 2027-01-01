@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"cfm/internal/dnat"
 	"cfm/internal/edgecerts"
 	"cfm/internal/firewall/netfilterdiag"
 	"cfm/internal/originrealip"
@@ -433,12 +434,16 @@ func stubEdgeHealth(t *testing.T) func() {
 	}
 	// Check M: the WAF engine runs its rules; without one the whole report is critical.
 	wafNativeWorld(t)
+	// Check AA: the panel ports do not go through the edge.
+	oDoor := edgeHealthPanelDoor
+	edgeHealthPanelDoor = func() dnat.PanelFrontDoor { return dnat.PanelFrontDoor{Off: true} }
 	oRealIP := edgeHealthOriginRealIP
 	edgeHealthOriginRealIP = func() (originrealip.Probe, bool) {
 		return originrealip.Probe{Panel: "cpanel", Stack: "apache", Trusted: true, Directive: "RemoteIP{Internal,Trusted}Proxy 127.0.0.1", Source: "/etc/apache2/conf.d/i360.remoteip.conf", Header: "X-Forwarded-For"}, true
 	}
 	return func() {
 		restoreCerts()
+		edgeHealthPanelDoor = oDoor
 		edgeHealthCertsServe = oServe
 		edgeHealthNATReport, edgeHealthWebShieldLog = oNAT, oWSLog
 		edgeHealthOriginRealIP = oRealIP

@@ -174,7 +174,7 @@ func reapplyPanelPortsIfChanged(backend firewall.Backend) {
 	if len(have) == 0 || maps.Equal(have, want) {
 		return
 	}
-	// `cfm dnat cpanel off` takes the table away and then writes its intent: looked at once more right before, and after.
+	// `cfm dnat cpanel off` takes the table away and writes its intent right behind it: looked at once more right before, and after.
 	off := func() bool { enabled, present := LoadIntent(ScopeCPanel); return !present || !enabled }
 	if on, err := scopeStatus(ScopeCPanel, backend); err != nil || !on || off() {
 		return
@@ -189,6 +189,9 @@ func reapplyPanelPortsIfChanged(backend firewall.Backend) {
 	}
 	if off() {
 		err := backend.PanelDNATOff()
+		if err == nil {
+			_, err = backend.RemovePanelDNATAccepts()
+		}
 		LogTransition(ScopeCPanel, "OFF", "startup", fmt.Sprintf("re-applied the panel ports, and took them away again: it was switched off meanwhile (%v)", err))
 		return
 	}

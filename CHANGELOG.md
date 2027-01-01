@@ -22,7 +22,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Added
 - **`cfm edge check` says whether cPanel answers through the edge** (`panel-front-door`). The daemon asks the panel ports once a minute, as a browser and as a program, and cPanel directly where the edge does not do; the
-  check also watches what real visitors get there. It only reports: nothing is switched.
+  check also watches what real visitors get there, and says when browsers get the login without the challenge. It only reports: nothing is switched.
 - **cfm-edge can carry a cPanel account transfer itself**, by port, in the place of `cfm_panel_tunnel.lua` (`/etc/cfm-edge/cfm-tunnel-2087.conf`; `docs/panel-dnat.md`, "Account transfers"). Off until the file is there; it
   needs the cfm-edge that is released with this version. The Lua can lose the end of a transfer to a server that reads slowly and still sends: of 3 MB, 60 KB arrived in the test, and all of it by cfm-edge.
 
@@ -31,7 +31,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Port 2222 is redirected to the edge only where DirectAdmin may be.** On a cPanel node without it nothing listens behind the port, and only strangers tried it. The daemon drops the redirect and its firewall accept at its start.
 
 ### Fixed
-- **While the CFM daemon is down, or its challenge page does not come, cPanel's login opens instead of a 502.** On the panel ports a browser was sent to the challenge, whose page is the daemon's. The same where the edge cannot
+- **While the CFM daemon is down, cPanel's login opens instead of a 502**, and also while only the part of it that serves the challenge page is. On the panel ports a browser was sent to the challenge, whose page is the daemon's. The same where the edge cannot
   read the daemon's secret: there the challenge came back for ever. A blocked address stays blocked.
 
 ## 2027.01.01

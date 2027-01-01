@@ -22,14 +22,26 @@ type panelPortsBackend struct {
 	offs      int
 	during    func() // while it is installed
 	failFirst int    // status reads that fail
+	off       bool   // no redirect
+	onReads   int    // > 0: it is there for so many reads, then gone
+	removed   int    // the accepts were
 }
 
 func (b *panelPortsBackend) PanelDNATOff() error { b.offs++; return nil }
+
+func (b *panelPortsBackend) RemovePanelDNATAccepts() ([]string, error) { b.removed++; return nil, nil }
 
 func (b *panelPortsBackend) PanelDNATStatus() (bool, string, error) {
 	if b.failFirst > 0 {
 		b.failFirst--
 		return false, "", fmt.Errorf("nft: timeout")
+	}
+	if b.onReads > 0 {
+		if b.onReads--; b.onReads == 0 {
+			b.off = true
+		}
+	} else if b.off {
+		return false, "", nil
 	}
 	var s strings.Builder
 	s.WriteString("table inet cfm_panel_redirect {\n\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat - 1; policy accept;\n\t\tiif \"lo\" accept\n")
@@ -114,11 +126,18 @@ func TestRestoreOnStartup_ReappliesThePanelPorts(t *testing.T) {
 		t.Fatal("after a read that failed the ports were not compared")
 	}
 
+	// the redirect is gone by the time it is looked at again: an off that has not written its intent yet
+	b = &panelPortsBackend{ports: six, onReads: 1}
+	reapplyPanelPortsIfChanged(b)
+	if len(b.ons) != 0 {
+		t.Fatal("re-applied although the redirect was taken away meanwhile")
+	}
+
 	// switched off while it is re-applied: it stays off
 	b = &panelPortsBackend{ports: six, during: func() { _ = PersistIntent(ScopeCPanel, false) }}
 	RestoreOnStartup(context.Background(), ScopeCPanel, b)
-	if len(b.ons) != 1 || b.offs != 1 {
-		t.Fatalf("installed %d times, taken away %d times", len(b.ons), b.offs)
+	if len(b.ons) != 1 || b.offs != 1 || b.removed != 1 {
+		t.Fatalf("installed %d times, taken away %d times, its accepts %d times", len(b.ons), b.offs, b.removed)
 	}
 	// and right before
 	b = &panelPortsBackend{ports: six}

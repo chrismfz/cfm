@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"cfm/internal/firewall"
 	"cfm/internal/edgenative"
 )
 
@@ -213,6 +214,24 @@ func TestEdgeStatsAsk(t *testing.T) {
 	}{{"127.0.0.1", "/cfm-admin/edge-stats?doing", true}, {"::1", "/cfm-admin/edge-stats", true}, {"198.51.100.7", "/cfm-admin/edge-stats", false},
 		{"127.0.0.1", "/cfm-admin/edge-stats-x", false}, {"127.0.0.1", "/", false}} {
 		if got := isEdgeStatsAsk(&LogRec{IP: c.ip, URI: c.uri}); got != c.own {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}
+
+// The same for its question to the panel ports: by the address, the program and the two paths.
+func TestPanelFrontDoorAsk(t *testing.T) {
+	for _, c := range []struct {
+		ip, uri, ua string
+		own         bool
+	}{
+		{"127.0.0.1", "/", firewall.PanelFrontDoorUA, true},
+		{"127.0.0.1", "/__cfm_challenge?next=%2F", firewall.PanelFrontDoorBrowserUA, true},
+		{"203.0.113.7", "/", firewall.PanelFrontDoorUA, false},
+		{"127.0.0.1", "/", "curl/8", false},
+		{"127.0.0.1", "/wp-login.php", firewall.PanelFrontDoorUA, false},
+	} {
+		if got := isPanelFrontDoorAsk(&LogRec{IP: c.ip, URI: c.uri, UA: c.ua}); got != c.own {
 			t.Errorf("%+v: %v", c, got)
 		}
 	}

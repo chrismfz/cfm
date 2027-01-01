@@ -43,7 +43,9 @@ func TestPanelFrontDoorFinding(t *testing.T) {
 		sev   string
 		says  string
 	}{
-		{"no panel DNAT", dnat.PanelFrontDoor{}, nil, nil, "ok", "do not go through the edge"},
+		{"not asked yet", dnat.PanelFrontDoor{}, nil, nil, "unknown", "has not asked the panel ports yet"},
+		{"the login comes without the challenge", dnat.PanelFrontDoor{At: now, Ports: 6, Notes: map[string]string{"2083": dnat.PanelNoteNoChallenge}}, served, nil, "warn", "nobody is kept out by the edge, but: 2083 (browsers get the login without the challenge)"},
+		{"no panel DNAT", dnat.PanelFrontDoor{Off: true}, nil, nil, "ok", "do not go through the edge"},
 		{"well", well, served, nil, "ok", "sessions: 0 of 100 in the last hour"},
 		{"a round failed", dnat.PanelFrontDoor{At: now, Ports: 6, Rounds: 1, Bad: map[string]string{"2083": "status 500"}}, served, nil, "warn", "2083 (status 500)"},
 		{"three did", dnat.PanelFrontDoor{At: now, Ports: 6, Rounds: 3, Bad: map[string]string{"2083": "status 500"}}, served, nil, "critical", "nobody gets into cPanel"},

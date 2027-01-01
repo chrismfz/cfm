@@ -36,7 +36,7 @@ func TestChallengePage_FrontDoorQuestion(t *testing.T) {
 		{"not on a panel port", "127.0.0.1", firewall.PanelFrontDoorBrowserUA, "", false},
 	} {
 		// more often than the page's rate limit lets one address
-		for i := range 60 {
+		for i := range rlPageBurst + 10 {
 			req, _ := http.NewRequest(http.MethodGet, base+challengePath+"?next=%2F", nil)
 			req.Header.Set("X-Real-IP", tc.ip)
 			req.Header.Set("CF-Connecting-IP", tc.ip)

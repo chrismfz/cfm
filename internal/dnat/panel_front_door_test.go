@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,28 +59,33 @@ func TestCheckFrontDoor(t *testing.T) {
 		name        string
 		edge, panel map[string]doorAnswer
 		want        string // "": all well
+		note        string
 	}{
-		{"well", well, none, ""},
-		{"an absolute address", with("browser /", doorAnswer{st: 307, loc: "https://x.example:2083" + page}), none, ""},
-		{"cPanel wants a login first", with("program /", doorAnswer{st: 401}), none, ""},
-		{"the login without a challenge (no daemon)", with("browser /", doorAnswer{st: 200}), none, ""},
-		{"cPanel's own redirect", with("browser /", doorAnswer{st: 301, loc: "https://x.example:2083/"}), none, ""},
-		{"the Lua does not load", with("browser /", doorAnswer{st: 500}), cpanel, "a browser: status 500; cPanel itself answers"},
-		{"programs are refused", with("program /", doorAnswer{st: 403}), cpanel, "status 403; cPanel itself answers"},
-		{"the edge hangs", with("browser /", down), cpanel, "no answer"},
-		{"cPanel restarts", with("program /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": down}, ""},
-		{"cPanel is broken itself", with("program /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": {st: 503}}, ""},
-		{"the login, and cPanel restarts", with("browser /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": down}, ""},
-		{"the challenge page does not come", with("browser "+page, doorAnswer{st: 502}), cpanel, "a browser's challenge page: status 502"},
-		{"nobody serves it", with("browser "+page, doorAnswer{st: 307, loc: "/"}), cpanel, "nobody serves it"},
-		{"it is a redirect, as for a solved one", with("browser "+page, doorAnswer{st: 303, loc: "/"}), cpanel, "a browser's challenge page: status 303"},
+		{"well", well, none, "", ""},
+		{"an absolute address", with("browser /", doorAnswer{st: 307, loc: "https://x.example:2083" + page}), none, "", ""},
+		{"cPanel wants a login first", with("program /", doorAnswer{st: 401}), none, "", ""},
+		{"the login without a challenge", with("browser /", doorAnswer{st: 200}), none, "", PanelNoteNoChallenge},
+		{"cPanel's own redirect", with("browser /", doorAnswer{st: 301, loc: "https://x.example:2083/"}), none, "", PanelNoteNoChallenge},
+		{"an edge without the site", with("browser /", doorAnswer{st: 404}), cpanel, "a browser: status 404; cPanel itself answers", ""},
+		{"the Lua does not load", with("browser /", doorAnswer{st: 500}), cpanel, "a browser: status 500; cPanel itself answers", ""},
+		{"programs are refused", with("program /", doorAnswer{st: 403}), cpanel, "status 403; cPanel itself answers", ""},
+		{"the edge hangs", with("browser /", down), cpanel, "no answer", ""},
+		{"cPanel restarts", with("program /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": down}, "", PanelNoteCPanelDown},
+		{"cPanel is broken itself", with("program /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": {st: 503}}, "", PanelNoteCPanelDown},
+		{"the login, and cPanel restarts", with("browser /", doorAnswer{st: 502}), map[string]doorAnswer{"program /": down}, "", PanelNoteCPanelDown},
+		{"the challenge page does not come", with("browser "+page, doorAnswer{st: 502}), cpanel, "a browser's challenge page: status 502", ""},
+		{"nobody serves it", with("browser "+page, doorAnswer{st: 307, loc: "/"}), none, "", PanelNoteNoChallenge},
+		{"it is a redirect, as for a solved one", with("browser "+page, doorAnswer{st: 303, loc: "/"}), cpanel, "a browser's challenge page: status 303", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			edge, _ := door(t, tc.edge)
 			panel, direct := door(t, tc.panel)
-			got := checkFrontDoor(context.Background(), firewall.PanelDNATMapping{From: 2083, To: 12083}, true, edge, panel)
+			got, note := checkFrontDoor(context.Background(), firewall.PanelDNATMapping{From: 2083, To: 12083}, true, edge, panel)
 			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
 				t.Fatalf("%q, want %q", got, tc.want)
+			}
+			if note != tc.note {
+				t.Fatalf("said %q, want %q", note, tc.note)
 			}
 			if len(tc.panel) == 0 && len(*direct) != 0 {
 				t.Fatal("cPanel was asked directly although the edge answered")
@@ -99,8 +106,8 @@ func TestFrontDoorRound_Turns(t *testing.T) {
 			asked[ua][port] = true
 			return 200, "", nil
 		}
-		if bad := frontDoorRound(context.Background(), maps, turn, edge, nil); len(bad) != 0 {
-			t.Fatalf("turn %d: %v", turn, bad)
+		if bad, notes := frontDoorRound(context.Background(), maps, turn, edge, nil); len(bad) != 0 || len(notes) != len(maps) {
+			t.Fatalf("turn %d: %v %v", turn, bad, notes)
 		}
 		p := asked[firewall.PanelFrontDoorUA]
 		if len(asked[firewall.PanelFrontDoorBrowserUA]) != len(maps) || len(p) != want || turn >= 0 && !p[maps[turn%len(maps)].To] {
@@ -117,19 +124,19 @@ func TestNoteFrontDoor(t *testing.T) {
 	bad := map[string]string{"2083": "status 500"}
 	now := time.Unix(1_800_000_000, 0)
 	for i, want := range []int{0, 0, 1, 1, 1} {
-		noteFrontDoor(now, 6, bad)
+		noteFrontDoor(now, 6, bad, nil)
 		if s := GetPanelFrontDoor(); s.WouldOff != want || s.Rounds != i+1 || s.Bad["2083"] == "" {
 			t.Fatalf("round %d: %+v", i+1, s)
 		}
 	}
-	noteFrontDoor(now, 6, nil)
-	if s := GetPanelFrontDoor(); s.Rounds != 0 || len(s.Bad) != 0 || s.WouldOff != 1 {
+	noteFrontDoor(now, 6, nil, map[string]string{"2083": PanelNoteNoChallenge})
+	if s := GetPanelFrontDoor(); s.Notes["2083"] == "" || s.Rounds != 0 || len(s.Bad) != 0 || s.WouldOff != 1 {
 		t.Fatalf("well again: %+v", s)
 	}
-	noteFrontDoor(now, 6, bad)
-	noteFrontDoor(now, 6, nil)
+	noteFrontDoor(now, 6, bad, nil)
+	noteFrontDoor(now, 6, nil, nil)
 	for range 3 {
-		noteFrontDoor(now, 6, bad)
+		noteFrontDoor(now, 6, bad, nil)
 	}
 	s := GetPanelFrontDoor()
 	if s.WouldOff != 2 || !strings.Contains(s.WouldLast, "2083 status 500") {
@@ -144,8 +151,94 @@ func TestNoteFrontDoor(t *testing.T) {
 		t.Fatalf("not readable: %+v", s)
 	}
 	forgetFrontDoor()
-	if s := GetPanelFrontDoor(); !s.At.IsZero() || s.Rounds != 0 || s.WouldOff != 2 || s.Error != "" {
+	if s := GetPanelFrontDoor(); !s.At.IsZero() || !s.Off || s.Rounds != 0 || s.WouldOff != 2 || s.WouldLast == "" || s.Error != "" {
 		t.Fatalf("the DNAT is off: %+v", s)
+	}
+}
+
+// The whole turn: nft cannot be read, the DNAT is off, a round that fails and is asked again soon on every port, a well one.
+func TestFrontDoorTurn(t *testing.T) {
+	frontDoorMu.Lock()
+	frontDoor = PanelFrontDoor{}
+	frontDoorMu.Unlock()
+	t.Cleanup(func() { frontDoorMu.Lock(); frontDoor = PanelFrontDoor{}; frontDoorMu.Unlock() })
+	const page = "/__cfm_challenge?next=%2F"
+	var mu sync.Mutex
+	programs, refuse := 0, false
+	edge := func(_ context.Context, _ int, ua, target string) (int, string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case ua == firewall.PanelFrontDoorUA:
+			programs++
+		case refuse:
+			return 500, "", nil
+		case target == "/":
+			return 307, page, nil
+		}
+		return 200, "", nil
+	}
+	panel := func(context.Context, int, string, string) (int, string, error) { return 200, "", nil }
+	b := &panelPortsBackend{ports: []int{2083}, failFirst: 1}
+	turn := func() time.Duration {
+		mu.Lock()
+		programs = 0
+		mu.Unlock()
+		return frontDoorTurn(context.Background(), b, 0, edge, panel)
+	}
+	if d := turn(); d != frontDoorEvery || !strings.Contains(GetPanelFrontDoor().Error, "timeout") || !GetPanelFrontDoor().At.IsZero() {
+		t.Fatalf("nft cannot be read: %v %+v", d, GetPanelFrontDoor())
+	}
+	if d := turn(); d != frontDoorEvery || programs != 1 || GetPanelFrontDoor().Error != "" || GetPanelFrontDoor().At.IsZero() {
+		t.Fatalf("well: %v, %d as a program, %+v", d, programs, GetPanelFrontDoor())
+	}
+	refuse = true
+	if d := turn(); d != frontDoorAgain || GetPanelFrontDoor().Rounds != 1 {
+		t.Fatalf("it fails: %v %+v", d, GetPanelFrontDoor())
+	}
+	refuse = false
+	all := len(firewall.ActivePanelDNATMappings())
+	if d := turn(); d != frontDoorEvery || programs != all || GetPanelFrontDoor().Rounds != 0 {
+		t.Fatalf("after one that failed: %v, %d of %d as a program, %+v", d, programs, all, GetPanelFrontDoor())
+	}
+	b.off = true
+	if d := turn(); d != frontDoorEvery || programs != 0 || !GetPanelFrontDoor().Off {
+		t.Fatalf("the DNAT is off: %v %+v", d, GetPanelFrontDoor())
+	}
+}
+
+// The edge's config and its Lua know the question again by its words, which stand here.
+func TestPanelFrontDoorUA_ConfigAndLua(t *testing.T) {
+	conf, err := os.ReadFile("../../configs/cfm-edge.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)\$cfm_front_door_question \{.*?"~(\^1\S.*?\$)" 1;`).FindSubmatch(conf)
+	if m == nil {
+		t.Fatal("cfm-edge.conf has no $cfm_front_door_question")
+	}
+	re := regexp.MustCompile(string(m[1]))
+	for line, want := range map[string]bool{
+		"1|127.0.0.1|GET|/|" + firewall.PanelFrontDoorUA:                       true,
+		"1|127.0.0.1|GET|/|" + firewall.PanelFrontDoorBrowserUA:                true,
+		"1|127.0.0.1|GET|/__cfm_challenge|" + firewall.PanelFrontDoorBrowserUA: true,
+		"0|127.0.0.1|GET|/|" + firewall.PanelFrontDoorUA:                       false, // the web's ports
+		"1|127.0.0.1|POST|/|" + firewall.PanelFrontDoorUA:                      false,
+		"1|127.0.0.1|GET|/login/|" + firewall.PanelFrontDoorUA:                 false,
+		"1|203.0.113.7|GET|/|" + firewall.PanelFrontDoorUA:                     false,
+		"1|127.0.0.1|GET|/|x" + firewall.PanelFrontDoorUA:                      false,
+	} {
+		if re.MatchString(line) != want {
+			t.Errorf("%s: left out of the logs %v, want %v", line, !want, want)
+		}
+	}
+	lua, err := os.ReadFile("../../configs/lua/cfm_panel.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, _, _ := strings.Cut(firewall.PanelFrontDoorUA, "/")
+	if !strings.Contains(string(lua), `ua:find("`+name+`/", 1, true)`) {
+		t.Error("cfm_panel.lua does not know " + name)
 	}
 }
 

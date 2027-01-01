@@ -617,7 +617,7 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
   files through the signed `scope` claim, never from the request. It is given
   only at the server's own host name: `/cfm-admin/` answers on every host, and
   on a customer's domain the page would share that customer's origin.
-- **On the panel ports nobody is kept out of cPanel because of CFM** (operator, 2027-01-01; `docs/panel-dnat.md`): without the
+- **On the panel ports nobody is kept out of cPanel because of CFM** (operator, 2027-01-01; what that covers: `docs/panel-dnat.md`): without the
   daemon a browser goes to cPanel's login, not to the challenge; inside a session (`/cpsess<digits>/…`) no WAF rule runs.
   Nothing of that goes to the web's ports.
 - cPanel **account transfers** (DNAT/rsync `/acctxfer*`, WHM live-transfer)
