@@ -1731,6 +1731,10 @@ func (b *NginxBridge) instrument(name string, h http.HandlerFunc) http.HandlerFu
 		stageA := time.Since(start)
 		sw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
 		stageBStart := time.Now()
+		if name == "/nginx/decision" { // (an upload's scan takes seconds, and what the edge only tells takes nothing)
+			esAsked.begin()
+			defer func() { esAsked.end(time.Since(start)) }() // (a handler that panics is over too)
+		}
 		h(sw, r)
 		stageB := time.Since(stageBStart)
 		dur := time.Since(start)
