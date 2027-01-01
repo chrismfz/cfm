@@ -52,6 +52,8 @@ func TestNativeFPFinding(t *testing.T) {
 		{name: "a Lua that does not count the tuple", stats: `{"native":{"v":1,"fp":{"state":"on","tuple":true}},"fp_seen":{"seen":16}}`, sev: "unknown", text: "does not count", measured: false},
 		{name: "the Lua that compared two tuples", stats: `{"native":{"v":1,"fp":{"state":"on","tuple":true}},"fp_seen":{"seen":1600,"tuple":{"same":160,"differ":0,"lua":0,"edge":0,"panel_same":0,"panel_differ":0,"panel_lua":0,"panel_edge":0,"bad_at":0}}}`, sev: "unknown", text: "does not count", measured: false},
 		{name: "no tuple read", stats: on(`"seen":1600,"tuple":{"seen":0}`), sev: "unknown", text: "no request read its tls_fp", measured: true},
+		{name: "no tuple read, cfm-edge's own first steps", stats: `{"native":{"v":1,"fp":{"state":"on","tuple":true},"flow":{"front":true,"went_on":2389}},"fp_seen":{"seen":3297,"tuple":{"seen":0}}}`, sev: "ok", text: "tls_fp 0", measured: true},
+		{name: "no tuple read, and no first step", stats: `{"native":{"v":1,"fp":{"state":"on","tuple":true},"flow":{"front":true}},"fp_seen":{"seen":3297,"tuple":{"seen":0}}}`, sev: "unknown", text: "no request read its tls_fp", measured: true},
 		{name: "no tuple read yet", stats: on(`"seen":160,"tuple":{"seen":0}`), sev: "ok", text: "tls_fp 0", measured: true},
 		{name: "none read with FP_POLICY = 0", stats: on(`"seen":1600,"tuple":{"seen":0}`), policyOff: true, sev: "ok", text: "tls_fp 0", measured: true},
 		{name: "a cfm-edge with the JA4 alone", stats: `{"native":{"v":1,"fp":{"state":"on"}},"fp_seen":{"seen":16}}`, sev: "warn", text: "gives the JA4 and no tls_fp", measured: false},
