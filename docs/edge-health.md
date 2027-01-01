@@ -791,6 +791,10 @@ with cfm-edge's answer next to it), `on` (cfm-edge; `/etc/cfm-edge/cfm-flow.conf
 - Where a host has `on` in `/etc/cfm-edge/cfm-middle.conf` (step 5.4), a GET or HEAD is cfm-edge's to its end: `get_site` (`get_page` of them by the Site Cache's pages), `get_challenge`, `get_refused`. `left_…` says why others were
   `cfm.lua`'s. `warn`: one failed and passed in the last hour (`get_failed`), or more than 100 were left because cfm-edge lacks something, the last within ten minutes (`left_switches`: `/var/lib/cfm/edge-node.policy`;
   `left_lists`, `left_token`, `left_waf_settings`, `left_excludes`, `left_verdict`).
+- Hits of the WAF on such a request (step 5.5) are `cfm.lua`'s with `on` and `compare`, and held against what cfm-edge would have told this daemon, by which window, and where the request would have gone: `hit_same`,
+  `hit_differ` (`warn` for any in the last hour; `hit_differ in=…` in the edge's error log names the fields, never what they hold). `all` in `cfm-middle.conf` has cfm-edge do them: `hit_done`, `hit_told`, `hit_quiet`
+  (the daemon had heard of that client lately; one window for cfm-edge and `cfm.lua`, which an unblock ends), and `hit_untold`, of those, what did not get there, a challenge's mark that had no answer in time among them: `warn` above ten, the last within an hour: no
+  `cfm.waf.log` record, no ban, no mark for those. `get_failed` counts requests that a fault of cfm-edge's let pass; those that were already to be refused were refused all the same (`get_failed_refused`).
 
 ### X. Asking this daemon (`native-ask`)
 

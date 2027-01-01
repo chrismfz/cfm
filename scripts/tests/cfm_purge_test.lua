@@ -66,6 +66,25 @@ check(r.deleted.wafpush == 1,        "wafpush should be 1 (IP is last field), go
 check(r.deleted.panel == 2,          "panel should be 2, got " .. tostring(r.deleted.panel))
 check(store["clrrv_over|1.2.3.4"] ~= nil, "cfm-edge's own list is overruled until it hears of it")
 
+-- cfm-edge counts what the daemon was told of a client (cfm_waf_push_v1): it hears of every unblock, and the report says what it said
+do
+  local native, heard = package.loaded["cfm_waf_native_request"], {}
+  local says = { ["1.2.3.4"] = true, ["2001:db8::1"] = false }
+  package.loaded["cfm_waf_native_request"] = { push_forget = function(ip) heard[#heard + 1] = ip return says[ip] end }
+  local keep = store
+  store = fresh_store()
+  check(purge.purge_ip("1.2.3.4").deleted.wafpush == 2, "a key of the dict, and cfm-edge's word")
+  store = {}
+  check(purge.purge_ip("1.2.3.4").deleted.wafpush == 1, "cfm-edge's word alone")
+  check(purge.purge_ip("2001:db8::1").deleted.wafpush == 0, "it had not been told of this one")
+  check(purge.purge_ip("9.9.9.9").deleted.wafpush == 0, "an older cfm-edge says nothing")
+  check(table.concat(heard, " ") == "1.2.3.4 1.2.3.4 2001:db8::1 9.9.9.9", "cfm-edge hears of each: " .. table.concat(heard, " "))
+  package.loaded["cfm_waf_native_request"] = { push_forget = function() error("x") end }
+  check(purge.purge_ip("1.2.3.4").deleted ~= nil, "an error there does not stop an unblock")
+  package.loaded["cfm_waf_native_request"] = native
+  store = keep
+end
+
 check(store["wafpush|403waf_flood|9.9.9.9"] ~= nil,             "other-IP wafpush must survive")
 check(store["panel_loop|9.9.9.9|panel.example.com"] ~= nil, "other-IP panel must survive")
 check(store["d|9.9.9.9|1.2.3.4|GET|https|/"] ~= nil,            "victim IP in Host field must NOT be purged")

@@ -586,7 +586,9 @@ const dictSection = `
           ${miniCard('decision-cache entries', escapeHTML(String(bk.decision_cache_entries ?? '-')), 'd| and ds| keys', null)}
           ${miniCard('active solved IPs', escapeHTML(String(bk.solved_ip_touch_entries ?? '-')), 'ok_touch| (≈ active sessions)', null)}
           ${miniCard('POST resumes stashed', escapeHTML(String(bk.post_resume_entries ?? '-')), 'pr| keys (90s TTL)', null)}
-          ${miniCard('WAF push cooldowns', escapeHTML(String(bk.waf_push_cooldowns ?? '-')), 'wafpush| (≈ recent WAF events)', null)}
+          ${dec.waf_push_clients != null
+            ? miniCard('WAF push cooldowns', escapeHTML(String(dec.waf_push_clients)), 'clients with a recent WAF hit (counted by cfm-edge)', null)
+            : miniCard('WAF push cooldowns', escapeHTML(String(bk.waf_push_cooldowns ?? '-')), 'wafpush| (≈ recent WAF events)', null)}
         </div>
       </div>`;
 

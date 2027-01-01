@@ -518,7 +518,8 @@ on its address), always the whole /64 for a ban, with no per-node switch.
     marks);
   - at the edge: the clearance cookie and its revocation list, the
     daemon's per-address decisions (`ip_action`, the decision cache), the
-    WAF push de-dup (`wafpush|`, the daemon marks per address), the
+    WAF push de-dup (`wafpush|`, the daemon marks per address; an unblock of one address
+    ends it for its /64), the
     solved-state touches, the post-clearance-burst log counter (`cfm_pcw`,
     at the clearance's grain), the one-a-minute log de-dups, every allow /
     exact check (Jetpack, the direct-client cap, self / ignore) and every log

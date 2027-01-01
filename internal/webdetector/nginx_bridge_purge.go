@@ -154,6 +154,10 @@ func (b *NginxBridge) purgeShared(ip string) ([]unblock.WAFFinding, error) {
 			if n != 1 {
 				detail += "s"
 			}
+			if plane == "wafpush" {
+				// cfm-edge counts these, and says only that there were some
+				detail = "a WAF hit lately"
+			}
 			findings = append(findings, unblock.WAFFinding{Plane: plane, Detail: detail})
 		}
 	}
