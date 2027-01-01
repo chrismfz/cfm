@@ -795,7 +795,7 @@ views is open, and the address says which (`?site=<host>`, `?tool=<key>`; Back w
 - **the list** (`site-cache-overview-model.js`): one row and one step for each site known here, in tabs "Need a look", "On", "Worth a
   trial", "All". What a site gains and the step are the daemon's (`site_cache_advice.go`); the page shortens the words and adds two
   things of its own: a site whose pages take 3 s or more ("a cache does not fix that"), and which candidates are worth a trial (over a
-  day: 200 pages of people, 20 % that could be copies, 10 minutes saved). A scoped caller gets the two switches in each row instead;
+  day: 200 pages of people, 20 % that could be copies, 1 hour of the site's time saved). A scoped caller gets the two switches in each row instead;
 - **one site**: the next step, the switches (Files, Pages, how fresh, empty it when I save), what it gives; folded below, the reasons
   one by one, all the other numbers (by the hour, bots, data), and **Advanced**, the whole editor, which always holds the open site;
 - **the tools**: all settings (the policy table, Purge all), what it gave, cookies in the way, trials and candidates, live counts, the

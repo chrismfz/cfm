@@ -21,7 +21,7 @@ const DATA = {
     { host: "short.gr", state: "some", step: "longer", pages: 100, copies: 27, policy_updated_at: "u", set: { host: "short.gr", micro: { ttl: "5m", stale: "1h" } } },
     { host: "slow.gr", state: "little", pages: 100, copies: 1 }, { host: "new.gr", state: "few", step: "wait" }],
   gain: [{ host: "tried.gr", trial: { since: ago(30), copies: 22, first: 78 } }, { host: "young.gr", trial: { since: ago(5) } },
-    { host: "could.gr", people: 1000, people_could: 400, bots: 0, avg_ms: 400, saved_seconds: 900 }, { host: "small.gr", people: 90, people_could: 80, avg_ms: 400, saved_seconds: 9 }],
+    { host: "could.gr", people: 1000, people_could: 400, bots: 0, avg_ms: 400, saved_seconds: 3600 }, { host: "almost.gr", people: 1000, people_could: 400, bots: 0, avg_ms: 400, saved_seconds: 3599 }, { host: "small.gr", people: 90, people_could: 80, avg_ms: 400, saved_seconds: 9 }],
   vhosts: ["plain.gr", "a.wild.gr", "twin.gr"],
 };
 const rowsOf = (extra = {}) => new Map(overviewRows({ ...DATA, ...extra }, NOW).map((r) => [r.host, r]));
@@ -40,8 +40,9 @@ test("a row for each site: what is seen, and one step", () => {
   assert.deepEqual(of("off.gr"), ["Turned off: nothing of it is stored", "open", false]);
   assert.deepEqual(of("young.gr"), ["On trial: look again when it has run for a day", "how", false]);
   assert.deepEqual(of("tried.gr"), ["Tried: 22 of 100 pages would have been a copy", "result", true]);
-  assert.deepEqual([...of("could.gr"), r.get("could.gr").worth], ["Could gain: at most 40 of 100 pages, 15 min a day. A trial tells", "trial", false, true]);
-  assert.deepEqual([...of("small.gr"), r.get("small.gr").worth], ["Pages would gain little", "open", false, false]);
+  assert.deepEqual([...of("could.gr"), r.get("could.gr").worth], ["Could gain: at most 40 of 100 pages, 1.0 h a day. A trial tells", "trial", false, true]);
+  assert.equal(r.get("almost.gr").worth, false);
+  assert.deepEqual([...of("small.gr"), r.get("small.gr").worth], ["Pages would gain little: at most 9 s a day", "open", false, false]);
   assert.deepEqual(of("plain.gr"), ["Not tried yet", "open", false]);
   assert.deepEqual(of("a.wild.gr"), ["By the settings of *.wild.gr", "open", false]);
   assert.deepEqual([r.has("twin.gr"), r.has("www.twin.gr")], [false, true]); // one site, by the name that has its policy
@@ -57,7 +58,7 @@ test("numbers that did not load are not told as none", () => {
 test("the tabs and the search", () => {
   const rows = overviewRows(DATA, NOW);
   const n = overviewCounts(rows);
-  assert.deepEqual([n.look, n.on, n.worth, n.all, n.trial], [4, 8, 1, 15, 2]);
+  assert.deepEqual([n.look, n.on, n.worth, n.all, n.trial], [4, 8, 1, 16, 2]);
   assert.ok(rows.slice(0, 4).every((r) => r.look));
   assert.deepEqual(overviewShown(rows, "worth").map((r) => r.host), ["could.gr"]);
   assert.deepEqual(overviewShown(rows, "worth", "Fi-les").map((r) => r.host), ["files.gr"]); // among all, however it is spelled
@@ -121,4 +122,15 @@ test("unreadable settings: by either name, and slow besides", () => {
   const gain = [{ host: "x.gr", people: 100, people_could: 0, bots: 0, avg_ms: 4000, saved_seconds: 0 }];
   const r = rowsOf({ vhosts: ["x.gr"], unloadable: ["www.x.gr"], gain, scoped: true }).get("x.gr");
   assert.deepEqual([r.frozen, r.act, /cannot read .* The site is slow too/.test(r.say)], [true, "open", true]);
+});
+
+test("a site below the bar: what it could save, without a verdict that the number denies", () => {
+  const say = (g, extra) => { const r = rowsOf({ gain: [{ host: "x.gr", bots: 0, avg_ms: 400, ...g }], ...extra }).get("x.gr"); return [r.say, r.look, r.worth]; };
+  assert.deepEqual(say({ people: 100000, people_could: 10000, saved_seconds: 5000 }), ["Could gain: at most 10 of 100 pages, 1.4 h a day", false, false]);
+  assert.deepEqual(say({ people: 0, people_could: 0, bots: 9000, saved_seconds: 5000 }), ["Could gain: at most 1.4 h a day, of bots", false, false]);
+  assert.deepEqual(say({ people: 50, people_could: 0, saved_seconds: 0 }), ["Pages would gain little", false, false]);
+  assert.deepEqual(say({ people: 300, people_could: 120, saved_seconds: 1200 }, { gainHours: 3 }), ["Could gain: at most 40 of 100 pages, 20 min in the 3 h counted so far", false, false]);
+  assert.deepEqual(say({ people: 500, people_could: 200, avg_ms: 4000, saved_seconds: 1800 }),
+    ["The site itself is slow: 4.0 s a page. A cache does not fix that. Pages would gain little: at most 30 min a day", true, false]);
+  assert.deepEqual(say({ people: 0, people_could: 0, saved_seconds: 0 }), ["Not tried yet", false, false]);
 });
