@@ -17,7 +17,9 @@ import (
 )
 
 // shortSockPath returns a socket path short enough for sun_path (108 bytes;
-// t.TempDir can exceed it) and removes the listener on it at cleanup.
+// t.TempDir can exceed it). At cleanup it closes the listener on it and waits
+// for the hook queues of the bridges serveGeneration started there (retire
+// stops them in the background), so nothing of them outlives the test.
 func shortSockPath(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "cfmbr")
@@ -27,10 +29,27 @@ func shortSockPath(t *testing.T) string {
 	p := filepath.Join(dir, "b.sock")
 	t.Cleanup(func() {
 		closeBridgeListenerForTest(p)
+		servedBridgesMu.Lock()
+		served := servedBridges[p]
+		delete(servedBridges, p)
+		servedBridgesMu.Unlock()
+		for _, b := range served {
+			select {
+			case <-b.hookDone:
+			case <-time.After(5 * time.Second):
+				t.Error("a bridge's hook queue still runs after its listener closed")
+			}
+		}
 		_ = os.RemoveAll(dir)
 	})
 	return p
 }
+
+// servedBridges is the bridges serveGeneration started, by socket path.
+var (
+	servedBridgesMu sync.Mutex
+	servedBridges   = map[string][]*NginxBridge{}
+)
 
 // closeBridgeListenerForTest closes only path's listener (RetainEdgeSockets
 // with no argument would close every test's).
@@ -41,6 +60,7 @@ func closeBridgeListenerForTest(path string) {
 	bridgeListenersMu.Unlock()
 	if l != nil {
 		l.close()
+		<-l.done
 	}
 }
 
@@ -86,11 +106,81 @@ func serveGeneration(t *testing.T, b *NginxBridge, sock string) (stop func()) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+	servedBridgesMu.Lock()
+	servedBridges[sock] = append(servedBridges[sock], b)
+	servedBridgesMu.Unlock()
 	return func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("ServeDecisions: %v", err)
 		}
+	}
+}
+
+// ServeDecisions returns only when every writer of cfm-edge's files has: each
+// is held here in a pass of its loop, and the last one let go ends the call.
+// One that is not waited for shows only if it is let go last, so the source is
+// looked at too.
+func TestServeDecisionsWaitsForItsFileWriters(t *testing.T) {
+	sock := shortSockPath(t)
+	t.Cleanup(SetDefaultDirsForTest(t.TempDir()))
+	SetClamScanPolicy(false, false, false) // known, or the uploads' writer does not get as far
+	t.Cleanup(func() { clamPolicyKnown.Store(false) })
+
+	const writers = 6
+	in, letGo := make(chan struct{}, writers), make(chan struct{})
+	var ended atomic.Bool // later passes, while the others are still on their way, count for nothing
+	wanted := edgeTablesWanted
+	edgeTablesWanted = func() bool {
+		if !ended.Load() {
+			in <- struct{}{}
+			<-letGo
+		}
+		return false
+	}
+	t.Cleanup(func() { edgeTablesWanted = wanted })
+
+	b := NewNginxBridge(sock, "t", 0, 0)
+	b.ListCachePolicy = func() []CachePolicyRow { return nil }
+	b.ListWAFExcludes = func() []excludeEntry { return nil }
+	b.ListHTTP3Hosts = func() []string { return nil }
+	stop := serveGeneration(t, b, sock)
+	for i := range writers {
+		select {
+		case <-in:
+		case <-time.After(10 * time.Second):
+			ended.Store(true)
+			close(letGo)
+			stop()
+			t.Fatalf("%d of %d writers run", i, writers)
+		}
+	}
+	ended.Store(true)
+	returned := make(chan struct{})
+	go func() { defer close(returned); stop() }()
+	for i := range writers {
+		select {
+		case <-returned:
+			t.Errorf("ServeDecisions returned with %d writers still running", writers-i)
+			close(letGo)
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+		letGo <- struct{}{}
+	}
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeDecisions did not return after its writers had")
+	}
+
+	src, err := os.ReadFile("nginx_bridge.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited := strings.Count(string(src), "\n\tfiles.Go(func() { b.runEdge")
+	if all := strings.Count(string(src), "b.runEdge"); waited != writers || all != writers {
+		t.Errorf("%d of %d writers are waited for; this test knows %d", waited, all, writers)
 	}
 }
 

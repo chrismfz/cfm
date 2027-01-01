@@ -1813,6 +1813,8 @@ func (b *NginxBridge) recordTiming(stageA, stageB, stageC, total, queueWait time
 //
 //	GET /nginx/status
 //	→ NginxBridgeStatus
+//
+// It returns when ctx has ended and the writers of cfm-edge's files have too.
 func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	edgenative.SetToken(b.cfg.Token) // edge_health reads /cfm-admin/native-stats with it
 	if !b.cfg.Enabled {
@@ -1850,14 +1852,19 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 		return err
 	}
 	logging.Logf("[nginx_bridge] decision handler attached on unix:%s", sockPath)
-	go b.runEdgeTables(ctx)
-	go b.runEdgeCache(ctx)
-	go b.runEdgeExcludes(ctx)
-	go b.runEdgeHTTP3(ctx)
-	go b.runEdgeNode(ctx)
-	go b.runEdgeUploads(ctx)
+	var files sync.WaitGroup // the writers of cfm-edge's files
+	files.Go(func() { b.runEdgeTables(ctx) })
+	files.Go(func() { b.runEdgeCache(ctx) })
+	files.Go(func() { b.runEdgeExcludes(ctx) })
+	files.Go(func() { b.runEdgeHTTP3(ctx) })
+	files.Go(func() { b.runEdgeNode(ctx) })
+	files.Go(func() { b.runEdgeUploads(ctx) })
 
 	<-ctx.Done()
+	// None of them outlives this call. Each ends at the cancel, or after the
+	// one write it is in; the wrapper's wait for this call has its own limit
+	// (webdetector_register.go), so a disk that hangs cannot hold up a reload.
+	files.Wait()
 	// Retired: this bridge stays the listener's handler until its successor
 	// attaches (the edge keeps getting answers from the last state CFM had),
 	// or RetainEdgeSockets closes the listener. Its hook queue keeps running
