@@ -31,6 +31,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Site cache page: "Worth a trial" lists only sites that could save an hour of the site's time a day or more.** With 10 minutes it had 143 sites over the fleet, with an hour 13. The others
   stay under "All", and the slow ones under "Need a look", with the most that each could save.
 
+### Fixed
+- **A form that was sent into a challenge shows its visitor the site's answer.** The challenge page followed the redirect of a passed verify in the background: the form that waited was handed to the
+  site there, its answer ("your message was sent", "the phone is missing") was thrown away, and the visitor got the page without it and could send it again. Where the site answered with a redirect
+  to another domain, a bank's for instance, the background request failed. The browser goes there itself now, once. Every solved challenge also costs the site one page less.
+
 ## 2026.12.31
 
 ### Added
