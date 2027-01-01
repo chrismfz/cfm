@@ -402,7 +402,7 @@ On since 2026-12-30 17:39 EET (`CHALLENGE_CROWD_ARM`, `challenge-arming.md` §4.
   charakidas-store) stay out of its reach, by design. (3) On inharmony a second farm,
   ~200 addresses with dozens of pages each, no files and a rotating UA: not a crowd.
 - **Who cannot pass** (8 nodes: the crowds of 12-31 and 01-01 against the access log
-  of 01-01). 214 of 435 crowds sat mostly on one path. Of the 85 busiest read one by
+  of 01-01). 214 of 535 crowds sat mostly on one path. Of the 85 busiest read one by
   one, nearly all were farms on a filter or a listing. Four were programs: a scraper on
   www.aposto.gr `/view.php` and www.trimel.gr `/api/classes/thumbnail.php`, a stock watcher on
   www.papadellis.com.gr, GeedoShop's product finder on eloop.gr. None was a shop's own
