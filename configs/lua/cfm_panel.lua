@@ -223,12 +223,37 @@ local function panel_client_deny(ip, country)
     return okd and v == true or nil
 end
 
+-- Is the daemon away? `err` is why its decision did not come (nil: it did, or nobody asked just
+-- now). An answer that is an error ("http 500 …", one that does not parse) is an answer: the
+-- daemon is there. Without one, or with a copy of an earlier answer, the breakers say it: this
+-- file's client's, and cfm-edge's own, which every site's requests feed.
+local function panel_daemon_away(err)
+    if type(err) == "string" and err ~= "" then
+        if err:sub(1, 5) ~= "http " and err ~= "decode_failed" then return true end
+    end
+    -- its decisions may come while its challenge page does not: another listener of its
+    -- (@cfm_panel_no_challenge in the panel listeners, which marks it)
+    local sh = ngx.shared.cfm_decisions
+    if sh and sh:get("panel_challenge_gone") then return true end
+    if err then return false end
+    if panel_decision then
+        local okb, open = pcall(panel_decision.breaker_should_skip, panel_decision, "decision")
+        if okb and open == true then return true end
+    end
+    local oka, ask = pcall(require, "cfm_ask")
+    if oka and type(ask) == "table" and type(ask.open) == "function" then
+        local oko, open = pcall(ask.open)
+        if oko and open == true then return true end
+    end
+    return false
+end
+
 -- panel_decision_probe fires the bridge decision on a panel human-entry request.
 -- It returns `(is_block, why)` when the verdict is the HIGH-CONFIDENCE block tier
 -- (ip/vhost/rule action == "block"), so the caller can hard-deny in enforce mode
 -- (why = "policy": only an armed client deny asked for it, here or at the daemon);
 -- it returns nil when the probe is disabled, the bridge errors (fail-open — no
--- deny), or the verdict is anything other than block. Every non-allow verdict is
+-- deny; then `(nil, nil, err)`, for panel_daemon_away), or the verdict is anything other than block. Every non-allow verdict is
 -- LOGGED with a mode-aware marker (`enforce=block` when it will actually deny,
 -- else the observe-only `logonly=would_enforce` — waf_fp_hunt parses the
 -- ip/vhost/rule_action fields, not the marker, so the FP picture is unchanged).
@@ -255,6 +280,7 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
                                   method, ngx.var.scheme or "https", ua, country, scope)
     end)
     if not okd or type(d) ~= "table" then return end
+    local away = d.err
     local ipa = d.ip_action or "allow"
     local vha = d.vhost_action or "allow"
     local ra  = d.rule_action
@@ -275,6 +301,7 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
         if ipa == "block" and vha ~= "block" and d.policy_deny == true then why = "policy" end
         return true, why
     end
+    return nil, nil, away
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -464,7 +491,9 @@ local function parse_duration_seconds(raw, fallback)
 end
 
 local function validator_degraded_reason(reason)
-    return reason == "module_error" or reason == "crypto_unavailable"
+    -- missing_clearance_secret: no cookie can be good without the daemon's secret, so a browser
+    -- would solve the challenge and get it again, for ever.
+    return reason == "module_error" or reason == "crypto_unavailable" or reason == "missing_clearance_secret"
 end
 
 local function loop_marker_present()
@@ -1035,6 +1064,17 @@ else
     end
 end
 
+-- A page inside a cPanel / WHM / webmail session. cpsrvd lets nobody in there who is not logged
+-- in (the number and the session's cookie have to fit), and what is done there is what a WAF looks
+-- for: SQL in phpMyAdmin's addresses, PHP in the file editor.
+-- Both as nginx reads the path and as it was sent: cpsrvd gets the latter, so one that only
+-- becomes a session's by its dot segments is none. DirectAdmin has no such sessions.
+local function is_session_uri(uri, origin)
+    if not uri:find("^/cpsess%d+/") or origin:find(":2222", 1, true) then return false end
+    local raw = (ngx.var.request_uri or ""):match("^[^?]*"):lower():gsub("%%2e", "."):gsub("%%2f", "/"):gsub("%%5c", "/"):gsub("\\", "/")
+    return raw:find("^/cpsess%d+/") ~= nil and not (raw .. "/"):find("/%.%.?/")
+end
+
 local function is_human_entry_uri(uri)
     return uri == "/"
         or uri == "/login"
@@ -1236,8 +1276,11 @@ end
 -- (panel_waf_probe skips them), and the probe is pcall'd so any WAF error fails
 -- OPEN to the normal flow — a WAF fault can never lock the panel, even when the
 -- default enforce mode is in effect.
+--
+-- Not inside a session (operator decision 2027-01-01; before, opening `information_schema` in phpMyAdmin
+-- was a 403 of rule 301). The fingerprint policy below still covers it.
 local waf_mode = resolve_panel_mode("CFM_PANEL_WAF", panel_bridge_cfg and panel_bridge_cfg.panel_waf_mode)
-if waf_mode ~= "off" and uri ~= decision_uri and uri ~= "/__cfm_verify" then
+if waf_mode ~= "off" and not is_session_uri(uri, origin) and uri ~= decision_uri and uri ~= "/__cfm_verify" then
     local waf_enforce = (waf_mode == "enforce")
     local okp, waf_action, waf_reason = pcall(panel_waf_probe, client_ip, normalized_host, uri, ngx.var.args or "", method, ua, panel_scope, waf_enforce)
     if okp and waf_enforce and waf_action == "block" then
@@ -1307,6 +1350,8 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
     -- operator can see WHY the cookie was rejected without flipping the
     -- whole error_log level. Successful validations still log at NOTICE.
     local trace_level = (clearance_ok and ngx.NOTICE) or ngx.WARN
+    -- (the daemon's own question, once a minute on every port: internal/dnat/panel_front_door.go)
+    if client_ip == "127.0.0.1" and ua:find("cfm-panel-front-door/", 1, true) then trace_level = ngx.NOTICE end
     ngx.log(
         trace_level,
         "[cfm_panel_trace] phase=validate_next",
@@ -1344,9 +1389,10 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
     -- never lock the panel even under the default enforce mode; PANEL_DECISION_MODE
     -- = off (or CFM_PANEL_DECISION=0) is the per-node kill switch.
     local dec_mode = resolve_panel_mode("CFM_PANEL_DECISION", panel_bridge_cfg and panel_bridge_cfg.panel_decision_mode)
+    local dec_err
     if dec_mode ~= "off" then
         local dec_enforce = (dec_mode == "enforce")
-        local okdp, dec_block, dec_why = pcall(panel_decision_probe, client_ip, normalized_host, uri, method, ua, panel_scope, dec_enforce)
+        local okdp, dec_block, dec_why, why_none = pcall(panel_decision_probe, client_ip, normalized_host, uri, method, ua, panel_scope, dec_enforce)
         if okdp and dec_enforce and dec_block then
             -- A client deny's own label, as at cfm.lua Step 3: the daemon's 403
             -- counters skip it (isClientPolicyDeny403), or a client that keeps
@@ -1354,6 +1400,7 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
             if dec_why == "policy" then ngx.var.cfm_upstream = "cfm_block_policy" end
             return deny(mode, "panel_decision_block_" .. tostring(dec_why or "-"))
         end
+        if okdp then dec_err = why_none end
     end
 
     local validator_degraded = validator_degraded_reason(clearance_reason)
@@ -1394,6 +1441,19 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
         if validator_degraded then
             set_loop_marker_cookie(20)
             return allow_origin(mode, "validator_degraded_fail_open_" .. tostring(clearance_reason), origin, method, ua)
+        end
+
+        -- The challenge's page is the daemon's. While the daemon is away it would be a 502 in front
+        -- of cPanel's own login, so the browser goes there (operator decision 2027-01-01: no
+        -- service stops because CFM does). Only what is known of the node opens this door: an
+        -- answer that did not come, never one visitor's failed page.
+        if PANEL_FAIL_OPEN and panel_daemon_away(dec_err) then
+            local sh = ngx.shared.cfm_decisions
+            if not sh or sh:add("panel_daemon_away", 1, 60) then
+                ngx.log(ngx.ERR, "[cfm_panel] the daemon does not answer (", tostring(dec_err or "left alone"),
+                    "): browsers reach the panel's login without the challenge; said once a minute")
+            end
+            return allow_origin(mode, "daemon_away_no_challenge", origin, method, ua)
         end
 
         -- Un-cleared browser: challenge once, then it rides the per-scope

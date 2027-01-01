@@ -15,7 +15,7 @@ import (
 const panelDNATTableName = "cfm_panel_redirect"
 
 func panelDNATSpecs() []dnatRuleSpec {
-	maps := firewall.PanelDNATMappings()
+	maps := firewall.ActivePanelDNATMappings()
 	specs := make([]dnatRuleSpec, 0, len(maps))
 	for _, m := range maps {
 		specs = append(specs, dnatRuleSpec{family: nftables.TableFamilyINet, proto: 6, dport: uint16(m.From), toPort: uint16(m.To)})

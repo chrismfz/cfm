@@ -4,6 +4,11 @@ import (
 	"cfm/internal/firewall"
 	"context"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -50,7 +55,7 @@ func RestoreOnStartup(ctx context.Context, scope DNATScope, backend firewall.Bac
 		if enabled, present := LoadIntent(scope); !present || !enabled {
 			return
 		}
-		on, _ := scopeStatus(scope, backend)
+		on, statusErr := scopeStatus(scope, backend)
 		if on {
 			// Only a chain the previous run left in place (on at the first
 			// check): one that came up while we waited was installed now, by
@@ -58,9 +63,14 @@ func RestoreOnStartup(ctx context.Context, scope DNATScope, backend firewall.Bac
 			if scope == ScopeWeb && first {
 				reapplyWebPriorityIfChanged(backend)
 			}
+			if scope == ScopeCPanel && first {
+				reapplyPanelPortsIfChanged(backend)
+			}
 			return
 		}
-		first = false
+		if statusErr == nil {
+			first = false // it was off; one that could not be read is asked again
+		}
 		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		ok, reason := probeEdgeHealthy(probeCtx, scope, ports)
 		cancel()
@@ -137,6 +147,55 @@ func reapplyWebPriorityIfChanged(backend firewall.Backend) {
 	// Say why: the old priority may have been a `cfm dnat on --priority`
 	// override, which never persists (cfm.conf is where the choice lives).
 	LogTransition(ScopeWeb, "ON", "startup", fmt.Sprintf("re-applied: NFT_DNAT_PRIORITY %d (was %d); cfm.conf is where the priority persists, a `cfm dnat on --priority` override lasts until the next restart", want, have))
+}
+
+// panelDNATRuleRe finds a panel redirect's port, in both engines' text of the live table.
+var panelDNATRuleRe = regexp.MustCompile(`(?m)^\s*tcp dport (\d+) dnat to `)
+
+// reapplyPanelPortsIfChanged re-installs a panel redirect that the previous run
+// left in place when it does not redirect the ports this node needs now
+// (firewall.ActivePanelDNATMappings: an older CFM redirected DirectAdmin's port
+// everywhere; a DirectAdmin may have been installed since). The table is
+// replaced in one transaction, at the saved priority, and one that lists no
+// redirect this can read is left alone.
+func reapplyPanelPortsIfChanged(backend firewall.Backend) {
+	_, show, err := backend.PanelDNATStatus()
+	if err != nil {
+		return
+	}
+	have := map[string]bool{}
+	for _, m := range panelDNATRuleRe.FindAllStringSubmatch(show, -1) {
+		have[m[1]] = true
+	}
+	want := map[string]bool{}
+	for _, m := range firewall.ActivePanelDNATMappings() {
+		want[strconv.Itoa(m.From)] = true
+	}
+	if len(have) == 0 || maps.Equal(have, want) {
+		return
+	}
+	// `cfm dnat cpanel off` takes the table away and writes its intent right behind it: looked at once more right before, and after.
+	off := func() bool { enabled, present := LoadIntent(ScopeCPanel); return !present || !enabled }
+	if on, err := scopeStatus(ScopeCPanel, backend); err != nil || !on || off() {
+		return
+	}
+	if err := scopeEnable(ScopeCPanel, backend); err != nil {
+		state := "ON"
+		if on, _ := scopeStatus(ScopeCPanel, backend); !on {
+			state = "OFF"
+		}
+		LogTransition(ScopeCPanel, state, "startup", fmt.Sprintf("re-apply the panel ports failed: %v", err))
+		return
+	}
+	if off() {
+		err := backend.PanelDNATOff()
+		if err == nil {
+			_, err = backend.RemovePanelDNATAccepts()
+		}
+		LogTransition(ScopeCPanel, "OFF", "startup", fmt.Sprintf("re-applied the panel ports, and took them away again: it was switched off meanwhile (%v)", err))
+		return
+	}
+	LogTransition(ScopeCPanel, "ON", "startup", fmt.Sprintf("re-applied: the redirected panel ports are %s now", strings.Join(slices.Sorted(maps.Keys(want)), ", ")))
 }
 
 func scopeStatus(scope DNATScope, backend firewall.Backend) (bool, error) {

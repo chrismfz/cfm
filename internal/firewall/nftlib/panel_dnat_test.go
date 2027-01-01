@@ -3,6 +3,7 @@
 package nftlib
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,6 +23,21 @@ func TestPanelDNATSpecsCoverCanonicalMappings(t *testing.T) {
 		spec := specs[i]
 		if spec.family != nftables.TableFamilyINet || spec.proto != 6 || int(spec.dport) != m.From || int(spec.toPort) != m.To || spec.sourceSet != "" || spec.toAddr != nil {
 			t.Fatalf("spec[%d]=%#v, want inet tcp %d->%d unscoped", i, spec, m.From, m.To)
+		}
+	}
+}
+
+// A cPanel node without DirectAdmin does not redirect its port.
+func TestPanelDNATSpecs_NoDirectAdmin(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(firewall.SetPanelRootsForTest(dir, filepath.Join(dir, "none")))
+	specs := panelDNATSpecs()
+	if want := len(firewall.PanelDNATMappings()) - 1; len(specs) != want {
+		t.Fatalf("%d mappings, want %d", len(specs), want)
+	}
+	for _, s := range specs {
+		if s.dport == 2222 {
+			t.Fatal("2222 is redirected")
 		}
 	}
 }

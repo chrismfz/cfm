@@ -69,6 +69,9 @@ func panelOffWithOptionsAndBackend(autoRemoveAllowlist bool, backend firewall.Ba
 		panelSetFirewallHealthFn("FAILED", err.Error(), health.Attempted)
 		return result, err
 	}
+	// Right behind it, before the accepts (reading the input chain takes seconds on EL8): a daemon that starts
+	// in between would read "on" and put the redirect back (reapplyPanelPortsIfChanged).
+	_ = panelPersistChallengeEnabledFn(false)
 
 	if autoRemoveAllowlist {
 		changes, err := removePanelAllowlistWithBackend(backend)
@@ -84,7 +87,6 @@ func panelOffWithOptionsAndBackend(autoRemoveAllowlist bool, backend firewall.Ba
 	}
 
 	panelSetFirewallHealthFn("OK", "", health.Attempted)
-	_ = panelPersistChallengeEnabledFn(false)
 	_ = panelApplyChallengeModeToPathsFn("off", panelListenerChallengeConfigPaths)
 	_ = panelReloadPanelListenerServiceFn()
 	return result, nil

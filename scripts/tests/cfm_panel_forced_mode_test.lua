@@ -71,7 +71,18 @@ local function run_case(c)
   else
     package.loaded["cfm_panel_hosts"] = dofile((panel_path:gsub("cfm_panel%.lua$", "cfm_panel_hosts.lua")))
   end
+  package.loaded["cfm_bridge_cfg"] = {
+    get = function() return { clearance_refresh = true } end,
+    token = function() if c.no_token then return nil, "no file" end return "test-bridge-secret" end,
+    TOKEN_PATH = "-",
+  }
+  package.loaded["cfm_clearance"] = {
+    validate = function() return false, "missing" end,
+    normalize_host = function(h) return tostring(h or ""):lower() end,
+    panel_scope = function() return "panel:2087" end,
+  }
   assert(loadfile(panel_path))()
+  package.loaded["cfm_bridge_cfg"], package.loaded["cfm_clearance"] = nil, nil
   package.preload["cfm_panel_hosts"] = nil
   -- last_action: most recent redirect/exit captured (nil if none).
   return ngx, actions[#actions]
@@ -108,6 +119,12 @@ assert_eq(r2 and r2.action, "redirect", "whm /login should challenge")
 
 local _, r3 = run_case({uri="/", host="1.2.3.4", ua="Mozilla/5.0"})
 assert_eq(r3 and r3.action, "redirect", "IP host / should challenge")
+
+-- The edge cannot read the daemon's secret: no cookie could ever be good, so a browser is not sent
+-- round and round through the challenge.
+local ngxt, rt = run_case({uri="/", host="cpanel.example.com", ua="Mozilla/5.0", no_token=true})
+assert_eq(rt, nil, "without the secret no challenge")
+assert_eq(ngxt.var.cfm_upstream, "cfm_panel_origin", "without the secret a browser reaches the login")
 
 local ngx4, r4 = run_case({uri="/", host="cpanel.example.com", ua="python-requests"})
 assert_eq(r4, nil, "non-browser on entry should not be denied")

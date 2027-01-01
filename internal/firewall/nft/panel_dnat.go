@@ -34,7 +34,7 @@ func panelDNATScript(priority int) string {
 	for _, warn := range skipped {
 		fmt.Fprintf(&b, "# WARNING: cfm.dnat_cpanel_bypass skipped entry: %s\n", warn)
 	}
-	for _, m := range firewall.PanelDNATMappings() {
+	for _, m := range firewall.ActivePanelDNATMappings() {
 		fmt.Fprintf(&b, "add rule inet cfm_panel_redirect prerouting tcp dport %d dnat to :%d\n", m.From, m.To)
 	}
 	return b.String()

@@ -2003,7 +2003,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		return
 	}
 	// The daemon's own question to the edge, every few seconds (edge_stats.go).
-	if isEdgeStatsAsk(&rec) {
+	if isEdgeStatsAsk(&rec) || isPanelFrontDoorAsk(&rec) {
 		return
 	}
 	// A WAF test address (WAF_TEST_IPS) is not traffic: its run of attack
