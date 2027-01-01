@@ -1503,6 +1503,13 @@
   "rev": 1, "tags": ["WAF_GUEST_OPTION"], "engine_min": 23, "phase": "request", "all_of": [{"where": [{"t": "cookie"}], "tf": ["lowercase"], "match": [{"op": "pm", "v": ["wordpress_logged_in_"], "negate": true}]}, {"where": [{"t": "uri"}, {"t": "args", "part": "name"}], "tf": ["lowercase"], "match": [{"op": "pm", "v": ["/wp-admin/", "/wp-json/", "wp-login.php", "_wp", "rest_route", "wc-ajax", "woocommerce-", "jet_", "eael", "ppress", "acf[", "acff[", "_acf", "wp_"]}]}], "tag": "OPTION",
   "legs": [
    {"where": [{"t": "args", "part": "name", "not": ["re:^roles\\["]}], "tf": ["lowercase"], "match": [{"op": "pm", "v": {"CAPS": ["[administrator]", "[manage_options]"], "LEVEL": ["_user_level"], "OPTION": ["users_can_register", "default_role"]}}, {"op": "rx", "v": "\\[(?:administrator|manage_options)\\]|(?:^|\\[)(?:[a-z0-9_]*_user_level|users_can_register|default_role)\\]?$"}]}]},
+ {"id": 454, "name": "rule_sqli_field", "mode": "logonly",
+  "description": "SQL injection in one field of a request, each read alone",
+  "cfm": {"pos": 6280},
+  "rev": 1, "tag": "UNION", "tags": ["WAF_SQLI_FIELD"], "engine_min": 25, "phase": "request",
+  "legs": [
+   {"where": [{"t": "sql_fields"}], "match": [{"op": "pm", "v": ["union"]}, {"op": "rx", "v": "(?:[0-9'\\\")]|null|true|false) ?union ?(?:all|distinct)? ?\\(* ?select(?:[^a-z0-9]|$)"}]},
+   {"where": [{"t": "sql_fields"}], "match": [{"op": "pm", "v": {"WORDS": [" or 1=1", "' or '1'='1", "information_schema", "waitfor delay", "waitfor time", "pg_sleep", "dbms_pipe.receive_message", "dbms_lock.sleep", "now()=sysdate()", "rlike sleep(", "select sleep(", "select(sleep(", "exp(~"], "BLIND": ["extractvalue(", "updatexml(", "floor(rand(", "randomblob(", "or sleep(", "and sleep("], "CALL": ["benchmark(", ",sleep(", "(sleep("]}}]}]},
  {"id": 451, "name": "rule_script_field", "mode": "logonly",
   "description": "A script of a shell, Python, Perl and their like as the value of a form's field or of a JSON body's, also in base64: a file manager that saves one",
   "cfm": {"pos": 9920},

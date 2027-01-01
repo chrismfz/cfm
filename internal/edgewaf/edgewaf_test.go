@@ -169,6 +169,8 @@ func TestReadTheShippedFile(t *testing.T) {
 			want = 18
 		} else if slices.Contains([]int{105, 340, 341, 448, 451, 452, 453, 10046, 10047, 10048, 10049, 10050}, x.ID) { // the arguments by name, and a body of another method
 			want = 23
+		} else if x.ID == 454 { // each field without SQL's comments
+			want = 25
 		}
 		if x.EngineMin != want {
 			t.Errorf("rule %d: engine_min %d, want %d", x.ID, x.EngineMin, want)
@@ -193,8 +195,8 @@ func TestReadTheShippedFile(t *testing.T) {
 		fmt.Sprintf("loaded=%d not_loaded=431:x", n-1): "left rules out: not_loaded=431",
 		fmt.Sprintf("loaded=%d", n-1):                  "of the file's are for it",
 	} {
-		if got, newer := r.LoadProblem([]byte(line(r, "23", tail))); (want == "") != (got == "") || !strings.Contains(got, want) || len(newer) != 0 {
-			t.Errorf("engine 23, %s: %q, newer %v, want %q", tail, got, newer, want)
+		if got, newer := r.LoadProblem([]byte(line(r, "25", tail))); (want == "") != (got == "") || !strings.Contains(got, want) || len(newer) != 0 {
+			t.Errorf("engine 25, %s: %q, newer %v, want %q", tail, got, newer, want)
 		}
 	}
 	// engine 16 leaves the newer ones out, and that is no fault

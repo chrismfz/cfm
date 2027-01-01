@@ -3537,10 +3537,9 @@ SQLi of rule 334.
 
 **Where 334, 335 and 336 run.** Last, after every other rule. They
 block; on a node that keeps one at a challenge, the first hit of a tier owns the headline, and for a client that already solved a
-challenge the headline's family decides: a high-risk one (`WAF_WEBSHELL`,
-`WAF_BACKDOOR`, …) is refused, the rest is only logged. These three families
-are not high-risk, so recorded earlier they would have turned a webshell-path
-hit on the same request from a refusal into a log line. Behind a block they
+challenge a high-risk family (`WAF_WEBSHELL`, `WAF_BACKDOOR`, …) is refused, the rest is only logged. These three families
+are not high-risk. (Until cfm-edge's engine 25 the headline's family alone decided, so recorded earlier they would have
+turned a webshell-path hit on the same request into a log line.) Behind a block they
 are listed in `also_rule_ids`.
 
 **Not covered:** a canary host written as an IP or a private OAST server, a
@@ -3690,6 +3689,13 @@ CVE-2025-2563, Essential Addons CVE-2026-18039, JetFormBuilder CVE-2026-119481, 
 administrators. Both want a sign of WordPress in the request (a path, or a field's name), for Drupal, Laravel's panels and others have a role `administrator` too. The rules are a net for
 what is sent to every site, no proof that one is safe: the plugin has to be updated all the same.
 
+### SQL injection in one field, read alone (454) — `WAF_SQLI_FIELD`, `logonly`
+
+Since 2027-01-01, with cfm-edge's engine 25; an older cfm-edge leaves the rule out. The words of 301 (`WORDS`), 319 (`UNION`) and 309 (`BLIND`; `CALL` those that a script may have too), looked for in each field alone as a
+program gets it: of the query, a form, multipart with its file names, JSON, JSON inside a field, and of a body of any other type piece by piece. It speaks only where something in the request looks like a comment.
+
+Logonly although those three block: a page saved in an editor is full of such marks, and nobody knows how much SQL and prose about it stands in what is saved. Read who sends the hits before a step up, and `CALL` last.
+
 ### A PHP file in a folder of data (447) — `WAF_PHP_DIR`, `logonly`
 
 Since 2026-12-29. A backdoor that came in through a plugin's hole is put where a site keeps its files and is run by its address. Its name
@@ -3812,8 +3818,7 @@ surface; the args+body surface is read exactly as before. A JSON or
 minified-code body is one line, and its first `--` (`var(--wp--preset…)` in
 every Gutenberg save) hides the rest of it from 301/309/319. Reading that
 rest would put whole posts in front of block-tier, autoblock-armed rules,
-and bodies are not in the access logs, so it cannot be measured. A `--` in a
-body therefore still hides what follows it there (a known residual).
+and bodies are not in the access logs, so it cannot be measured. Rule 454 measures it since 2027-01-01 (below).
 
 **What changed:**
 - **`strip_sql_comments_query`** (then in `cfm_waf_util.lua`, now the engine's: the path + query strip
