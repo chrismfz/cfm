@@ -32,6 +32,19 @@ const fpNoTuple = "no tls_fp: no policy on a fingerprint acts (a deny included),
 // worker holds back up to 15 of each count).
 const fpUnread = 1000
 
+// fpLuaShould: were there enough requests that cfm.lua had to read the tuple of? One that cfm-edge does to its end has
+// its fingerprint read by cfm-edge, and no Lua sees it. cfm_flow's own counts tell them apart: went_on are all that came
+// past the first steps, get_* those of them that cfm-edge ended itself; same, differ and left are cfm.lua's from the
+// start. Plain HTTP is among them and has no tuple, so this is enough only together with fpUnread connections. An edge
+// without the first steps, or with every host's off, counts nothing: all were cfm.lua's.
+func fpLuaShould(f *edgenative.Flow) bool {
+	if f == nil || !f.Front {
+		return true
+	}
+	lua := max(0, f.WentOn-f.GetSite-f.GetChallenge-f.GetRefused-f.GetFailed) + f.Same + f.Differ + f.Left
+	return lua >= fpUnread || f.WentOn+f.Passed+f.Bans+f.UA+f.FP+lua == 0
+}
+
 var reBridgeFPPolicyOff = regexp.MustCompile(`(?m)^\s*fp_policy\s*=\s*false\b`)
 
 // fpPolicyOff: does the edge's config say FP_POLICY = 0, so that no request reads
@@ -92,8 +105,8 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 		return sev.add(check, "warn", "TLS requests had no tls_fp in the last 24 h, so no fingerprint policy covered them: "+line, ev, "cfm_fp in the edge's error log")
 	case fpMissing(c.None, c.Seen+c.None, c.NoneRun) || fpMissing(c.PanelNone, c.Panel+c.PanelNone, c.PanelNoneRun) || fpMissing(c.QNone, c.QSeen+c.QNone, c.QNoneRun):
 		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
-	case tuples == 0 && total >= fpUnread && !fpPolicyOff():
-		return sev.add(check, "unknown", "no request read its tls_fp, so the fingerprint policies may not run: "+line, ev, "cfm_tlsfp in the edge's error log")
+	case tuples == 0 && total >= fpUnread && fpLuaShould(st.Native.Flow) && !fpPolicyOff():
+		return sev.add(check, "unknown", "no request of cfm.lua's read its tls_fp, so the fingerprint policies may not run: "+line, ev, "cfm_tlsfp in the edge's error log")
 	case fpMissing(syn.None, syn.Seen+syn.None, syn.NoneRun):
 		return sev.add(check, "warn", "many connections come without the client's SYN ($cfm_syn), so os_lie and the group challenge's SYN reading do not see them: "+line, ev, "a cfm-edge from 1.31.11-20261227.231205 on; under a SYN flood the kernel keeps none")
 	case total == 0 && tuples == 0:
