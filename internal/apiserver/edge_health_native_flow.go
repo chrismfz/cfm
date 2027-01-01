@@ -38,8 +38,8 @@ func nativeFlowFinding(ctx context.Context, engine string, now time.Time, sev *s
 	whole := f.GetSite + f.GetChallenge + f.GetRefused
 	missing := f.Lacked
 	if whole+f.GetFailed+missing+f.LeftPolicies > 0 {
-		line += fmt.Sprintf("; from the first step to the last it had %d itself (to the site %d, to the challenge %d, refused %d), and left cfm.lua those with a body (%d), a hit of the WAF (%d) or a site with kept pages (%d)",
-			whole, f.GetSite, f.GetChallenge, f.GetRefused, f.LeftBody, f.LeftHit, f.LeftPages)
+		line += fmt.Sprintf("; from the first step to the last it had %d itself (to the site %d, of them by the page cache %d, to the challenge %d, refused %d), and left cfm.lua those with a body (%d), a hit of the WAF (%d) or a site with kept pages (%d)",
+			whole, f.GetSite, f.GetPage, f.GetChallenge, f.GetRefused, f.LeftBody, f.LeftHit, f.LeftPages)
 		if f.LeftPolicies > 0 {
 			line += fmt.Sprintf("; and %d while FP_POLICY is 0", f.LeftPolicies)
 		}

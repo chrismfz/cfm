@@ -32,6 +32,7 @@ local function micro_enforce_enabled() return bcfg.get().micro_cache_enforce == 
 -- cfm-edge
 
 local _ffi, _C, _out, _request
+local _mark -- cfm-edge remembers the pages that cannot be stored: room for its reason
 
 local function native()
   if _C ~= nil then return _C end
@@ -48,6 +49,7 @@ local function native()
     int cfm_cache_old_v1(void *r, int64_t secs);
     int cfm_cache_drop_v1(void *r);
   ]])
+  pcall(ffi.cdef, "int cfm_cache_marked_v1(void *r, unsigned char *out, size_t cap);")
   -- all or none: `old` in an answer is a cfm-edge's that has cfm_cache_old_v1, padding in an older one's
   local found = pcall(function()
     local C = ffi.C
@@ -55,6 +57,7 @@ local function native()
       C.cfm_cache_drop_v1
   end)
   if found then _C, _ffi, _out, _request = ffi.C, ffi, ffi.new("cfm_cache_v1_t"), base.get_request end
+  if found and pcall(function() return ffi.C.cfm_cache_marked_v1 end) then _mark = ffi.new("unsigned char[96]") end
   return _C
 end
 
@@ -77,6 +80,16 @@ local function ask(f, ...)
 end
 
 local function c_page(C) return C.cfm_cache_page_v1(_request(), _out) end
+-- Why cfm-edge remembers this page as one that cannot be stored: false, it does not; nil, it remembers none (an older one,
+-- or it had no memory for it): the Lua's own dict has them then.
+local function c_marked(C) return tonumber(C.cfm_cache_marked_v1(_request(), _mark, 96)) end
+local function edge_marked()
+  local C = native()
+  if not C or not _mark then return nil end
+  local ok, len = pcall(c_marked, C)
+  if not ok or not len or len < 0 then return nil end
+  return len > 0 and _ffi.string(_mark, len)
+end
 local function c_asset(C) return C.cfm_cache_asset_v1(_request(), _out) end
 local function c_answer(C, gen, edge, strip) return C.cfm_cache_answer_v1(_request(), gen, edge, #edge, strip or 1, _out) end
 
@@ -93,6 +106,8 @@ end
 -- Which location a page goes to: the first of the conf's tiers that may hold it that long, its old copy
 -- included (a copy nobody asks for goes with its tier's `inactive`). check_site_cache_config.sh: the
 -- same list as the conf's zones and @cfm_micro_<n>s locations.
+-- NATIVE: cfm-edge has the same list for the requests it does itself (TIERS in its modules/ngx_cfm/src/cache.rs); its
+-- tests/cfm-conf.sh holds the two to each other, and MICRO_KEY_MARK. Change both, cfm-edge first.
 local MICRO_BUCKETS = { 60, 300, 3600, 86400 }
 local function micro_bucket(secs)
   for _, b in ipairs(MICRO_BUCKETS) do
@@ -104,6 +119,7 @@ end
 -- In front of the purge generation in a page's key ($cfm_cache_gen: "t2<gen>", a crawler's "ct2<gen>"). A
 -- copy keeps the first fetch's tracking lines, which only an edge that knows the name takes out on a HIT: bump
 -- it when cfm-edge's built-in list grows.
+-- NATIVE: cfm-edge writes it too (KEY_MARK in its cache.rs).
 local MICRO_KEY_MARK = "t2"
 local function policy_gen(v)
   local g = type(v.cfm_cache_gen) == "string" and v.cfm_cache_gen:match("^c?" .. MICRO_KEY_MARK .. "(%d+)$")
@@ -119,6 +135,8 @@ end
 
 -- ---------------------------------------------------------------------------
 -- Remembered pages (nginx has no hit-for-pass).
+-- NATIVE: cfm-edge remembers them itself, in its log handler, and answers cfm_cache_marked_v1 (its modules/cfm_cache/src/marks.rs;
+-- NATIVE-FLOW.md, step 5.4). What is here, with the dict, is for a cfm-edge from before that.
 --
 -- A page whose answer cannot be stored is never cached, yet every request for it still takes the cache lock:
 -- the others queue behind the one in flight (in 500 ms steps, up to the 5 s lock_timeout). micro_note()
@@ -173,7 +191,8 @@ end
 local function trial_answer(v)
   if v.cfm_micro_why ~= "trial" or v.upstream_status ~= "200" then return end
   local edge = v.cfm_edge_sc
-  local n = ask(c_answer, get_ctx("cfm_micro_trial") or 0, type(edge) == "string" and edge or "", 0)
+  -- (the policy it was asked by: cfm-edge, where it did the request without the Lua, has it in $cfm_cache_gen)
+  local n = ask(c_answer, get_ctx("cfm_micro_trial") or policy_gen(v), type(edge) == "string" and edge or "", 0)
   if n and not n.ok then v.cfm_micro_why = ("uncacheable:" .. n.why):sub(1, 80) end
 end
 
@@ -214,6 +233,7 @@ function _M.micro_note()
   local why = get_ctx("cfm_micro_unstorable")
   local dict = ngx.shared[UNCACHEABLE_DICT]
   if not dict or not why or why == "not-reported" then return end
+  if edge_marked() ~= nil then return end -- cfm-edge has done it, or does
   local ttl = mark_ttl(st, v.upstream_status)
   if ttl then dict:set(mark_key(), mark_value(why), ttl) end
 end
@@ -232,6 +252,8 @@ local function page_verdict()
   local n = ask(c_page)
   if not n or n.why == "unarmed" then return nil end
   if not n.ok then return n, n.why end
+  local why = edge_marked()
+  if why ~= nil then return n, why or nil end
   local dict = ngx.shared[UNCACHEABLE_DICT]
   local m = dict and dict:get(mark_key())
   if m ~= nil then return n, marked_why(m) end
@@ -251,6 +273,8 @@ end
 --   * $cfm_micro_conf: "1" only in that server's `location /`; it survives an internal redirect, hence is_internal.
 --   * $cfm_micro_max: a conf with other tiers than these (the package deploys the conf only when `-t` passes)
 --     has other locations: nothing is cached until it is deployed.
+-- NATIVE: for a host that is `on` in cfm-middle.conf cfm-edge does this itself for who passes (`way` in its cache.rs; NATIVE-FLOW.md,
+-- step 5.4). What stays here: a crawler, a request that came to cfm.lua for another reason, an older cfm-edge.
 function _M.micro_gate(class)
   if not site_cache_enabled() or not micro_enforce_enabled() then return nil end
   local v = ngx.var
@@ -315,7 +339,8 @@ function _M.stats()
 end
 
 function _M._reset(C, ffi, request) -- tests
-  _C, _ffi, _request = C, ffi, request
+  _C, _ffi, _request, _mark = C, ffi, request, nil
+  if ffi and C and pcall(function() return C.cfm_cache_marked_v1 or error() end) then _mark = ffi.new("unsigned char[96]") end
   if ffi and C then _out = ffi.new("cfm_cache_v1_t") end
 end
 _M._mark_ttl, _M._mark_key, _M._micro_bucket = mark_ttl, mark_key, micro_bucket

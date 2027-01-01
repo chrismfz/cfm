@@ -24,6 +24,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A new WAF rule that only logs SQL injection in a single field of a request** (454; `docs/waf.md`, "SQL injection in one field, read alone"). It needs the cfm-edge that is released with this version; an older one leaves it out.
 
 ### Changed
+- **The pages of a site with the Site Cache on no longer need the edge's Lua to be looked up**, where cfm-edge does a site's GETs itself (`/etc/cfm-edge/cfm-middle.conf`) and has the next version: same copies,
+  same rules, same reasons in the log. cfm-edge also remembers which pages cannot be stored. An older cfm-edge leaves these sites to the Lua as before.
 - **A client who has solved a challenge is refused for a serious WAF hit also where a lighter one stands in front of it** (with the cfm-edge released with this version). In the logs of four nodes there were six such requests, none of a visitor from Greece or Cyprus.
 ### Changed
 - **Site cache page: "Worth a trial" lists only sites that could save an hour of the site's time a day or more.** With 10 minutes it had 143 sites over the fleet, with an hour 13. The others
