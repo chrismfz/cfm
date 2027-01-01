@@ -64,6 +64,18 @@ do
   check(r.capacity_bytes == CAP and r.free_bytes == 1000, "capacity/free reported")
 end
 
+-- ── who counts the push cooldowns ────────────────────────────────────────────
+do
+  local was = package.loaded["cfm_waf_native_request"]
+  package.loaded["cfm_waf_native_request"] = { pushed = function() return 7 end }
+  check(decisions_stats(dict).waf_push_clients == 7, "cfm-edge's count")
+  package.loaded["cfm_waf_native_request"] = { pushed = function() return nil end }
+  check(decisions_stats(dict).waf_push_clients == nil, "an older cfm-edge: the dict's keys are all there is")
+  package.loaded["cfm_waf_native_request"] = was
+  local js = assert(io.open("internal/webui/static/assets/dashboard.js")):read("*a")
+  check(js:find("dec.waf_push_clients", 1, true), "the card shows it")
+end
+
 -- ── the dashboard asks for these counts by these names ───────────────────────
 do
   local js = assert(io.open("internal/webui/static/assets/dashboard.js")):read("*a")

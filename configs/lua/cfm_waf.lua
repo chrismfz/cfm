@@ -475,6 +475,9 @@ function _M.test_verdict(hit, headline_id, action, hits)
   return table.concat(out, ",")
 end
 
+-- NATIVE: cfm-edge tells of the hits it does itself (a request without a body, a host that is `all` in cfm-middle.conf; its NATIVE-FLOW.md, step 5.5) by the
+-- same key and window, modules/cfm_waf/src/told.rs, in one count with these. Both make scripts/tests/fixtures/waf_told.tsv.
+-- Returns whether to tell, the key, and its window.
 function _M.should_push(shdict, ip, reason, action, rule_id, site_own)
   if not shdict or not ip or ip == "" then return true end
   -- Dedup on (ip, reason FAMILY, action tier).
@@ -531,9 +534,12 @@ function _M.should_push(shdict, ip, reason, action, rule_id, site_own)
   if site_own then key_reason = key_reason .. "#site" end
   local k  = "wafpush|" .. key_reason .. "|" .. (action or "na") .. "|" .. ip
   local win = (action == "logonly" and PUSH_COOLDOWN_FAMILY[fam]) or CFG.push_cooldown_sec
-  local ok = shdict:add(k, 1, win)
-  return ok == true
+  local first = native_req.push_first(k, ip, win)
+  if first == nil then first = shdict:add(k, 1, win) == true end
+  return first, k, win
 end
+-- cfm-edge's word on what follows from a hit, next to cfm.lua's (cfm_waf_native_request.lua)
+_M.hold, _M.said = native_req.hold, native_req.said
 
 local CHALLENGES = { challenge = true, challenge_v2 = true, challenge_click = true }
 

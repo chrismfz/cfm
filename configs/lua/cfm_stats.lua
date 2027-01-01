@@ -121,6 +121,15 @@ local function _decisions_scan(d)
   }
 end
 
+-- Of how many clients the daemon was told a WAF hit lately (the push cooldown): cfm-edge counts them (cfm_waf_push_v1). nil: one that does
+-- not, and then they are `waf_push_cooldowns`, the dict's keys.
+local function waf_push_clients()
+  local ok, native = pcall(require, "cfm_waf_native_request")
+  if not ok or type(native) ~= "table" or not native.pushed then return nil end
+  local fok, n = pcall(native.pushed)
+  return fok and n or nil
+end
+
 local function decisions_stats(d)
   if not d then return { error = "dict_not_found" } end
 
@@ -138,6 +147,7 @@ local function decisions_stats(d)
     total_keys     = scan.total_keys,
     keys_capped    = scan.keys_capped,
     key_breakdown = scan.key_breakdown,
+    waf_push_clients = waf_push_clients(),
   }
 end
 
