@@ -80,6 +80,18 @@ Nobody is to be kept out of cPanel because of CFM (operator decision 2027-01-01;
 **Inside a session no WAF rule runs** (`/cpsess<digits>/…`; same decision): cpsrvd lets nobody in there who is not logged in (checked on 2083, 2087 and 2096 with no cookie and with a made-up one: its login page each time), and SQL in phpMyAdmin's
 addresses or PHP in the file editor is what people do there. A fingerprint's `deny` still holds.
 
+## Account transfers
+
+WHM's transfer tool on another server fetches an account from this one's 2087 by `GET /acctxferrsync/…` (files) and `/acctxferdsync/…` (mail), and speaks rsync or dsync on that connection, both ways. `cfm_panel_tunnel.lua` carries the
+bytes. cfm-edge can do it itself (`cfm_tunnel`, its `NATIVE-PANEL.md`), switched on by port:
+
+```bash
+echo 'cfm_tunnel https://127.0.0.1:2087;' > /etc/cfm-edge/cfm-tunnel-2087.conf && cfm-edge -t && systemctl reload cfm-edge
+```
+
+(2083 and 2096 the same way; 2082, 2086 and 2095 with `http://`.) Without the file it is the Lua. A cfm-edge that does not know the directive refuses `-t`, so remove the files before going back to one. Each transfer is two lines in the edge's error log:
+`[cfm_tunnel] start: …` and `done: <which side ended it>; <bytes each way>`.
+
 ## DirectAdmin
 
 `2222 → 12222` is TLS-terminated at the CFM listener and proxied to

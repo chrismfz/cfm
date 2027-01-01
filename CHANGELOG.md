@@ -24,6 +24,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A new WAF rule that only logs SQL injection in a single field of a request** (454; `docs/waf.md`, "SQL injection in one field, read alone"). It needs the cfm-edge that is released with this version; an older one leaves it out.
 - **`cfm edge check` says whether cPanel answers through the edge** (`panel-front-door`). The daemon asks every panel port once a minute, as a program and as a browser, and cPanel directly where the
   edge does not do; the check also watches what real visitors get there. It only reports: nothing is switched.
+- **cfm-edge can carry a cPanel account transfer itself**, by port, in the place of `cfm_panel_tunnel.lua` (`/etc/cfm-edge/cfm-tunnel-2087.conf`; `docs/panel-dnat.md`, "Account transfers"). Off until the file is there; it needs the cfm-edge that is released with this version.
 
 ### Changed
 - **No WAF rule runs inside a cPanel / WHM / webmail session on the panel ports** (`/cpsess…/`). Opening `information_schema` in phpMyAdmin was a 403 of rule 301. cPanel itself lets nobody in there who is not logged in.

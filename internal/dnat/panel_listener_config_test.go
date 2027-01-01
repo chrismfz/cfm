@@ -268,7 +268,17 @@ func TestPanelListenerConfig_TunnelEndpointPrecedesStreamingLocation(t *testing.
 	}
 	s := string(b)
 
-	tunnel := "location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; }"
+	tunnel := "location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-"
+	// cfm-edge's own tunnel takes the Lua's place where the operator puts one in, by port (docs/panel-dnat.md):
+	// behind the Lua's line, for the last of the two is the location's, and with its own listener's port.
+	for _, port := range []string{"2082", "2083", "2086", "2087", "2095", "2096"} {
+		at := strings.Index(s, tunnel+port+".con[f]; }")
+		origin := strings.LastIndex(s[:max(at, 0)], "set $cfm_panel_origin ")
+		if at < 0 || strings.Count(s, tunnel+port+".con[f]; }") != 1 || origin < 0 ||
+			!strings.Contains(strings.SplitN(s[origin:], "\n", 2)[0], ":"+port+"\"") {
+			t.Fatalf("the listener of %s has not its own cfm-tunnel drop-in behind the Lua", port)
+		}
+	}
 	streaming := "location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) {"
 
 	const expectedCPanelListenerCount = 6
