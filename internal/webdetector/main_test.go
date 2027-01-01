@@ -33,6 +33,7 @@ func TestMain(m *testing.M) {
 	VhostArmsPath = dir + "/vhost_arms.json"
 	AsnRepPath = dir + "/asn_rep.json"
 	ClientRepeatPath = dir + "/client_repeat.bin"
+	CrowdFilesPath = dir + "/crowd_files.json"
 	ChallengeFlowPath = dir + "/challenge_flow.json"
 	VhostVolumePath = dir + "/vhost_volume.json.gz"
 	SiteCacheHistoryPath = dir + "/site_cache_history.json.gz"
