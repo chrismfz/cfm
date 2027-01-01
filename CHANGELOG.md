@@ -21,6 +21,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **The panel ports' lines in the edge's error log stay one line each**, whatever a client sends, as the web's do.
+- A solved challenge on a panel port is `clearance_valid` in `X-CFM-Panel-Clearance` and in the log; it said `validator_error`.
 - **`cfm edge check` no longer says UNKNOWN for `native-fp` on a node whose traffic needs little Lua.** It counted only the fingerprints that the Lua read; cfm-edge applies the fingerprint policies by its own reading. They ran all along.
 
 ## 2027.01.01
