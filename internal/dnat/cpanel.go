@@ -227,12 +227,13 @@ type panelGuard struct {
 	Path  string
 	Ports []string // the panel's own ports that cfm-edge decides at (`cfm_flow panel <port>`)
 	Off   []string // of these, the ones that /etc/cfm-edge/cfm-panel.conf takes out of its way: straight to the panel
+	Odd   []string // the lines there that say neither `on` nor `off`, as "12087 compare"
 	Lua   bool     // the listeners of a CFM from before 2027-01-03, which name cfm_panel.lua: the new ones were not put in place
 }
 
 var (
 	panelFlowRe    = regexp.MustCompile(`(?m)^[ \t]*cfm_flow[ \t]+panel[ \t]+(\d+)[ \t]`)
-	panelPortOffRe = regexp.MustCompile(`(?m)^[ \t]*1(\d{4})[ \t]+"?off"?[ \t]*;`)
+	panelCommentRe = regexp.MustCompile(`#[^\n]*`)
 )
 
 func panelGuardFromPaths(paths []string) panelGuard {
@@ -252,7 +253,7 @@ func panelGuardFromPaths(paths []string) panelGuard {
 		for _, m := range panelFlowRe.FindAllStringSubmatch(s, -1) {
 			g.Ports = append(g.Ports, m[1])
 		}
-		g.Off = panelPortsOff(filepath.Join(filepath.Dir(p), "cfm-panel.conf"))
+		g.Off, g.Odd = panelDropIn(filepath.Join(filepath.Dir(p), "cfm-panel.conf"))
 		return g
 	}
 	return panelGuard{Mode: "unknown"}
@@ -267,28 +268,54 @@ func (g panelGuard) lines() []string {
 		out = append(out, "Decided by cfm-edge (cfm_flow panel): no port")
 	}
 	if len(g.Off) > 0 {
-		out = append(out, fmt.Sprintf("WARNING: straight to the panel, without the WAF, a ban or the challenge: %s (`off` in %s)", strings.Join(g.Off, ", "), filepath.Join(filepath.Dir(g.Path), "cfm-panel.conf")))
+		out = append(out, fmt.Sprintf(panelWarning+"straight to the panel, without the WAF, a ban or the challenge: %s (`off` in %s)", strings.Join(g.Off, ", "), filepath.Join(filepath.Dir(g.Path), "cfm-panel.conf")))
+	}
+	if len(g.Odd) > 0 {
+		out = append(out, fmt.Sprintf(panelWarning+"a line in %s is neither `on` nor `off`, and a cfm-edge from before 2027-01-03 leaves that port without the WAF, a ban or the challenge: %s", filepath.Join(filepath.Dir(g.Path), "cfm-panel.conf"), strings.Join(g.Odd, ", ")))
 	}
 	if g.Lua {
-		out = append(out, "WARNING: the listeners are those of an older CFM (they name cfm_panel.lua): run /usr/share/cfm/scripts/package-proxy-config-deploy.sh, which says why the new ones are not in place")
+		out = append(out, panelWarning+"the listeners are those of an older CFM (they name cfm_panel.lua): run /usr/share/cfm/scripts/package-proxy-config-deploy.sh, which says why the new ones are not in place")
 	}
 	return out
 }
 
-func panelPortsOff(path string) []string {
+// panelDropIn reads cfm-panel.conf as nginx does: pairs of a listener's port and a word, each with its `;`, either in quotes or not.
+func panelDropIn(path string) (off, odd []string) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	var off []string
-	for _, m := range panelPortOffRe.FindAllStringSubmatch(string(b), -1) {
-		off = append(off, m[1])
+	for _, entry := range strings.Split(panelCommentRe.ReplaceAllString(string(b), ""), ";") {
+		f := strings.Fields(entry)
+		if len(f) == 0 {
+			continue
+		}
+		for i := range f {
+			f[i] = strings.Trim(f[i], `"'`)
+		}
+		switch port, listener := strings.CutPrefix(f[0], "1"); {
+		case len(f) == 2 && f[1] == "on":
+		case len(f) == 2 && f[1] == "off" && listener && len(port) == 4:
+			off = append(off, port)
+		default:
+			odd = append(odd, strings.Join(f, " "))
+		}
 	}
-	return off
+	return off, odd
 }
 
-// PanelPortsOff is the panel's ports that the live edge's configuration takes out of cfm-edge's way: whoever comes there goes straight to the panel.
-func PanelPortsOff() []string { return panelGuardFromPaths(orderedPanelListenerConfigPaths()).Off }
+const panelWarning = "WARNING: "
+
+// PanelGuardWarnings is what is wrong with who decides at the panel ports, by the live edge's configuration.
+func PanelGuardWarnings() (warnings []string) {
+	g := panelGuardFromPaths(orderedPanelListenerConfigPaths())
+	for _, l := range g.lines() {
+		if w, is := strings.CutPrefix(l, panelWarning); is {
+			warnings = append(warnings, w)
+		}
+	}
+	return warnings
+}
 
 func reloadPanelListenerService() error {
 	active := panelListenerServiceDetector()

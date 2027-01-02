@@ -454,6 +454,9 @@ func TestPanelGuard(t *testing.T) {
 		{"with the nodes' own file of 2027-01-02", string(listeners), "# cPanel ports\n12082 on;\n12083 on;\n", "Decided by cfm-edge (cfm_flow panel): 2083, 2087, 2096, 2082, 2086, 2095, 2222"},
 		{"one out of the way", "    cfm_flow panel 2083 $cfm_panel_mode;\n    cfm_flow panel 2087 $cfm_panel_mode;\n", "# 12083 off;\n  12087\toff ;\n12096 on;\n",
 			"Decided by cfm-edge (cfm_flow panel): 2083, 2087\nWARNING: straight to the panel, without the WAF, a ban or the challenge: 2087 (`off` in DIR/cfm-panel.conf)"},
+		{"as nginx reads it", "    cfm_flow panel 2083 $cfm_panel_mode;\n", "\"12083\" 'off'; 12087\n off; # 12096 off;\n12082 on;12086 compare;\n",
+			"Decided by cfm-edge (cfm_flow panel): 2083\nWARNING: straight to the panel, without the WAF, a ban or the challenge: 2083, 2087 (`off` in DIR/cfm-panel.conf)\n" +
+				"WARNING: a line in DIR/cfm-panel.conf is neither `on` nor `off`, and a cfm-edge from before 2027-01-03 leaves that port without the WAF, a ban or the challenge: 12086 compare"},
 		{"an older CFM's", "    cfm_flow panel 2083 $cfm_panel_mode;\n    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;\n", "",
 			"Decided by cfm-edge (cfm_flow panel): 2083\nWARNING: the listeners are those of an older CFM (they name cfm_panel.lua): run /usr/share/cfm/scripts/package-proxy-config-deploy.sh, which says why the new ones are not in place"},
 		{"none", "server { }\n", "", "Decided by cfm-edge (cfm_flow panel): no port"},

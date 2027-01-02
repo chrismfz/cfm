@@ -13,7 +13,7 @@ import (
 	"cfm/internal/edgenative"
 )
 
-var edgeHealthPanelPortsOff = dnat.PanelPortsOff
+var edgeHealthPanelGuard = dnat.PanelGuardWarnings
 
 // nativePanelWords is what a person calls each way to end, in the order the summary has them.
 var nativePanelWords = []struct{ why, words string }{
@@ -68,8 +68,8 @@ func nativePanelFinding(ctx context.Context, engine string, now time.Time, sev *
 	if p == nil {
 		return sev.add(check, "ok", "cPanel's ports do not go through cfm-edge here: no listener of its configuration has cfm_flow panel", map[string]any{"measured": false}, "")
 	}
-	off := edgeHealthPanelPortsOff()
-	ev := map[string]any{"measured": true, "panel": p, "off": off}
+	guard := edgeHealthPanelGuard()
+	ev := map[string]any{"measured": true, "panel": p, "guard": guard}
 	did, how := nativePanelCounts(p.Did)
 	line := fmt.Sprintf("since its start cfm-edge decided on %d requests to cPanel's ports", did)
 	if how != "" {
@@ -80,10 +80,10 @@ func nativePanelFinding(ctx context.Context, engine string, now time.Time, sev *
 	case p.Failed > 0 && p.FailedAt > hour:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests to cPanel's ports: they went to cPanel without the WAF or the challenge; ", p.Failed)+line, ev,
 			"\"cfm-edge failed on a request\" in the edge's error log")
-	// (nothing of ours is in the way there, which is what it is for: for as long as something is wrong)
-	case len(off) > 0:
-		return sev.add(check, "warn", fmt.Sprintf("whoever comes to %s goes straight to cPanel, without the WAF, a ban or the challenge; ", strings.Join(off, ", "))+line, ev,
-			"`off` in /etc/cfm-edge/cfm-panel.conf: take the line out and reload the edge once it is not needed any more")
+	// (`off` is for when something is wrong, and for as long as it is)
+	case len(guard) > 0:
+		return sev.add(check, "warn", strings.Join(guard, "; ")+"; "+line, ev,
+			"/etc/cfm-edge/cfm-panel.conf: take the line out and reload the edge once it is not needed any more; `cfm dnat cpanel status` says who decides at which port")
 	// (one now and then is the browser's own doing; an edge with an old secret is every one of them)
 	case p.Row >= 5 && p.LetInAt > day:
 		return sev.add(check, "warn", fmt.Sprintf("%d different browsers or more solved the challenge on cPanel's ports and came back without a good cookie, and since the first of them nobody had one: they were let in to its login; ", p.Row)+line, ev,

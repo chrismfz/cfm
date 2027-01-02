@@ -89,7 +89,7 @@ addresses or PHP in the file editor is what people do there. A fingerprint's `de
 
 ## Who decides: cfm-edge
 
-What becomes of a request on these ports is cfm-edge's to say (`cfm_flow panel <port>` in the listeners; its `NATIVE-PANEL.md`). No Lua runs for it: CFM's `cfm_panel.lua` decided until 2027-01-02 (`edge-native/0028-panel-ports`). cPanel's address is in the listener itself
+What becomes of a request on these ports is cfm-edge's to say (`cfm_flow panel <port>` in the listeners; its `NATIVE-PANEL.md`). No Lua runs for it: CFM's `cfm_panel.lua` decided until 2027-01-02 (`edge-native/0029-panel-ports`). cPanel's address is in the listener itself
 (`proxy_pass https://127.0.0.1:2083;`), and a step that fails or lacks something lets the request through to cPanel's own login. `cfm edge check` (`native-panel`) says what it did, and warns when something was missing. `PANEL_WAF_MODE` and its two siblings set what it does.
 
 **If cfm-edge itself is in the way**, take a port out of it. Whoever comes there then goes straight to cPanel, without the WAF, a ban or the challenge, and `cfm edge check` warns for as long:
@@ -128,7 +128,7 @@ da config-set x_forwarded_from_ip "127.0.0.1" --restart
 - CFM never changes or deletes Imunify's chains or tables.
 - API / webcall traffic skips the browser challenge, but the exploit guard
   still runs first. The list of cPanel's own API / SSO / transfer endpoints
-  is `cfm_panel_hosts.is_panel_api_or_sso` (CLAUDE.md §6).
+  is cfm-edge's (`modules/cfm_flow/src/panel.rs`; CLAUDE.md §6).
 - Only CFM's own clearance cookie (`cfm_clearance_p<port>` on panel ports)
   counts as a solved challenge; third-party cookies (`cf_clearance`,
   `cp_security_token`) do not. Scope and host binding:

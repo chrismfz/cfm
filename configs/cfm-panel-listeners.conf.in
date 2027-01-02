@@ -18,7 +18,7 @@ map $http_upgrade $cfm_connection_upgrade {
 # and `proxy_ssl_session_reuse off` go with an address, and keep what a variable had:
 # the panel's own `Location` untouched, and a connection of its own for each request.
 
-# What becomes of a request to cPanel's ports is cfm-edge's to say (`cfm_flow panel`, its NATIVE-PANEL.md); CFM's Lua did until 2027-01-02 (edge-native/0028-panel-ports).
+# What becomes of a request to cPanel's ports is cfm-edge's to say (`cfm_flow panel`, its NATIVE-PANEL.md); CFM's Lua did until 2027-01-02 (edge-native/0029-panel-ports).
 # To take a port out of its way: /etc/cfm-edge/cfm-panel.conf, a line such as `12087 off;`. Then whoever comes goes straight to cPanel, without the WAF, a ban or the challenge.
 # `cfm_flow solved <port>;` is where the cookie of a solved challenge comes from: cfm-edge remembers the browser for 10 minutes, and lets it in to the
 # panel's login if it comes back without a good cookie (this edge has an old secret of the daemon's, or the daemon has none), rather than send it round for ever.

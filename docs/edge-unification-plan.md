@@ -13,7 +13,7 @@ edge mode; a wedged nftlib netlink connection turned that no-op into a hang,
 and the clearance cookie was never set. The bug class was two enforcement
 paths (edge Lua vs nft DNAT redirect) and two panel policies (`cfm.lua` vs
 `cfm_panel.lua`) drifting apart. cfm-edge decides on the panel ports since
-2027-01-02 (`edge-native/0028-panel-ports`); the decisions below hold for it.
+2027-01-02 (`edge-native/0029-panel-ports`); the decisions below hold for it.
 
 ---
 
@@ -56,8 +56,7 @@ the only clearance model.
    - The `$cfm_bypass_ip` geo bypass would become an unauthenticated panel
      bypass.
 
-   The shared modules are `cfm_panel_hosts` (the one panel-prefix list and
-   the `is_panel_api_or_sso` matcher), `cfm_decision` (the bridge decision
+   The shared modules are `cfm_panel_hosts` (the one panel-prefix list), `cfm_decision` (the bridge decision
    client), `cfm_tables` (the daemon's lists, self-IP / `IGNORE_NETS` / loopback among them), `cfm_tlsfp`
    and `cfm_bridge_cfg`. Per-surface policy (origins, skip lists, timeouts)
    stays in each entrypoint.
@@ -88,7 +87,7 @@ the only clearance model.
    decision 4 already covers un-cleared browsers.
 6. **The panel WAF has a reduced profile.** It reads header, URI, args and
    cookies, never the request body, so upload, rsync and websocket streams are
-   never buffered. It runs no POST-resume. The `is_panel_api_or_sso` paths
+   never buffered. It runs no POST-resume. cPanel's own paths
    (`/acctxfer*`, `/cgi/transfer`, `/cgi/live_tail_log`, the websocket and
    JSON API paths) are hard-skipped before it, and so is every page inside a
    session (`/cpsess<digits>/…`, operator decision 2027-01-01).
@@ -165,7 +164,7 @@ the block tier, by default, under the mode ladder in decisions 5 and 7.
 
 - **Watch default-enforce on authenticated panel traffic.** The burn-in that
   justified it was scanner-dominated: authenticated panel operations are
-  hostname-based or hard-skipped by `is_panel_api_or_sso`. Tracked in
+  hostname-based or hard-skipped as cPanel's own. Tracked in
   `docs/ROADMAP.md` §2.
 - **Panel body inspection.** Decide whether to add bounded per-Content-Type
   body reads, mirroring the web `get_req_body_for_waf` gate, or stay

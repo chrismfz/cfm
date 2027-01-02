@@ -872,10 +872,10 @@ It reads the newest 50,000 lines of the log, and no further back than its last r
 
 ### AC. What becomes of a request to cPanel's ports (`native-panel`)
 
-cfm-edge says it (`cfm_flow panel` in the panel listeners; its `NATIVE-PANEL.md`, and `edge-native/0028-panel-ports` here). The summary counts the requests since the edge's start by what ended them. The daemon's own question, once a minute on every port, is among them.
+cfm-edge says it (`cfm_flow panel` in the panel listeners; its `NATIVE-PANEL.md`, and `edge-native/0029-panel-ports` here). The summary counts the requests since the edge's start by what ended them. The daemon's own question, once a minute on every port, is among them.
 
 - `warn`: it failed in the last hour (`failed`): those requests went to cPanel without the WAF and the challenge. The edge's error log has `cfm-edge failed on a request`.
-- `warn`: a port is `off` in `/etc/cfm-edge/cfm-panel.conf`: whoever comes there goes straight to cPanel, for as long as the line is there.
+- `warn`: by the configuration something does not stand where it should: a port is `off` in `/etc/cfm-edge/cfm-panel.conf` (whoever comes there goes straight to cPanel, for as long as the line is there), a line there says neither `on` nor `off`, or the listeners are still those of an older CFM.
 - `warn`: 5 different browsers or more solved the challenge and came back without a good cookie, and nobody had one since the first of them (`row`, counted to 8; `let_in` counts all such visits): the edge has an old secret of this daemon's, or the daemon has none. They were let in to cPanel's login. A cookie from before the secret changed is good at such an edge until it runs out, and holds the warning back as long.
 - `warn`: it left a check out for more than 20 requests, the last within ten minutes, for a list, a switch or the WAF's settings was not there (`lacked`); or it had no connection
   left to ask this daemon (`unasked`; a browser meets the challenge all the same).

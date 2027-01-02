@@ -285,7 +285,7 @@ and the hooks.
   `PANEL_FP_POLICY_MODE`, default `enforce`; env kill switch
   `CFM_PANEL_FP_POLICY`). The challenge tiers are observe-only there.
   **Limit (deliberate):** the panel's API / SSO / transfer hard-skip
-  (`is_panel_api_or_sso`) comes before it, so a denied fingerprint still
+  (cfm-edge's list) comes before it, so a denied fingerprint still
   reaches `/json-api/*`, `/xml-api/*`, `/execute/*`, `/session*` and
   `/cpanelwebcall*`. API-credential brute force is not covered; human entry and
   plain `/login` POSTs are. Transfers and the API must never break.

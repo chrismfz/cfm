@@ -12,8 +12,8 @@ import (
 )
 
 func TestNativePanelFinding(t *testing.T) {
-	oAsk, oPorts, oOff := edgeHealthGeoAsk, edgeHealthCertPorts, edgeHealthPanelPortsOff
-	t.Cleanup(func() { edgeHealthGeoAsk, edgeHealthCertPorts, edgeHealthPanelPortsOff = oAsk, oPorts, oOff })
+	oAsk, oPorts, oGuard := edgeHealthGeoAsk, edgeHealthCertPorts, edgeHealthPanelGuard
+	t.Cleanup(func() { edgeHealthGeoAsk, edgeHealthCertPorts, edgeHealthPanelGuard = oAsk, oPorts, oGuard })
 	edgeHealthCertPorts = func() (int, int) { return 9080, 9043 }
 	now := time.Unix(1_800_000_000, 0)
 	is := func(more string) string {
@@ -22,7 +22,7 @@ func TestNativePanelFinding(t *testing.T) {
 	for _, x := range []struct {
 		name, engine, stats, sev, text string
 		askErr                         error
-		off                            []string
+		guard                          []string
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
 		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
@@ -30,8 +30,8 @@ func TestNativePanelFinding(t *testing.T) {
 		{name: "good", stats: is(``), sev: "ok",
 			text: "cfm-edge decided on 15 requests to cPanel's ports (cPanel's API, sign-on and transfers 7, sent to the challenge 4, with a solved one 1, new 1)"},
 		{name: "a cfm-edge that still compares", stats: is(`,"same":{"rest":3},"own":30,"differ":1,"differ_at":1799999000`), sev: "ok", text: "decided on 15 requests"},
-		{name: "out of the way", stats: is(``), off: []string{"2083", "2087"}, sev: "warn", text: "whoever comes to 2083, 2087 goes straight to cPanel"},
-		{name: "out of the way, and it failed before", stats: is(`,"failed":3,"failed_at":1799999000`), off: []string{"2083"}, sev: "warn", text: "failed on 3 requests"},
+		{name: "out of the way", stats: is(``), guard: []string{"straight to the panel: 2083", "older listeners"}, sev: "warn", text: "straight to the panel: 2083; older listeners; since its start"},
+		{name: "out of the way, and it failed before", stats: is(`,"failed":3,"failed_at":1799999000`), guard: []string{"x"}, sev: "warn", text: "failed on 3 requests"},
 		{name: "a failure", stats: is(`,"failed":3,"failed_at":1799999000`), sev: "warn", text: "failed on 3 requests"},
 		{name: "a failure yesterday", stats: is(`,"failed":3,"failed_at":1799900000`), sev: "ok", text: "15 requests"},
 		{name: "without the lists", stats: is(`,"lacked":21,"lacked_at":1799999900`), sev: "warn", text: "left out a check for 21 requests"},
@@ -49,7 +49,7 @@ func TestNativePanelFinding(t *testing.T) {
 			}
 			return st, x.askErr
 		}
-		edgeHealthPanelPortsOff = func() []string { return x.off }
+		edgeHealthPanelGuard = func() []string { return x.guard }
 		if x.engine == "" {
 			x.engine = "cfm-edge"
 		}

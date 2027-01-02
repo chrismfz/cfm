@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -62,11 +63,11 @@ func TestPanelGuardIsTheLiveEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	withPanelListenerService(t, "edge2", []string{edgeConf, otherConf})
-	if g := panelGuardFromPaths(orderedPanelListenerConfigPaths()); g.Path != "" || len(PanelPortsOff()) != 0 {
+	if g := panelGuardFromPaths(orderedPanelListenerConfigPaths()); g.Path != "" || len(PanelGuardWarnings()) != 0 {
 		t.Fatalf("edge2 active, without a configuration: %+v", g)
 	}
 	withPanelListenerService(t, "cfm-edge", []string{edgeConf, otherConf})
-	if got := PanelPortsOff(); !reflect.DeepEqual(got, []string{"2083"}) {
-		t.Fatalf("cfm-edge active: off %v", got)
+	if got := PanelGuardWarnings(); len(got) != 1 || !strings.HasPrefix(got[0], "straight to the panel, without the WAF, a ban or the challenge: 2083 (") {
+		t.Fatalf("cfm-edge active: %v", got)
 	}
 }

@@ -622,11 +622,12 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
   Nothing of that goes to the web's ports.
 - cPanel **account transfers** (DNAT/rsync `/acctxfer*`, WHM live-transfer)
   need challenge/WAF bypass and generous timeouts (several hang incidents).
-- **One list for cPanel's own API/SSO/transfer endpoints:**
-  `cfm_panel_hosts.is_panel_api_or_sso` (panel listeners 2083/2087/2096); the
+- **cPanel's own API/SSO/transfer endpoints** pass unasked on the panel listeners
+  (2083/2087/2096) by cfm-edge's list (`modules/cfm_flow/src/panel.rs`, `OWN*`;
+  a path is added there, with a test of its own); the
   443 proxy subdomains (`cpanel.`/`whm.`/`webmail.`, `cfm.lua` Step 0d) pass
-  only its `/cpsess<N>/` subset (`is_session_api`). Change the list there,
-  never in a copy. Step 0d trusts the Host prefix only behind three gates —
+  only its `/cpsess<N>/` subset (`cfm_panel_hosts.is_session_api`, `SESSION_KINDS`:
+  change that in both). Step 0d trusts the Host prefix only behind three gates —
   `proxysubdomains=1` + `proxysubdomainsoverride=0`
   (`proxy_hosts_reach_panel`) and a registrable-domain host (`cpanel.com.gr`
   is a tenant's own domain). Never drop them: without them a spoofed
