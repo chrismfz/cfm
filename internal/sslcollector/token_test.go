@@ -77,16 +77,8 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 	if !strings.Contains(got, "cookie_life_sec = 3600,") {
 		t.Fatalf("expected cookie_life_sec = 3600, got: %q", got)
 	}
-	// Panel modes were left empty on this cfg → must render the fleet default
-	// "enforce" (an unset field must not publish a blank the Lua sees as absent).
-	if !strings.Contains(got, `panel_waf_mode = "enforce",`) {
-		t.Fatalf("expected panel_waf_mode = \"enforce\" (empty→default), got: %q", got)
-	}
-	if !strings.Contains(got, `panel_decision_mode = "enforce",`) {
-		t.Fatalf("expected panel_decision_mode = \"enforce\" (empty→default), got: %q", got)
-	}
-	if !strings.Contains(got, `panel_fp_policy_mode = "enforce",`) {
-		t.Fatalf("expected panel_fp_policy_mode = \"enforce\" (empty→default), got: %q", got)
+	if strings.Contains(got, "panel_") {
+		t.Fatalf("the panel's modes are edge-node.policy's, got: %q", got)
 	}
 	if !strings.Contains(got, "post_clearance_cadence = true,") {
 		t.Fatalf("expected post_clearance_cadence = true, got: %q", got)
@@ -145,31 +137,6 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 	}
 	if !strings.Contains(got, "micro_cache_enforce = true,") {
 		t.Fatalf("expected micro_cache_enforce = true, got: %q", got)
-	}
-
-	// Panel-mode normalisation: off/logonly pass through; an unknown token
-	// (typo, stray value) must resolve to the enforce default, never a blank.
-	cfg = WebdetectorBridgeConfig{
-		PanelWAFMode:      "off",
-		PanelDecisionMode: "garbage",
-		PanelFPPolicyMode: "logonly",
-	}
-	if err := WriteWebdetectorBridgeConfig(luaPath, cfg, 0); err != nil {
-		t.Fatalf("WriteWebdetectorBridgeConfig(modes): %v", err)
-	}
-	data, err = os.ReadFile(luaPath)
-	if err != nil {
-		t.Fatalf("read after modes: %v", err)
-	}
-	got = string(data)
-	if !strings.Contains(got, `panel_waf_mode = "off",`) {
-		t.Fatalf("expected panel_waf_mode = \"off\", got: %q", got)
-	}
-	if !strings.Contains(got, `panel_decision_mode = "enforce",`) {
-		t.Fatalf("expected unknown panel_decision_mode to normalise to \"enforce\", got: %q", got)
-	}
-	if !strings.Contains(got, `panel_fp_policy_mode = "logonly",`) {
-		t.Fatalf("expected panel_fp_policy_mode = \"logonly\", got: %q", got)
 	}
 }
 

@@ -469,8 +469,8 @@ func (m *manager) maybeReload(parent context.Context) {
 				logging.Logf("[detectors] cfm_bridge_token.lua written path=%s", bridgeTokenPath)
 			}
 
-			// Webdetector → Lua runtime config (knobs that cfm.lua /
-			// cfm_panel.lua need at request time). Sibling to the bridge
+			// Webdetector → Lua runtime config (knobs that cfm.lua
+			// needs at request time). Sibling to the bridge
 			// token so it inherits the same parent dir + permissions.
 			const bridgeConfigPath = "/var/lib/cfm/lua/cfm_bridge_config.lua"
 			bridgeCfg := webdetectorBridgeConfig(secs.Global, wdKV)

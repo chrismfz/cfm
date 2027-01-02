@@ -378,7 +378,7 @@ func RunCLI(args []string, backend firewall.Backend) int {
 	}
 
 	// "panel" is the panel-neutral alias of "cpanel": the underlying chain
-	// (inet cfm_panel_redirect), the Lua guard (cfm_panel.lua), the edge var
+	// (inet cfm_panel_redirect), cfm-edge's guard (cfm_flow panel), the edge var
 	// ($cfm_panel_challenge_mode) and the DNAT scope are already panel-agnostic,
 	// and the shipped port map covers cPanel + DirectAdmin panel ports. NGM's
 	// panel port is deliberately not mapped (decided 2026-09-09: NGM stays the
@@ -942,7 +942,8 @@ func runPanelCLI(args []string, backend firewall.Backend) int {
 		} else {
 			fmt.Println("State: OFF")
 		}
-		panelMode, luaLoaded, modePath := panelListenerGuardStateFromPaths(orderedPanelListenerConfigPaths())
+		guard := panelGuardFromPaths(orderedPanelListenerConfigPaths())
+		panelMode := guard.Mode
 		if panelMode == "unknown" {
 			if persisted := loadPersistedPanelChallengeMode(); persisted != "" {
 				panelMode = persisted
@@ -950,45 +951,18 @@ func runPanelCLI(args []string, backend firewall.Backend) int {
 				panelMode = defaultPanelChallengeMode
 			}
 		}
-		panelLuaPath := panelLuaGuardPath()
-		panelLua := checkPanelLuaGuard(panelLuaPath)
-		panelDecision := probePanelDecisionEndpoint(orderedPanelListenerConfigPaths())
-		onProfile := buildPanelChallengeStatus(panelChallengeEnabledMode, panelMode, luaLoaded)
-		offProfile := buildPanelChallengeStatus(panelChallengeDisabledMode, panelChallengeDisabledMode, luaLoaded)
-		_ = offProfile // status always resolves both ON and OFF policy profiles.
-		policyActive := on && onProfile.Enforced
+		profile := buildPanelChallengeStatus(panelChallengeEnabledMode, panelMode, len(guard.Ports) > 0)
+		policyActive := on && profile.Enforced
 		fmt.Printf("DNAT cpanel state: %s\n", map[bool]string{true: "ON", false: "OFF"}[on])
 		fmt.Printf("Policy: %s\n", map[bool]string{true: "active", false: "inactive"}[policyActive])
-		if modePath != "" {
-			fmt.Printf("Policy active file: %s\n", modePath)
+		if guard.Path != "" {
+			fmt.Printf("Policy active file: %s\n", guard.Path)
 		}
-		if onProfile.MismatchCause != "" && on {
-			fmt.Printf("WARNING: policy runtime/config mismatch (%s)\n", onProfile.MismatchCause)
+		if profile.MismatchCause != "" && on {
+			fmt.Printf("WARNING: policy runtime/config mismatch (%s)\n", profile.MismatchCause)
 		}
-		fmt.Printf("Panel Lua guard loaded: %t\n", luaLoaded)
-		fmt.Printf("Panel Lua guard path: %s\n", panelLua.Path)
-		fmt.Printf("Panel Lua exists: %t\n", panelLua.Exists)
-		fmt.Printf("Panel Lua readable: %t\n", panelLua.Readable)
-		if panelLua.Path != "" {
-			workerReadable, workerErr := panelLuaReadableByWorker(panelLua.Path)
-			fmt.Printf("Panel Lua readable by worker(cfm): %t\n", workerReadable)
-			if workerErr != "" {
-				fmt.Printf("Panel Lua worker read check error: %s\n", workerErr)
-			}
-		}
-		fmt.Printf("Panel Lua load check: %s\n", panelLua.LoadState)
-		if panelLua.LoadError != "" && !(panelDecision.Status == "OK" && strings.Contains(panelLua.LoadError, "cfm_panel_selftest hook is missing")) {
-			fmt.Printf("Panel Lua load check error: %s\n", panelLua.LoadError)
-		}
-		fmt.Printf("Panel decision endpoint: %s\n", panelDecision.Status)
-		if panelDecision.Path != "" {
-			fmt.Printf("Panel decision endpoint file: %s\n", panelDecision.Path)
-		}
-		if panelDecision.Detail != "" {
-			fmt.Printf("Panel decision endpoint detail: %s\n", panelDecision.Detail)
-		}
-		if onProfile.EffectiveMode == panelChallengeEnabledMode && panelDecision.Status == "MISSING" {
-			fmt.Println("WARNING: policy is active, but /__cfm_panel_decide is missing; panel challenge cannot work until listener config is corrected and reloaded.")
+		for _, l := range guard.lines() {
+			fmt.Println(l)
 		}
 		fw := panelFirewallStateWithBackend(backend)
 		h := getPanelFirewallHealth()

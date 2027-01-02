@@ -5,7 +5,7 @@
 -- sslcollector.WriteWebdetectorBridgeConfig on daemon start / config reload,
 -- sourced from detectors.conf [webdetector]).
 --
--- WHY A MODULE: cfm.lua, cfm_panel.lua and cfm_cache.lua all need this file, and
+-- WHY A MODULE: cfm.lua and cfm_cache.lua both need this file, and
 -- cfm_filecache keys its cache by path — two call sites with different
 -- transforms on the same path would fight over the cached shape. This module
 -- owns the one canonical transform; everyone else calls get().
@@ -19,12 +19,6 @@
 --   clearance_refresh   boolean (default true when file missing/invalid)
 --   cookie_life_sec     number  or nil (authoritative clearance-cookie TTL;
 --                       consumers honor it only when > 0)
---   panel_waf_mode      string  or nil ("off"|"logonly"|"enforce"; nil when the
---                       daemon predates the field → cfm_panel.lua defaults it to
---                       "enforce")
---   panel_decision_mode string  or nil (same shape as panel_waf_mode)
---   panel_fp_policy_mode string or nil (same shape; the panel-port consult of
---                       the fleet-armed fingerprint policy — cfm_panel step 2f)
 --   post_clearance_cadence boolean (default true when file/field missing; the
 --                       cfm_pcw B2 shadow toggle — [webdetector] POST_CLEARANCE_CADENCE)
 --   fp_policy           boolean (default true when file/field missing; the
@@ -68,21 +62,8 @@ local OPTS = {
     local out = { clearance_refresh = (val.clearance_refresh ~= false) }
     -- Authoritative clearance-cookie lifetime (seconds) — the daemon's
     -- CHALLENGE_COOKIE_LIFE chain. nil on an older daemon's file; consumers
-    -- (cfm.lua ok_ttl_sec, cfm_panel.lua clearance_cookie_ttl) fall back.
+    -- (cfm.lua ok_ttl_sec) fall back.
     out.cookie_life_sec = tonumber(val.cookie_life_sec)
-    -- Panel enforce modes (off|logonly|enforce). Kept as-is when a string;
-    -- nil on an older daemon's file → cfm_panel.lua's resolver defaults to
-    -- "enforce" (the fleet posture). The Lua re-normalises, so an unexpected
-    -- token here is harmless.
-    if type(val.panel_waf_mode) == "string" then
-      out.panel_waf_mode = val.panel_waf_mode
-    end
-    if type(val.panel_decision_mode) == "string" then
-      out.panel_decision_mode = val.panel_decision_mode
-    end
-    if type(val.panel_fp_policy_mode) == "string" then
-      out.panel_fp_policy_mode = val.panel_fp_policy_mode
-    end
     -- Post-clearance nav-cadence shadow (cfm_pcw, B2). Default TRUE (nil on an
     -- older daemon's file → on), off only when explicitly published false — same
     -- fail-safe idiom as clearance_refresh.
@@ -125,7 +106,7 @@ end
 -- Canonical accessor for the bridge auth token (sibling file to the bridge
 -- config, written by the daemon on start — internal/detectors/manager.go).
 -- One load+validate implementation for every edge consumer (cfm.lua,
--- cfm_panel.lua, cfm_purge.lua) so the validity rule
+-- cfm_purge.lua) so the validity rule
 -- (string, ≥32 chars) and the freshness policy live in exactly one place.
 -- 10s TTL: a daemon-side token rotation converges everywhere within 10s
 -- without an nginx reload; a missing file (daemon not started yet) is
@@ -157,7 +138,7 @@ _M.TOKEN_PATH = TOKEN_PATH
 -- compare a caller-presented token against ours, and the daemon may purge
 -- immediately after rotating a weak token at startup — serving the 10s-old
 -- cached value there would 403 a perfectly fresh credential. Outbound
--- consumers (cfm.lua, cfm_panel) must keep using token();
+-- consumers (cfm.lua) must keep using token();
 -- calling this per request would reintroduce the loadfile-per-request cost
 -- the cache exists to remove.
 function _M.refresh_token()

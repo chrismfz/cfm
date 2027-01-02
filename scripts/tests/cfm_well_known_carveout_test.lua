@@ -65,12 +65,6 @@ if wk_pos and chal_pos then
     wk_pos, chal_pos))
 end
 
--- 3) The HTTPS panel listeners must exempt /.well-known/ too (cfm_panel.lua
---    is_exempt_path) — the same gate on the 2083/2087 listeners.
-local panel = read("configs/lua/cfm_panel.lua")
-check(panel:find("/.well-known/", 1, true) ~= nil,
-  "cfm_panel.lua: missing /.well-known/ exemption")
-
 if fails > 0 then
   os.exit(1)
 end

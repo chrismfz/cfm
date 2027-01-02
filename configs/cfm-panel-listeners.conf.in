@@ -9,23 +9,21 @@ map $http_upgrade $cfm_connection_upgrade {
 }
 
 # Keepalive to the challenge service (127.0.0.1:9098, `upstream cfm_challenge`
-# has `keepalive 8`): the internal /__cfm_panel_decide, /__cfm_challenge and
-# /__cfm_verify hops below proxy to that STATIC named upstream, so they carry
+# has `keepalive 8`): the /__cfm_challenge and /__cfm_verify hops below proxy to that STATIC named upstream, so they carry
 # `proxy_http_version 1.1` + `Connection ""` — the exact idiom the web edge uses
 # (cfm-edge.conf `location = /__cfm_challenge`) — to actually USE the
 # pool. Without it every panel challenge decision/verify opened a fresh TCP
 # connection to 9098. The main `location /` and acctxfer hops have
-# the panel's own address (until 2027-01 it was `$cfm_pass`, which cfm_panel.lua had
-# to set first; a port that is `on` below runs no Lua). `proxy_redirect off`
+# the panel's own address, never a variable's: whatever fails here leads to cPanel's own login. `proxy_redirect off`
 # and `proxy_ssl_session_reuse off` go with an address, and keep what a variable had:
 # the panel's own `Location` untouched, and a connection of its own for each request.
 
-# Who decides on a request to cPanel's ports, by listener: `compare`: cfm_panel.lua does, and cfm-edge says at the end whether it would have done the same
-# (its NATIVE-PANEL.md, P2); `on`: cfm-edge does, and no Lua runs. To set one: /etc/cfm-edge/cfm-panel.conf, a line such as `12087 on;`.
+# What becomes of a request to cPanel's ports is cfm-edge's to say (`cfm_flow panel`, its NATIVE-PANEL.md); CFM's Lua did until 2027-01-02 (edge-native/0028-panel-ports).
+# To take a port out of its way: /etc/cfm-edge/cfm-panel.conf, a line such as `12087 off;`. Then whoever comes goes straight to cPanel, without the WAF, a ban or the challenge.
 # `cfm_flow solved <port>;` is where the cookie of a solved challenge comes from: cfm-edge remembers the browser for 10 minutes, and lets it in to the
 # panel's login if it comes back without a good cookie (this edge has an old secret of the daemon's, or the daemon has none), rather than send it round for ever.
 map $server_port $cfm_panel_mode {
-    default compare;
+    default on;
     include /etc/cfm-edge/cfm-panel.con[f];
 }
 
@@ -49,7 +47,7 @@ server {
     error_page 497 = @cfm_plain_http_panel_https;
 
     location @cfm_plain_http_panel_https {
-        cfm_flow off; access_by_lua_block { return; }
+        cfm_flow off;
         default_type text/html;
         add_header Cache-Control "no-store" always;
         add_header Refresh "3; url=https://$host:2083$request_uri" always;
@@ -94,23 +92,19 @@ server {
     set $cfm_lua_ms "-";
     set $cfm_upstream "cfm_panel_2083";
     cfm_flow panel 2083 $cfm_panel_mode;
-    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
-    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location = /__cfm_challenge { cfm_flow solved 2083; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { cfm_flow solved 2083; error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
     # The challenge's page did not come. Where the daemon does not even take the connection (a visitor cannot bring that about), browsers reach the panel's login
-    # for 30 s: cfm_panel.lua reads the mark. This one goes back to the front door for it.
-    location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {
+    # for 30 s (cfm-edge keeps that). This one goes back to the front door for it.
+    location @cfm_panel_no_challenge { cfm_flow off; content_by_lua_block {
         if (ngx.var.upstream_connect_time or "-"):match("^[%s,:-]*$") then
-            local sh = ngx.shared.cfm_decisions
-            if sh then sh:set("panel_challenge_gone", 1, 30) end
             pcall(function() require("cfm_ask").panel_gone() end)
             ngx.header["Cache-Control"] = "no-store"
             return ngx.redirect("/", 307)
         end
         return ngx.exit(502)
     } }
-    location = /__cfm_verify { cfm_flow solved 2083; access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2083.con[f]; }
+    location = /__cfm_verify { cfm_flow solved 2083; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2083.con[f]; }
     location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass https://127.0.0.1:2083; proxy_redirect off; proxy_ssl_session_reuse off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
     location / { proxy_pass https://127.0.0.1:2083; proxy_ssl_session_reuse off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_redirect ~^https://([^/:]+):2083(/xfercpanel(?:/.*|\?.*)?)$ https://$1:2087$2; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
 }
@@ -133,7 +127,7 @@ server {
     error_page 497 = @cfm_plain_http_panel_https;
 
     location @cfm_plain_http_panel_https {
-        cfm_flow off; access_by_lua_block { return; }
+        cfm_flow off;
         default_type text/html;
         add_header Cache-Control "no-store" always;
         add_header Refresh "3; url=https://$host:2087$request_uri" always;
@@ -178,23 +172,19 @@ server {
     set $cfm_lua_ms "-";
     set $cfm_upstream "cfm_panel_2087";
     cfm_flow panel 2087 $cfm_panel_mode;
-    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
-    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location = /__cfm_challenge { cfm_flow solved 2087; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { cfm_flow solved 2087; error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
     # The challenge's page did not come. Where the daemon does not even take the connection (a visitor cannot bring that about), browsers reach the panel's login
-    # for 30 s: cfm_panel.lua reads the mark. This one goes back to the front door for it.
-    location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {
+    # for 30 s (cfm-edge keeps that). This one goes back to the front door for it.
+    location @cfm_panel_no_challenge { cfm_flow off; content_by_lua_block {
         if (ngx.var.upstream_connect_time or "-"):match("^[%s,:-]*$") then
-            local sh = ngx.shared.cfm_decisions
-            if sh then sh:set("panel_challenge_gone", 1, 30) end
             pcall(function() require("cfm_ask").panel_gone() end)
             ngx.header["Cache-Control"] = "no-store"
             return ngx.redirect("/", 307)
         end
         return ngx.exit(502)
     } }
-    location = /__cfm_verify { cfm_flow solved 2087; access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2087.con[f]; }
+    location = /__cfm_verify { cfm_flow solved 2087; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2087.con[f]; }
     location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass https://127.0.0.1:2087; proxy_redirect off; proxy_ssl_session_reuse off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
     location / { proxy_pass https://127.0.0.1:2087; proxy_redirect off; proxy_ssl_session_reuse off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
 }
@@ -217,7 +207,7 @@ server {
     error_page 497 = @cfm_plain_http_panel_https;
 
     location @cfm_plain_http_panel_https {
-        cfm_flow off; access_by_lua_block { return; }
+        cfm_flow off;
         default_type text/html;
         add_header Cache-Control "no-store" always;
         add_header Refresh "3; url=https://$host:2096$request_uri" always;
@@ -262,23 +252,19 @@ server {
     set $cfm_lua_ms "-";
     set $cfm_upstream "cfm_panel_2096";
     cfm_flow panel 2096 $cfm_panel_mode;
-    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
-    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location = /__cfm_challenge { cfm_flow solved 2096; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { cfm_flow solved 2096; error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
     # The challenge's page did not come. Where the daemon does not even take the connection (a visitor cannot bring that about), browsers reach the panel's login
-    # for 30 s: cfm_panel.lua reads the mark. This one goes back to the front door for it.
-    location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {
+    # for 30 s (cfm-edge keeps that). This one goes back to the front door for it.
+    location @cfm_panel_no_challenge { cfm_flow off; content_by_lua_block {
         if (ngx.var.upstream_connect_time or "-"):match("^[%s,:-]*$") then
-            local sh = ngx.shared.cfm_decisions
-            if sh then sh:set("panel_challenge_gone", 1, 30) end
             pcall(function() require("cfm_ask").panel_gone() end)
             ngx.header["Cache-Control"] = "no-store"
             return ngx.redirect("/", 307)
         end
         return ngx.exit(502)
     } }
-    location = /__cfm_verify { cfm_flow solved 2096; access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2096.con[f]; }
+    location = /__cfm_verify { cfm_flow solved 2096; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2096.con[f]; }
     location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass https://127.0.0.1:2096; proxy_redirect off; proxy_ssl_session_reuse off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
     location / { proxy_pass https://127.0.0.1:2096; proxy_redirect off; proxy_ssl_session_reuse off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
 }
@@ -294,25 +280,21 @@ server {
     set $cfm_lua_ms "-";
     set $cfm_upstream "cfm_panel_2082";
     cfm_flow panel 2082 $cfm_panel_mode;
-    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
 
     # Internal policy decision hop to challenge backend.
-    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location = /__cfm_challenge { cfm_flow solved 2082; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { cfm_flow solved 2082; error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
     # The challenge's page did not come. Where the daemon does not even take the connection (a visitor cannot bring that about), browsers reach the panel's login
-    # for 30 s: cfm_panel.lua reads the mark. This one goes back to the front door for it.
-    location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {
+    # for 30 s (cfm-edge keeps that). This one goes back to the front door for it.
+    location @cfm_panel_no_challenge { cfm_flow off; content_by_lua_block {
         if (ngx.var.upstream_connect_time or "-"):match("^[%s,:-]*$") then
-            local sh = ngx.shared.cfm_decisions
-            if sh then sh:set("panel_challenge_gone", 1, 30) end
             pcall(function() require("cfm_ask").panel_gone() end)
             ngx.header["Cache-Control"] = "no-store"
             return ngx.redirect("/", 307)
         end
         return ngx.exit(502)
     } }
-    location = /__cfm_verify { cfm_flow solved 2082; access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2082.con[f]; }
+    location = /__cfm_verify { cfm_flow solved 2082; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2082.con[f]; }
     location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass http://127.0.0.1:2082; proxy_redirect off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
     location / { proxy_pass http://127.0.0.1:2082; proxy_redirect off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
 }
@@ -326,24 +308,20 @@ server {
     set $cfm_lua_ms "-";
     set $cfm_upstream "cfm_panel_2086";
     cfm_flow panel 2086 $cfm_panel_mode;
-    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
 
-    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location = /__cfm_challenge { cfm_flow solved 2086; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { cfm_flow solved 2086; error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
     # The challenge's page did not come. Where the daemon does not even take the connection (a visitor cannot bring that about), browsers reach the panel's login
-    # for 30 s: cfm_panel.lua reads the mark. This one goes back to the front door for it.
-    location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {
+    # for 30 s (cfm-edge keeps that). This one goes back to the front door for it.
+    location @cfm_panel_no_challenge { cfm_flow off; content_by_lua_block {
         if (ngx.var.upstream_connect_time or "-"):match("^[%s,:-]*$") then
-            local sh = ngx.shared.cfm_decisions
-            if sh then sh:set("panel_challenge_gone", 1, 30) end
             pcall(function() require("cfm_ask").panel_gone() end)
             ngx.header["Cache-Control"] = "no-store"
             return ngx.redirect("/", 307)
         end
         return ngx.exit(502)
     } }
-    location = /__cfm_verify { cfm_flow solved 2086; access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2086.con[f]; }
+    location = /__cfm_verify { cfm_flow solved 2086; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2086.con[f]; }
     location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass http://127.0.0.1:2086; proxy_redirect off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
     location / { proxy_pass http://127.0.0.1:2086; proxy_redirect off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
 }
@@ -357,24 +335,20 @@ server {
     set $cfm_lua_ms "-";
     set $cfm_upstream "cfm_panel_2095";
     cfm_flow panel 2095 $cfm_panel_mode;
-    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
 
-    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location = /__cfm_challenge { cfm_flow solved 2095; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { cfm_flow solved 2095; error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
     # The challenge's page did not come. Where the daemon does not even take the connection (a visitor cannot bring that about), browsers reach the panel's login
-    # for 30 s: cfm_panel.lua reads the mark. This one goes back to the front door for it.
-    location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {
+    # for 30 s (cfm-edge keeps that). This one goes back to the front door for it.
+    location @cfm_panel_no_challenge { cfm_flow off; content_by_lua_block {
         if (ngx.var.upstream_connect_time or "-"):match("^[%s,:-]*$") then
-            local sh = ngx.shared.cfm_decisions
-            if sh then sh:set("panel_challenge_gone", 1, 30) end
             pcall(function() require("cfm_ask").panel_gone() end)
             ngx.header["Cache-Control"] = "no-store"
             return ngx.redirect("/", 307)
         end
         return ngx.exit(502)
     } }
-    location = /__cfm_verify { cfm_flow solved 2095; access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2095.con[f]; }
+    location = /__cfm_verify { cfm_flow solved 2095; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-2095.con[f]; }
     location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass http://127.0.0.1:2095; proxy_redirect off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
     location / { proxy_pass http://127.0.0.1:2095; proxy_redirect off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
 }
@@ -396,7 +370,7 @@ server {
     error_page 497 = @cfm_plain_http_panel_https;
 
     location @cfm_plain_http_panel_https {
-        cfm_flow off; access_by_lua_block { return; }
+        cfm_flow off;
         default_type text/html;
         add_header Cache-Control "no-store" always;
         add_header Refresh "3; url=https://$host:2222$request_uri" always;
@@ -441,22 +415,18 @@ server {
     set $cfm_lua_ms "-";
     set $cfm_upstream "cfm_panel_2222";
     cfm_flow panel 2222 $cfm_panel_mode;
-    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
 
-    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
-    location = /__cfm_challenge { cfm_flow solved 2222; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { cfm_flow solved 2222; error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
     # The challenge's page did not come. Where the daemon does not even take the connection (a visitor cannot bring that about), browsers reach the panel's login
-    # for 30 s: cfm_panel.lua reads the mark. This one goes back to the front door for it.
-    location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {
+    # for 30 s (cfm-edge keeps that). This one goes back to the front door for it.
+    location @cfm_panel_no_challenge { cfm_flow off; content_by_lua_block {
         if (ngx.var.upstream_connect_time or "-"):match("^[%s,:-]*$") then
-            local sh = ngx.shared.cfm_decisions
-            if sh then sh:set("panel_challenge_gone", 1, 30) end
             pcall(function() require("cfm_ask").panel_gone() end)
             ngx.header["Cache-Control"] = "no-store"
             return ngx.redirect("/", 307)
         end
         return ngx.exit(502)
     } }
-    location = /__cfm_verify { cfm_flow solved 2222; access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_verify { cfm_flow solved 2222; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header X-CFM-TLS $cfm_tls_stamp; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
     location / { proxy_pass https://127.0.0.1:2222; proxy_redirect off; proxy_ssl_session_reuse off; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
 }

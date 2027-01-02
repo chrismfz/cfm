@@ -43,7 +43,7 @@ the account had never been used from:
 3. Within 7 minutes a PHP mass mailer was uploaded through
    `POST /cpsessN/execute/Fileman/upload_files`.
 
-Another product found the files afterwards. CFM saw nothing: `cfm_panel.lua`
+Another product found the files afterwards. CFM saw nothing: the edge
 reads no bodies on the panel ports, and an owner's session is not an attack.
 The account had logged in to cPanel on 9 days in the year before.
 

@@ -82,22 +82,24 @@ Nobody is to be kept out of cPanel because of CFM (operator decision 2027-01-01;
   (`panel-front-door`), which also watches what real visitors get. Whether it may switch the panel DNAT off by itself is decided after two weeks of that.
 
 **Who solved the challenge and has no good cookie** (the edge has an old secret of the daemon's, or the daemon has none) goes to the login too, for 10 minutes: cfm-edge remembers that this browser (address, port, host and User-Agent) solved this port's one
-(`cfm_flow solved <port>;` in the listeners, `cfm_panel_solved_v1`), and `cfm_panel.lua` asks it. The edge's error log says `came back without a good cookie`; `cfm edge check` (`native-panel`) warns when it is every one of them. A browser that keeps no cookie at all never solves a challenge, and has no use for cPanel's login, which keeps its session in one.
+(`cfm_flow solved <port>;` in the listeners). The edge's error log says `came back without a good cookie`; `cfm edge check` (`native-panel`) warns when it is every one of them. A browser that keeps no cookie at all never solves a challenge, and has no use for cPanel's login, which keeps its session in one.
 
 **Inside a session no WAF rule runs** (`/cpsess<digits>/…`; same decision): cpsrvd lets nobody in there who is not logged in (checked on 2083, 2087 and 2096 with no cookie and with a made-up one: its login page each time; the address has to be a session's as it was sent, too, and have no dot segments), and SQL in phpMyAdmin's
 addresses or PHP in the file editor is what people do there. A fingerprint's `deny` still holds.
 
-## Who decides: `cfm_panel.lua`, or cfm-edge
+## Who decides: cfm-edge
 
-`cfm_panel.lua` decides what becomes of a request on these ports. Since 2027-01-02 cfm-edge says at the end of each one whether it would have done the same (its `NATIVE-PANEL.md`, P2), and `cfm edge check` (`native-panel`) warns of any difference.
-Later a port can be handed over, and then no Lua runs for it. cPanel's address is in the listener itself (`proxy_pass https://127.0.0.1:2083;`), not in a variable that the Lua sets, and a step of cfm-edge's that fails or lacks something lets the
-request through to cPanel's own login. A `cfm_panel.lua` that does not load still answers 500 wherever it decides:
+What becomes of a request on these ports is cfm-edge's to say (`cfm_flow panel <port>` in the listeners; its `NATIVE-PANEL.md`). No Lua runs for it: CFM's `cfm_panel.lua` decided until 2027-01-02 (`edge-native/0028-panel-ports`). cPanel's address is in the listener itself
+(`proxy_pass https://127.0.0.1:2083;`), and a step that fails or lacks something lets the request through to cPanel's own login. `cfm edge check` (`native-panel`) says what it did, and warns when something was missing. `PANEL_WAF_MODE` and its two siblings set what it does.
+
+**If cfm-edge itself is in the way**, take a port out of it. Whoever comes there then goes straight to cPanel, without the WAF, a ban or the challenge, and `cfm edge check` warns for as long:
 
 ```bash
-f=/etc/cfm-edge/cfm-panel.conf; touch $f; sed -i '/^[[:space:]]*12087[[:space:]]/d' $f; echo '12087 on;' >> $f; cfm-edge -t && systemctl reload cfm-edge
+f=/etc/cfm-edge/cfm-panel.conf; touch $f; sed -i '/^[[:space:]]*12087[[:space:]]/d' $f; echo '12087 off;' >> $f; cfm-edge -t && systemctl reload cfm-edge
 ```
 
-(The listener's port, not cPanel's, and once: a port that is there twice fails `-t`, and the edge would not start with it. If `-t` fails, take the line out. Any other word than `on`, `off` or `compare` leaves it to the Lua, with a line in the edge's error log.) Without the line, after a reload, it is the Lua again. No node has one yet. `PANEL_WAF_MODE` and its two siblings count for either.
+(The listener's port, not cPanel's, and once: a port that is there twice fails `-t`, and the edge would not start with it. If `-t` fails, take the line out.) Back: take the line out, and reload. The nodes have `12082 on;` and its five siblings there from the day cfm-edge took over; that is what is so without them,
+and the file can go.
 
 ## Account transfers
 

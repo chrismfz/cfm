@@ -93,9 +93,9 @@
 -- SECURITY NOTES
 -- ──────────────────────────────────────────────────────────────────────
 --
--- This bypass tunnel does not invoke cfm_panel.lua's challenge logic.
+-- This bypass tunnel is not asked about by cfm-edge (cfm_flow off).
 -- That is intentional: these endpoints are already on the panel-API
--- bypass list (see is_panel_api_or_sso() in cfm_panel.lua) because they
+-- bypass list (cfm-edge's panel.rs, Path::Own) because they
 -- carry binary / streaming protocols that the challenge layer cannot
 -- safely wrap. Authentication is enforced by cpsrvd itself via session
 -- IDs in the URL (e.g. /cpsess<digits>/...) or via the WHM access-hash

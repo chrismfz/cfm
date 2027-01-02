@@ -98,7 +98,7 @@ locations (`TestVerifyLocations_*`).
 - **Kill switches** (`[webdetector]`): `CHALLENGE_V2_PASSIVE=0` (the edge then
   behaves as plain `challenge`), `CHALLENGE_V2_INPUT_RESCUE=0`.
 - Post-clearance conversion treats it as `challenge`; TTL is the challenge
-  TTL. The panel-port gate (`cfm_panel.lua`) enforces block only, so a
+  TTL. The panel-port gate (cfm-edge's `cfm_flow panel`) enforces block only, so a
   `challenge_v2` rule is observe-only on `:2083/:2087/:2096`.
 - **Version skew.** A CFM older than 2026-09-22 maps `challenge_v2` to
   `disabled`: setting it before upgrading **silently turns the rule off**. New
@@ -713,8 +713,8 @@ login the save got a `challenge_v2` 303, which an XHR cannot solve.
    draft let a comment steer it (`<?php //->\nsystem($_GET[c]);` scored 4).
    The reason tag names only a call that scored (severity test 67b).
 2. *Edge parity.* The panel listeners (2083/2087/2096) always passed cPanel's
-   API / SSO / transfer endpoints through (`cfm_panel.lua` step 1,
-   `cfm_panel_hosts.is_panel_api_or_sso`, the single copy of that list). The
+   API / SSO / transfer endpoints through (`cfm_panel_hosts.is_panel_api_or_sso`, the single copy of that list then;
+   the ports' own is cfm-edge's since 2027-01-02, `modules/cfm_flow/src/panel.rs`). The
    proxy subdomain on 80/443 ran the full WAF and vhost challenge on the same
    request. `cfm.lua` Step 0d now passes them to origin under three gates:
    - **host:** `cpanel.` / `whm.` / `webmail.` (not `mail.` / `webdisk.`) on
@@ -748,9 +748,7 @@ login the save got a `challenge_v2` 303, which an XHR cannot solve.
    traffic does not score its user as a scanner; the node gate matters there
    too, or a spoofed Host would hide a flood from the engine. Parity: the Go
    test reads the lists out of `cfm_panel_hosts.lua`, and both sides run
-   `scripts/tests/fixtures/panel_session_api.txt`. `cfm_panel.lua` without the
-   module passes nothing (fail closed, ERR at most once a minute); a worker
-   with an older copy re-loads the file at most once a minute.
+   `scripts/tests/fixtures/panel_session_api.txt`.
    Residual: a domain whose own vhost has a wildcard `*.example.com` alias
    ahead of the proxy vhost sends `cpanel.example.com` to its docroot.
 
@@ -1764,7 +1762,7 @@ kind of evidence), for 417 and 415 alike:
   6 h ban.
 
 **Panel ports.** Block tier is enforced on `:2083/:2087/:2096` too
-(`cfm_panel.lua`). cPanel File Manager saves and uploads pass without the WAF
+(cfm-edge's `cfm_flow panel`). cPanel File Manager saves and uploads pass without the WAF
 (`is_panel_api_or_sso`; on `cpanel.X:443`, Step 0d). Roundcube is not on that
 list, so an email over 2 KB that quotes PHP, or an attachment with PHP past
 402's head, gets a 403. The 7-day read saw no hit on a webmail host; watch for
@@ -2340,7 +2338,7 @@ clearance it is `logonly`.
   a body, on three nodes from 2026-12-21 to 28.
 - **On the panel ports it only logs** (2083, 2087, 2096 and their kin; operator, 2026-12-29).
   They challenge a browser that opens the panel (`/`, `/login`, `/cpanel`, `/whm`, `/webmail`),
-  whatever the WAF says, and of the WAF they enforce blocks alone (`cfm_panel.lua` 2e). cPanel's
+  whatever the WAF says, and of the WAF they enforce blocks alone. cPanel's
   API, SSO and transfers pass before the WAF is asked (`is_panel_api_or_sso`), so 614
   is about the rest. Such a request goes on, and the edge's error log has it as
   `[cfm_panel_waf] logonly=would_challenge_v2 … rule_id=614`. A block there only once those

@@ -2591,7 +2591,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 				// record the v2 intent per (ip, host) for the verify gate —
 				// the rung is a verify-time distinction (arm-surfaces slice
 				// B). Old and new edges both work unchanged. WEB scope only:
-				// the panel-port decision probe (cfm_panel.lua,
+				// the panel-port decision probe (cfm_flow panel,
 				// scope=panel:<port>) is observe-only for challenge tiers,
 				// and a mark from a probe would leak v2 teeth into the
 				// panel human-entry verify — the doctrine keeps v2 arms
@@ -2960,8 +2960,8 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 	// below: cfm.lua serves that challenge on every web host the IP visits, so
 	// a per-(ip,host) mark let the client solve it at v1 on a sibling vhost
 	// (challenge_v2.go, "ChallengeV2 rung marks"). The gate reads it for web-
-	// scope verifies only. Only the web edge pushes /nginx/ip (cfm_panel.lua
-	// never does). The push's host is not needed for the mark.
+	// scope verifies only. Only the web edge pushes /nginx/ip (the panel
+	// ports never do). The push's host is not needed for the mark.
 	// challenge_click is the same with the button's click asked of the solve
 	// (markChallengeClickIP).
 	// The OnTrigger hook below still receives the verbatim tier so

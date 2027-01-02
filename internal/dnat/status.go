@@ -52,13 +52,13 @@ type panelChallengeStatus struct {
 	MismatchCause string
 }
 
-func buildPanelChallengeStatus(requestedMode, renderedMode string, luaLoaded bool) panelChallengeStatus {
+func buildPanelChallengeStatus(requestedMode, renderedMode string, guarded bool) panelChallengeStatus {
 	s := panelChallengeStatus{
 		RequestedMode: requestedMode,
 		RenderedMode:  renderedMode,
 		EffectiveMode: renderedMode,
 	}
-	if !luaLoaded {
+	if !guarded {
 		s.EffectiveMode = "off"
 	}
 	s.Enforced = s.EffectiveMode == s.RequestedMode

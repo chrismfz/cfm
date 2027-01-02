@@ -106,7 +106,6 @@ func TestCollectSummaryUnreadableBypassIsUnknown(t *testing.T) {
 // (the report printed instead). Both are refused now, before anything runs.
 func TestFlagsBeforeTheSubcommandAreRefused(t *testing.T) {
 	isolateSummaryFiles(t)
-	stubNoExternalTools(t)
 	b := &redirectBackend{}
 	for _, args := range [][]string{
 		{"cpanel", "--priority", "-99", "on"},
@@ -176,7 +175,6 @@ func TestCollectSummaryUnparsedChainIsFromConfig(t *testing.T) {
 
 func TestStrayWordsAndDeprecatedChallenge(t *testing.T) {
 	isolateSummaryFiles(t)
-	stubNoExternalTools(t)
 	b := &redirectBackend{}
 	for args, want := range map[string]string{
 		"on extra":              `dnat on: unexpected argument "extra"`,

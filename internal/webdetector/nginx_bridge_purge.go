@@ -148,7 +148,7 @@ func (b *NginxBridge) purgeShared(ip string) ([]unblock.WAFFinding, error) {
 	// Map non-zero per-plane counts to findings. The plane names mirror the
 	// shared-dict key namespaces in configs/lua/cfm_purge.lua.
 	findings := make([]unblock.WAFFinding, 0, len(pr.Deleted))
-	for _, plane := range []string{"decision_cache", "ok_touch", "wafpush", "panel"} {
+	for _, plane := range []string{"decision_cache", "ok_touch", "wafpush"} {
 		if n := pr.Deleted[plane]; n > 0 {
 			detail := fmt.Sprintf("%d key", n)
 			if n != 1 {

@@ -187,7 +187,7 @@ All additive JSON fields; absent = current behaviour. Each ships with
 
 | Addition | Why | Notes |
 |---|---|---|
-| `match.country_not_in []string` — **landed** | "is not" toggle; single-rule geo-fence | Empty country (`""`) does **not** match `not_in`: it is the edge's fail-open sentinel (geo down, cache miss, `cfm_panel.lua`), so the fence fails open instead of 403-ing everyone during a geo hiccup. Mutually exclusive with `country_in`. |
+| `match.country_not_in []string` — **landed** | "is not" toggle; single-rule geo-fence | Empty country (`""`) does **not** match `not_in`: it is the edge's fail-open sentinel (geo down, cache miss, the panel ports), so the fence fails open instead of 403-ing everyone during a geo hiccup. Mutually exclusive with `country_in`. |
 | `match.ip_any []string` (IPv4/IPv6 CIDR) — **landed** | allow office/monitor IPs; block a range as a rule instead of an nft ban | `net/netip` prefixes, masked + canonical, cap 20; v4-mapped v6 unmapped; no/invalid client IP never matches. |
 | `match.asn_in []uint` | block/throttle a hosting ASN per vhost | Cache-only lookup via `b.enr.LookupCachedOrAsync(ip)` on the hot path, same pattern as the good-bot check; a miss = no match (fail-open) and an async fill. |
 | `match.verified_bot bool` — **landed** | the good-bot allow in recipes must not be UA-glob based (F7) | Reuses `b.goodBot.verified(ip, ptrFn, now)` (cache-only on the hot path, consulted only while an enabled rule uses the field); the simulate API resolves inline via `verifiedSync` and honours a caller override. |

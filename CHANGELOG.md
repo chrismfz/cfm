@@ -20,6 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **On cPanel's ports no Lua is in the way of a request any more**: what becomes of it is cfm-edge's to say, as on all nodes since 2027-01-02. What used to answer 500 for all of cPanel, a Lua file that does not load, is gone; whatever fails leads to cPanel's own login. To take a port out of the
+  edge's way in an emergency: `12087 off;` in `/etc/cfm-edge/cfm-panel.conf` and a reload (`docs/panel-dnat.md`). `cfm dnat cpanel status` says who decides at which port instead of looking at the Lua file, and `cfm edge check` (`native-panel`) warns for as long as a port is `off`.
+  The account transfers still go by the Lua. What the nodes have in `cfm-panel.conf` may stay or go.
+
 ### Fixed
 - **`cfm edge check` can read cfm-edge's status again**: on a node with nothing in `[waf]` every check that asks the edge (`native-*`, `waf-settings`) said `UNKNOWN`. The edge writes an empty list as `{}`, which the daemon did not take.
   Sites, WAF and challenge were not touched by it.

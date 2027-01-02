@@ -17,8 +17,9 @@ func TestPanelListenerTemplate_DoesNotUseLegacyLuaPaths(t *testing.T) {
 			t.Fatalf("template contains legacy Lua path %q", legacy)
 		}
 	}
-	if !strings.Contains(s, "access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;") {
-		t.Fatalf("template missing shared panel guard path")
+	// cfm-edge decides; of CFM's Lua there are the way back from a challenge that did not come, and the transfers'
+	if strings.Contains(s, "access_by_lua") || strings.Contains(s, "cfm_panel.lua") {
+		t.Fatalf("template has Lua in the way of a request")
 	}
 	// the certificates are cfm-edge's own (cfm_certs_shadow, http level)
 	if strings.Contains(s, "ssl_certificate_by_lua") || strings.Contains(s, "sslcollector") {

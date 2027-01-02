@@ -201,7 +201,7 @@ func TestDetectActivePanelListenerService_NoActiveUsesUniqueEnabledIntent(t *tes
 func TestDetectActivePanelListenerService_NoActiveDoesNotGuessFromConfig(t *testing.T) {
 	tmp := t.TempDir()
 	edgePath := filepath.Join(tmp, "etc/cfm-edge/cfm-panel-listeners.conf")
-	writePanelListenerTestConfig(t, edgePath, `server { access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`)
+	writePanelListenerTestConfig(t, edgePath, `server { cfm_flow panel 2083 $cfm_panel_mode; }`)
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{}, true, "", []string{edgePath})
 
 	if got := detectActivePanelListenerService(); got != "" {

@@ -243,7 +243,7 @@ func TestFrontDoorTurn(t *testing.T) {
 }
 
 // The edge's config and its Lua know the question again by its words, which stand here.
-func TestPanelFrontDoorUA_ConfigAndLua(t *testing.T) {
+func TestPanelFrontDoorUA_Config(t *testing.T) {
 	conf, err := os.ReadFile("../../configs/cfm-edge.conf")
 	if err != nil {
 		t.Fatal(err)
@@ -268,14 +268,6 @@ func TestPanelFrontDoorUA_ConfigAndLua(t *testing.T) {
 		if re.MatchString(line) != want {
 			t.Errorf("%s: left out of the logs %v, want %v", line, !want, want)
 		}
-	}
-	lua, err := os.ReadFile("../../configs/lua/cfm_panel.lua")
-	if err != nil {
-		t.Fatal(err)
-	}
-	name, _, _ := strings.Cut(firewall.PanelFrontDoorUA, "/")
-	if !strings.Contains(string(lua), `ua:find("`+name+`/", 1, true)`) {
-		t.Error("cfm_panel.lua does not know " + name)
 	}
 }
 

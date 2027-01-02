@@ -100,7 +100,7 @@ get the reason format right.
   bans. `DRY_RUN = 1` in `[waf_security]` alerts without banning.
 - The edge action is per rule (its `mode`, or a per-vhost
   exclude), independent of arming. Block tier is also what the panel-port
-  gate (`cfm_panel.lua`, `:2083/:2087/:2096`) enforces, for rules that run
+  gate (cfm-edge's `cfm_flow panel`, `:2083/:2087/:2096`) enforces, for rules that run
   there (the panel gate reads no body and passes no raw path).
 
 ### 1.5 Large and chunked bodies
@@ -588,7 +588,7 @@ becomes of a hit in its `judge.rs`, and how a body reaches the engine in
   edge nodes over 2026-12-01..04 held only the PoC GET, from scanners (most
   from 91.196.152.0/24, one UA, dozens of vhosts), never a Joomla client
   sending `public`. Block tier also denies it on the panel ports
-  (`cfm_panel.lua`), where cPanel's own paths never contain
+  (`cfm_flow panel`), where cPanel's own paths never contain
   `/api/index.php/`. Its ban is held per rule (`HoldAutoblock`, `RULE_10037 = 0`):
   the operator's decision was an edge deny, not a 6 h nft ban. Held, it runs
   in the late group, after every armed block rule.

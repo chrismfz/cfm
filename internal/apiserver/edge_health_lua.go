@@ -6,7 +6,7 @@ package apiserver
 //     same, and the DNAT failsafe takes the edge out of the way;
 //   - it stops later, on a visitor's request: cfm.lua lets that one pass to its site without WAF and challenge, and says so
 //     in the edge's error log alone. The probe does not hear of it: the node's own requests leave before. Where only its
-//     question to the WAF fails, the rest of it still runs (`waf_error`). cfm_panel.lua does the same on the panel ports.
+//     question to the WAF fails, the rest of it still runs (`waf_error`).
 
 import (
 	"context"
@@ -31,7 +31,7 @@ var (
 	edgeHealthLuaScan  = edgelog.ScanError
 
 	// Each up to where the client's own text can begin: its referrer and address are in these lines too.
-	edgeLuaPassedRe = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[error\] \d+#\d+: (?:\*\d+ )?\[lua\] (?:\S+ ){1,2}\[(cfm|cfm_panel)\] (request_failure|waf_error) `)
+	edgeLuaPassedRe = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[error\] \d+#\d+: (?:\*\d+ )?\[lua\] (?:\S+ ){1,2}\[cfm\] (request_failure|waf_error) `)
 	edgeLuaDeadRe   = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[error\] \d+#\d+: (?:\*\d+ )?(?:lua entry thread aborted: |failed to (?:load external Lua file|run access_by_lua))`)
 	// where in the Lua, of cfm.lua's own line: "cfm.lua:123: attempt to index ..."
 	edgeLuaWhereRe = regexp.MustCompile(` (?:stack|err)=(?:\S*/)?(cfm[a-z_]*\.lua:\d+)`)
@@ -68,15 +68,13 @@ func edgeLuaFinding(ctx context.Context, engine string, now time.Time, sev *seve
 	status, own, askErr := edgeHealthLuaProbe(ctx, httpPort)
 	ev := map[string]any{"probe_status": status}
 
-	passed, noWAF, panel, dead, last, where := 0, 0, 0, 0, time.Time{}, ""
+	passed, noWAF, dead, last, where := 0, 0, 0, time.Time{}, ""
 	_, scanned, logErr := edgeHealthLuaScan(ctx, []string{"request_failure", "waf_error", "lua entry thread aborted", "failed to load external lua file", "failed to run access_by_lua"}, "", edgeHealthLuaTail, func(line string) {
 		m, n := edgeLuaPassedRe.FindStringSubmatch(line), &passed
 		switch {
 		case m == nil:
 			m, n = edgeLuaDeadRe.FindStringSubmatch(line), &dead
-		case m[2] == "cfm_panel":
-			n = &panel
-		case m[3] == "waf_error":
+		case m[2] == "waf_error":
 			n = &noWAF
 		}
 		if m == nil {
@@ -92,7 +90,7 @@ func edgeLuaFinding(ctx context.Context, engine string, now time.Time, sev *seve
 			where = w[1]
 		}
 	})
-	ev["passed_hour"], ev["no_waf_hour"], ev["panel_hour"], ev["failed_hour"], ev["log_lines"] = passed, noWAF, panel, dead, scanned
+	ev["passed_hour"], ev["no_waf_hour"], ev["failed_hour"], ev["log_lines"] = passed, noWAF, dead, scanned
 	span := "in the last hour (or since the log's rotation)"
 	if scanned >= edgeHealthLuaTail {
 		span = fmt.Sprintf("in the last %d lines of the log", scanned)
@@ -117,8 +115,6 @@ func edgeLuaFinding(ctx context.Context, engine string, now time.Time, sev *seve
 		return sev.add(check, "critical", fmt.Sprintf("cfm.lua failed on %d requests %s%s: they went to their sites without WAF and challenge", passed, span, in), ev, next)
 	case noWAF > 0:
 		return sev.add(check, "critical", fmt.Sprintf("the WAF failed on %d requests %s%s: they went on without it", noWAF, span, in), ev, next)
-	case panel > 0:
-		return sev.add(check, "warn", fmt.Sprintf("cfm_panel.lua failed on %d requests %s%s: they went to cPanel unchecked", panel, span, in), ev, next)
 	case dead > 0:
 		return sev.add(check, "warn", fmt.Sprintf("Lua of the edge stopped %d times %s; each was an error for its visitor, or an answer without that part", dead, span), ev, next)
 	case askErr != nil || logErr != nil:

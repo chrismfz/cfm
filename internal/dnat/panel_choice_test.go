@@ -104,7 +104,6 @@ func TestPersistPanelModeRoundTrip(t *testing.T) {
 // A typo'd --mode is refused before anything runs; it used to go on at -101.
 func TestPanelOnRefusesAnUnknownMode(t *testing.T) {
 	stubNoEdgeDetected(t)
-	stubNoExternalTools(t)
 	isolatePanelChoice(t, "fallback", "-99")
 	b := &redirectBackend{}
 	var rc int

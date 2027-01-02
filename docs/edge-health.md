@@ -606,7 +606,7 @@ file. `[webdetector] EDGE_CLIENT_DENY = enforce` (default): a match at the edge 
 cleared client (Step 2b) and for the rest (Step 3), logged `cfm_block_policy` as the daemon's is.
 With no match, or in doubt, the daemon is asked. `log` and `off` leave it to the daemon.
 
-**The panel ports** (`:2083`, `:2087`, `:2096`; `cfm_panel.lua`) do the same where they ask the
+**The panel ports** (`:2083`, `:2087`, `:2096`; `cfm_flow panel`) do the same where they ask the
 daemon for a decision, the login pages, under `PANEL_DECISION_MODE = enforce`; in `logonly` the
 daemon's verdict is only recorded, and the edge refuses nobody. The API / SSO / transfer paths and a
 page of an open panel session are not asked about, here or there. The edge leaves `IGNORE_IPS` /
@@ -673,7 +673,7 @@ again with the edge; a request without the cookie is not counted.
 | `bad_sig` | refused: not signed by this node, or not written as CFM writes one |
 | `made` | new ones made |
 | `not_made`, `not_made_at` | asked for and not made, and the last time: the visitor keeps the old one, until its end |
-| `panel_ok`, `panel_made` | how many of `ok` and `made` were for a panel port |
+| `panel_ok`, `panel_made` | how many of `ok` and `made` were for a panel port (none any more: cfm-edge checks those itself, `native-panel`) |
 
 `warn`:
 - `available: false`: the running cfm-edge is older than 1.31.11-20261227.231205. The packages
@@ -867,19 +867,17 @@ What cfm-edge does not answer itself goes through `cfm.lua`. It can fail in two 
   `[cfm] request_failure`, with the line in the Lua. `critical` from the first one in the last hour.
 - Only its question to the WAF stops (`[cfm] waf_error`): that request goes on without the WAF, and the rest still runs for it. `critical` too.
 
-`warn`: `cfm_panel.lua` failed on a request, which went to cPanel unchecked (`[cfm_panel] request_failure`); another Lua of the edge stopped (`lua entry thread aborted`); `/__ssl_debug` is neither its own answer nor an error.
+`warn`: another Lua of the edge stopped (`lua entry thread aborted`); `/__ssl_debug` is neither its own answer nor an error.
 It reads the newest 50,000 lines of the log, and no further back than its last rotation.
 
-### AC. Who decides on cPanel's ports (`native-panel`)
+### AC. What becomes of a request to cPanel's ports (`native-panel`)
 
-`cfm_panel.lua` decides what becomes of a request there, and cfm-edge says at the end of each whether it would have done the same (`cfm_flow panel` in the panel listeners; cfm-edge's `NATIVE-PANEL.md`, P2). The summary counts the same ends by what ended them:
-a port may only be handed over (`12087 on;` in `/etc/cfm-edge/cfm-panel.conf`, and a reload of the edge) once each of them was seen on the node, with no difference. The daemon's own question, once a minute on every port, is counted apart (`own`).
+cfm-edge says it (`cfm_flow panel` in the panel listeners; its `NATIVE-PANEL.md`, and `edge-native/0028-panel-ports` here). The summary counts the requests since the edge's start by what ended them. The daemon's own question, once a minute on every port, is among them.
 
-- `warn`: one request in the last day would have ended otherwise, or cfm-edge put another question to the WAF (`differ`), or needed something that the Lua never asked (`short`): `native_differ` in the edge's error log names what differs (what nginx adds to the line is the request's own). Nobody is sent anywhere by it.
-- `warn`: more than 50 requests were not compared (`skipped`), more than were, and the last within ten minutes: its workers do not know what this node sets for its WAF. A worker's first request and the 15 s after a change of settings or of the token are always skipped.
-- `warn`: it failed in the last hour (`failed`): next to the Lua that changed nothing for anybody; where cfm-edge decides, the request went to cPanel without the WAF and the challenge.
+- `warn`: it failed in the last hour (`failed`): those requests went to cPanel without the WAF and the challenge. The edge's error log has `cfm-edge failed on a request`.
+- `warn`: a port is `off` in `/etc/cfm-edge/cfm-panel.conf`: whoever comes there goes straight to cPanel, for as long as the line is there.
 - `warn`: 5 different browsers or more solved the challenge and came back without a good cookie, and nobody had one since the first of them (`row`, counted to 8; `let_in` counts all such visits): the edge has an old secret of this daemon's, or the daemon has none. They were let in to cPanel's login. A cookie from before the secret changed is good at such an edge until it runs out, and holds the warning back as long.
-- Where cfm-edge decides itself: it left a check out for more than 20 requests, the last within ten minutes, for a list, a switch or the WAF's settings was not there (`lacked`); or it had no connection
+- `warn`: it left a check out for more than 20 requests, the last within ten minutes, for a list, a switch or the WAF's settings was not there (`lacked`); or it had no connection
   left to ask this daemon (`unasked`; a browser meets the challenge all the same).
 
 ### AD. What this node sets for its WAF (`waf-settings`)

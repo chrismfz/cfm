@@ -1,6 +1,6 @@
 -- /var/lib/cfm/lua/cfm_waf.lua (CFM-managed canonical location)
 --
--- The WAF as cfm.lua and cfm_panel.lua ask it: check(ctx) has cfm-edge's verdict on a request
+-- The WAF as cfm.lua asks it: check(ctx) has cfm-edge's verdict on a request
 -- (cfm_waf_native_request.lua), and the rest is what is done around one: a node's own settings, the
 -- lines in the log, which hits are pushed to the daemon, what a test address is told.
 --

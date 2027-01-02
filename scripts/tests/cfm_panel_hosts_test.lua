@@ -1,12 +1,11 @@
 -- Tests for cfm_panel_hosts.lua: the proxy-host set and the shared
--- is_panel_api_or_sso matcher that both edges use (cfm_panel.lua step 1 on the
--- panel listeners, cfm.lua Step 0d for cpanel./whm./webmail. on 80/443).
+-- is_panel_api_or_sso matcher (cfm.lua Step 0d for cpanel./whm./webmail. on 80/443;
+-- the panel listeners' own is cfm-edge's, modules/cfm_flow/src/panel.rs).
 --
 -- Also pins:
 --   * proxy_hosts_reach_panel: only an explicit `proxysubdomains=1` AND
 --     `proxysubdomainsoverride=0` in cpanel.config arm the web-edge
 --     passthrough (fail closed otherwise);
---   * cfm_panel.lua keeps NO inline copy of the matcher (CLAUDE.md §5);
 --   * cfm.lua Step 0d runs after Steps 0b/0c (UA emergency, fingerprint deny)
 --     and before the WAF, and requires all three gates.
 
@@ -160,17 +159,6 @@ do
   for _, k in ipairs(ph.SESSION_KINDS) do
     local u = "/cpsess1/" .. k .. "/x"
     check(ph.is_session_api(u) and ph.is_panel_api_or_sso(u), "session kind is on the ports' list: " .. k)
-  end
-end
-
--- ── cfm_panel.lua uses the module, with no inline copy ───────────────────────
-do
-  local src = read("configs/lua/cfm_panel.lua")
-  check(src:find("is_panel_api_or_sso = panel_hosts_mod.is_panel_api_or_sso", 1, true) ~= nil,
-        "cfm_panel.lua takes the matcher from cfm_panel_hosts")
-  for _, marker in ipairs({ '"/cgi/live_tail_log"', '"/xfercpsess"', '"/openid_connect/"', "json%-api/" }) do
-    check(src:find(marker, 1, true) == nil,
-          "cfm_panel.lua carries no inline copy of the api/sso list (" .. marker .. ")")
   end
 end
 

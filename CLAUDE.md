@@ -343,7 +343,7 @@ internal/           # all daemon logic, one package per concern:
   sslcollector/     #   cert discovery + unix-socket API for the edge proxy
   ... (~45 packages total; `ls internal/` for the full list)
 configs/            # REFERENCE configs (packaged to /usr/share/cfm/configs/)
-  lua/              #   in-path Lua: cfm_clearance, cfm_waf, cfm_panel, ...
+  lua/              #   in-path Lua: cfm, cfm_clearance, cfm_waf, ...
   cfm-edge.conf     #   the edge config (deployed to /etc/cfm-edge)
 plugins/cfm-plugin-cpanel/   # cPanel plugin (install/uninstall, templates, lib)
 packaging/          # debian/ + rpm/ build assets
@@ -785,7 +785,7 @@ family/rule arming table and the decision records:
   key, so it reaches configs that predate the rule), or hold the family
   (`heldAutoblockFamilies`). Arming a newly block-promoted family is a
   deliberate opt-in after its own burn-in. Block tier is also what the
-  panel-port gate (`cfm_panel.lua`) enforces, so a block promotion arms the
+  panel-port gate (cfm-edge's `cfm_flow panel`) enforces, so a block promotion arms the
   rule on `:2083/:2087/:2096` too — check the `waf_rule_detail` panel section
   for that rule in the same review.
 - **A held block family or rule shadows armed ones** (the first block hit owns
@@ -945,7 +945,7 @@ adverse decision. The ONE fingerprint enforcement path is the
 **operator-armed** per-fingerprint policy: cfm-web `fingerprint_policies` →
 agent pull → `fppolicy.go` → the edge tables (`edge_tables.go`, cfm-edge) → `cfm.lua` Step 0c (`deny`
 403s pre-clearance; challenge tiers are a floor for uncleared clients); the
-panel ports enforce an armed `deny` too (`cfm_panel.lua` step 2f,
+panel ports enforce an armed `deny` too (cfm-edge's `cfm_flow panel`,
 `PANEL_FP_POLICY_MODE`, default enforce) while challenge-tier fingerprints
 stay observe-only there (the panel serves no per-request challenge). The
 same feed carries **country / ASN / ip (address or CIDR) policy kinds**,
