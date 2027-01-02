@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2027.01.02
+
 ### Added
 - **Requests with a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.6): whether the body is read, all that the WAF is asked, what an upload is handed to
   ClamAV as, and the hits of the WAF on them. `edge_health` `native-flow` counts them (`body_same`, `body_differ`) and warns of any that differs. Nothing changes for a visitor. Afterwards a site, or all, can have forms, logins and uploads done by cfm-edge with
