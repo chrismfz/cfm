@@ -433,6 +433,7 @@ local function panel_waf_probe(ip, host, uri, args, method, ua, scope, enforce)
             -- a client that sends one to a panel port adds to its own counter.
             shdict = ngx.shared.cfm_decisions,
             self_origin = false,
+            panel_port = true,
         })
     end)
     if too_many_block and not (okc and hit and tostring(action) == "block") then

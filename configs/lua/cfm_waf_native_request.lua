@@ -261,7 +261,8 @@ function _M.decide(ctx, line)
   if not started then start() end
   if not on then return nil, why end
   if untold(ctx) then line = nil end
-  how.flags = host_flags(ctx.host) + (ctx.critical_only == true and 1 or 0)
+  -- (what comes to a panel's own port is the panel's, whatever name it is asked by)
+  how.flags = (ctx.panel_port and 0 or host_flags(ctx.host)) + (ctx.critical_only == true and 1 or 0)
   how.skip, how.skips = skip_ids(ctx.skip_rule_ids)
   give(how.line, line)
   count_as = type(ctx.ip) == "string" and ctx.ip ~= "" and (client_key and client_key(ctx.ip) or ctx.ip) or nil

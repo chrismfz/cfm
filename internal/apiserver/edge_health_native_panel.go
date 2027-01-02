@@ -80,12 +80,16 @@ func nativePanelFinding(ctx context.Context, engine string, now time.Time, sev *
 	day, hour := now.Unix()-86400, now.Unix()-3600
 	switch {
 	case p.Failed > 0 && p.FailedAt > hour:
-		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests to cPanel's ports, which went to cPanel without the WAF or the challenge; ", p.Failed)+line, ev,
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests to cPanel's ports: where it decides they went to cPanel without the WAF or the challenge, where it is compared nobody was sent anywhere by it; ", p.Failed)+line, ev,
 			"\"cfm-edge failed on a request\" in the edge's error log; take the port out of /etc/cfm-edge/cfm-panel.conf and reload the edge: cfm_panel.lua decides again")
 	// they are few a day, and one is one too many
 	case p.Differ+p.Short > 0 && max(p.DifferAt, p.ShortAt) > day:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm_panel.lua with %d requests to cPanel's ports; ", p.Differ+p.Short)+line, ev,
 			"\"native_differ\" in the edge's error log names what differs; turn no port on in /etc/cfm-edge/cfm-panel.conf. Nobody is sent anywhere by it")
+	// a worker's first requests and the seconds after a change of settings are always among them
+	case p.Skipped > 50 && p.SkippedAt > now.Unix()-600 && p.Skipped > same-p.Same["own"]:
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge could not compare %d requests to cPanel's ports, more than it did compare: it does not know what this node sets for its WAF; ", p.Skipped)+line, ev,
+			"\"kind=waf_request_native\" and \"cfm_waf_config\" in the edge's error log; turn no port on in /etc/cfm-edge/cfm-panel.conf: it would have no WAF")
 	case p.Lacked > 20 && p.LackedAt > now.Unix()-600:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge left out a check for %d requests to cPanel's ports, for it does not have what it needs; ", p.Lacked)+line, ev,
 			"cfm edge tables; /var/lib/cfm/edge-node.policy; \"kind=waf_request_native\" in the edge's error log: a worker that had no request of a site yet does not know the WAF's settings")

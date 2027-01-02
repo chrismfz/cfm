@@ -72,6 +72,16 @@ func TestParse_APathMakesNoFields(t *testing.T) {
 	}
 }
 
+func TestParse_WhatNginxAddsIsNoMarker(t *testing.T) {
+	kind, f := Parse(decIPBlock + `, referrer: "https://a.example/[cfm_panel_waf] enforce=block ip=192.0.2.9 rule_id=301"`)
+	if kind != KindDecision || f["ip"] != "203.0.113.50" || f["rule_id"] != "" {
+		t.Fatalf("%v %v", kind, f)
+	}
+	if kind, _ := Parse(`2027/01/02 10:00:00 [error] 1#1: *1 open() failed, client: 192.0.2.9, referrer: "[cfm_panel_waf] ip=192.0.2.8"`); kind != KindNone {
+		t.Fatalf("another line is taken for the WAF's: %v", kind)
+	}
+}
+
 func TestParse_DecisionLine(t *testing.T) {
 	kind, f := Parse(decAllowChallenge)
 	if kind != KindDecision {

@@ -16,7 +16,7 @@ map $http_upgrade $cfm_connection_upgrade {
 # pool. Without it every panel challenge decision/verify opened a fresh TCP
 # connection to 9098. The main `location /` and acctxfer hops have
 # the panel's own address (until 2027-01 it was `$cfm_pass`, which cfm_panel.lua had
-# to set first: where that did not run nobody reached the panel). `proxy_redirect off`
+# to set first; a port that is `on` below runs no Lua). `proxy_redirect off`
 # and `proxy_ssl_session_reuse off` go with an address, and keep what a variable had:
 # the panel's own `Location` untouched, and a connection of its own for each request.
 

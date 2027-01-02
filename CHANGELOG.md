@@ -27,12 +27,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   cfm-edge hears from the Lua what `CFM_POST_RESUME_ENABLE`, `_MAX_LEN` and `_TTL_SEC` say (an hour at the most), and `edge_health` warns of a challenged form that is lost, of one that came back and passed unread, and of a request that passed
   without this daemon's word.
 
-- **Every request to cPanel's ports is compared with what cfm-edge would do with it** (needs the cfm-edge released with this version; its `NATIVE-PANEL.md`, P2). `cfm_panel.lua` goes on deciding, and nothing changes for a visitor. `cfm edge check` has a new line, `native-panel`:
+- **Requests to cPanel's ports are compared with what cfm-edge would do with them** (needs the cfm-edge released with this version; its `NATIVE-PANEL.md`, P2). `cfm_panel.lua` goes on deciding, and nothing changes for a visitor. `cfm edge check` has a new line, `native-panel`:
   how many requests would have ended the same, by what ended them (the challenge, a solved one, a refusal by the WAF, a policy or the daemon, cPanel's API), and a warning for any that would not. Later a port can be given to cfm-edge with a line in `/etc/cfm-edge/cfm-panel.conf`; none is now.
 
 ### Changed
-- **The panel listeners have cPanel's address in the configuration** (`proxy_pass https://127.0.0.1:2083;`), where `cfm_panel.lua` had to set it in a variable first: without that nobody reached cPanel. What cPanel gets and sends is the same.
-- A path in the lines `[cfm_panel_waf]`, `[cfm_panel_decision]` and `[cfm_panel_fppolicy]` has its blanks as `\x20` and ends after 512 characters, so `waf_fp_hunt` always reads the address and the rule that the edge wrote.
+- **The panel listeners have cPanel's address in the configuration** (`proxy_pass https://127.0.0.1:2083;`), where `cfm_panel.lua` had to set it in a variable first. What cPanel gets and sends is the same. (A `cfm_panel.lua` that does not load still keeps everybody out; that ends for a port that cfm-edge decides.)
+- A path in the lines `[cfm_panel_waf]`, `[cfm_panel_decision]` and `[cfm_panel_fppolicy]` has its blanks as `\x20` and ends after 512 characters, so that it makes no fields of its own for `waf_fp_hunt`, and the rule behind it is there. What nginx adds to such a line (the request, its Referer) is not taken for CFM's own any more.
+- On cPanel's ports the WAF does not go by the host's name any more (whether it is a `cpanel.`, `whm.`, `webmail.` or `webdisk.` one): what comes there is the panel's in any case.
 - **A crowd of one browser on one site is challenged by default (`CHALLENGE_CROWD_ARM`, on).** While 30+ addresses from 10+ networks use one exact browser on
   one site, a page or two each and almost none loading a file, page requests with that browser there are challenged; the site's other visitors are not.
   Challenge only, never a block. In its first 2 days on one server it challenged 214,426 client and site pairs; 2 were on a Greek or Cypriot home network, and both solved.

@@ -500,9 +500,9 @@ type Panel struct {
 	DifferAt   int64 `json:"differ_at"`
 	Short      int64 `json:"short"` // it would have asked something that cfm_panel.lua never learnt
 	ShortAt    int64 `json:"short_at"`
-	Skipped    int64 `json:"skipped"` // not compared: a worker that does not know the WAF's settings yet
+	Skipped    int64 `json:"skipped"` // not compared: a worker that does not know the WAF's settings yet, or the node's settings changed just now
 	SkippedAt  int64 `json:"skipped_at"`
-	Failed     int64 `json:"failed"` // a fault of its own: the request went to cPanel
+	Failed     int64 `json:"failed"` // a fault of its own: where it decides, the request went to cPanel
 	FailedAt   int64 `json:"failed_at"`
 	Lacked     int64 `json:"lacked"` // a list, a rule or a switch was not there, and its check was left out
 	LackedAt   int64 `json:"lacked_at"`

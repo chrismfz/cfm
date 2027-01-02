@@ -78,6 +78,8 @@ type Fields map[string]string
 // logonly line. The `ua` value (WAF lines) may contain spaces, so it is captured
 // as the remainder after "ua=".
 func Parse(line string) (Kind, Fields) {
+	// what nginx adds behind it (the request, its Referer) is the client's, and may hold a marker too
+	line, _, _ = strings.Cut(line, nginxSuffix)
 	var kind Kind
 	var start int
 	if i := strings.Index(line, markerWAF); i >= 0 {
@@ -88,11 +90,7 @@ func Parse(line string) (Kind, Fields) {
 		return KindNone, nil
 	}
 
-	seg := line[start:]
-	if c := strings.Index(seg, nginxSuffix); c >= 0 {
-		seg = seg[:c] // drop the nginx-appended request context
-	}
-	seg = strings.TrimSpace(seg)
+	seg := strings.TrimSpace(line[start:])
 
 	f := Fields{}
 	rest := seg

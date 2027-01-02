@@ -88,13 +88,13 @@ addresses or PHP in the file editor is what people do there. A fingerprint's `de
 
 `cfm_panel.lua` decides what becomes of a request on these ports. Since 2027-01-02 cfm-edge says at the end of each one whether it would have done the same (its `NATIVE-PANEL.md`, P2), and `cfm edge check` (`native-panel`) warns of any difference.
 Later a port can be handed over, and then no Lua runs for it. cPanel's address is in the listener itself (`proxy_pass https://127.0.0.1:2083;`), not in a variable that the Lua sets, and a step of cfm-edge's that fails or lacks something lets the
-request through to cPanel's own login:
+request through to cPanel's own login. A `cfm_panel.lua` that does not load still answers 500 wherever it decides:
 
 ```bash
-echo '12087 on;' >> /etc/cfm-edge/cfm-panel.conf && cfm-edge -t && systemctl reload cfm-edge
+f=/etc/cfm-edge/cfm-panel.conf; touch $f; sed -i '/^[[:space:]]*12087[[:space:]]/d' $f; echo '12087 on;' >> $f; cfm-edge -t && systemctl reload cfm-edge
 ```
 
-(The listener's port, not cPanel's.) Without the line, after a reload, it is the Lua again. No node has one yet. `PANEL_WAF_MODE` and its two siblings count for either.
+(The listener's port, not cPanel's, and once: a port that is there twice fails `-t`, and the edge would not start with it. If `-t` fails, take the line out. Any other word than `on`, `off` or `compare` leaves it to the Lua, with a line in the edge's error log.) Without the line, after a reload, it is the Lua again. No node has one yet. `PANEL_WAF_MODE` and its two siblings count for either.
 
 ## Account transfers
 

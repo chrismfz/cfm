@@ -36,6 +36,9 @@ func TestNativePanelFinding(t *testing.T) {
 		{name: "a failure yesterday", stats: is(`,"failed":3,"failed_at":1799900000`), sev: "ok", text: "15 requests"},
 		{name: "without the lists", stats: is(`,"lacked":21,"lacked_at":1799999900`), sev: "warn", text: "left out a check for 21 requests"},
 		{name: "without them at the start", stats: is(`,"lacked":21,"lacked_at":1799990000`), sev: "ok", text: "15 requests"},
+		{name: "nothing is compared", stats: is(`,"skipped":51,"skipped_at":1799999900`), sev: "warn", text: "could not compare 51 requests"},
+		{name: "a worker's first ones", stats: is(`,"skipped":50,"skipped_at":1799999900`), sev: "ok", text: "15 requests"},
+		{name: "not any more", stats: is(`,"skipped":500,"skipped_at":1799990000`), sev: "ok", text: "15 requests"},
 		{name: "no connection", stats: is(`,"unasked":4,"unasked_at":1799999000`), sev: "warn", text: "4 visitors of cPanel's front door"},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (st edgenative.Stats, err error) {
