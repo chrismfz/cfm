@@ -134,6 +134,16 @@ check(told[1] == "gone", "the page that did not come is told whoever decides")
 check(pa.panel_solved() == true, "and so is who solved a challenge asked for")
 solved = 0
 check(pa.panel_solved() == false, "who did not meets one")
+-- an older cfm-edge has not that one: it is told the rest all the same
+local lib = package.loaded["ffi"].C
+local had = rawget(lib, "cfm_panel_solved_v1")
+rawset(lib, "cfm_panel_solved_v1", nil)
+package.loaded["cfm_ask"] = nil
+local older = require "cfm_ask"
+told = {}
+older.panel_gone()
+check(older.panel_solved() == false and older.panel_solved() == false and told[1] == "gone", "an older cfm-edge remembers nobody, and is told the rest")
+rawset(lib, "cfm_panel_solved_v1", had)
 ngx.var.cfm_panel_mode = "compare"
 check(all() == "said 0 3 2 1 1; said 0 0 0 0 0; said 1 0 0 0 0; said 1 0 0 0 0; said 2 0 0 0 0; away 1; away 2; away 0; compare /t {} 1", "compared: " .. table.concat(told, "; "))
 

@@ -510,7 +510,7 @@ type Panel struct {
 	UnaskedAt  int64 `json:"unasked_at"`
 	LetIn      int64 `json:"let_in"` // solved the challenge, came back without a good cookie, and was let in, whoever decided
 	LetInAt    int64 `json:"let_in_at"`
-	Row        int64 `json:"row"` // so many browsers of those one after the other, with no good cookie in between
+	Row        int64 `json:"row"` // so many different browsers of those since a good cookie came last (counted to 8)
 }
 
 // Ask is how cfm-edge asks the daemon for its decisions (its NATIVE-FLOW.md, step 3), counted since the edge's start.

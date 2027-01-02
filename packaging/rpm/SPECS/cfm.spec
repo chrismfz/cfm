@@ -38,9 +38,9 @@ Requires(pre): shadow-utils
 # edge config needs, and the one after 17:45 UTC engine 24, which reads what a rule does on one site, the one after
 # 19:13 UTC cfm_middle, the one after 20:11 UTC cfm_origin, the one after 21:36 UTC cfm_node,
 # the one after 2027-01-01 12:23 UTC cfm_stats, and the one after 15:25 UTC that day $cfm_tls_stamp, which the edge config needs,
-# the one after 2027-01-02 00:20 UTC cfm_flow panel, and the one after 02:10 UTC that day cfm_flow solved, which the panel ports' listeners need. Only where
+# the one after 2027-01-02 00:20 UTC cfm_flow panel, and the one after 02:45 UTC that day cfm_flow solved, which the panel ports' listeners need. Only where
 # cfm-edge is installed; dnf then upgrades both together.
-Conflicts: cfm-edge < 1.31.11-20270102.021000
+Conflicts: cfm-edge < 1.31.11-20270102.024500
 # In one transaction cfm-edge goes first: %%post's config deploy looks at the
 # installed binary, and nothing runs it again after a refusal.
 OrderWithRequires: cfm-edge
