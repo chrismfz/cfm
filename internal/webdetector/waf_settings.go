@@ -174,17 +174,17 @@ func ReadWAFSettings(kv map[string]string) (own []WAFSetting, refused []WAFSetti
 	return own, refused
 }
 
-// WAFSectionMisnamed: a section that somebody means for `[waf]` and that nothing reads: [WAF], [waf:x], [waf.x].
-func WAFSectionMisnamed(name string) bool {
-	l := strings.ToLower(strings.TrimSpace(name))
-	return name != "waf" && (l == "waf" || strings.HasPrefix(l, "waf:") || strings.HasPrefix(l, "waf.") || strings.HasPrefix(l, "waf "))
+// wafSectionMisnamed: a section that somebody means for `[waf]` and that nothing reads: [WAF], [waf:x], [waf_2].
+func wafSectionMisnamed(name string) bool {
+	rest, is := strings.CutPrefix(strings.ToLower(strings.TrimSpace(name)), "waf")
+	return is && name != "waf" && !strings.HasPrefix(rest, "_security") && (rest == "" || rest[0] < 'a' || rest[0] > 'z')
 }
 
 // ReadWAFSection is ReadWAFSettings of a whole configuration, by section.
 func ReadWAFSection[KV ~map[string]string](sections map[string]KV) (own []WAFSetting, refused []WAFSettingRefused) {
 	own, refused = ReadWAFSettings(sections["waf"])
 	for name := range sections {
-		if WAFSectionMisnamed(name) {
+		if wafSectionMisnamed(name) {
 			refused = append(refused, WAFSettingRefused{"[" + name + "]", "nothing reads this section: its name is [waf]"})
 		}
 	}

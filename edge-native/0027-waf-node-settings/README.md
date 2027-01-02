@@ -15,13 +15,13 @@ A worker that had no request through the Lua yet knew no settings, and a request
 ## Where it lives now
 
 cfm-edge has the defaults (`modules/cfm_flow/src/settings.rs`, `modules/cfm_waf/src/judge.rs`), and a node's own come from `[waf]` in `detectors.conf`: the daemon reads them (`internal/webdetector/waf_settings.go`) and writes them into `edge-node.policy` (its `w`
-lines), and `modules/ngx_cfm/src/waf_settings.rs` goes by them. The Lua that is left asks it (`cfm_waf_settings_v1`) and puts what it acts on into `cfm_waf.lua`'s `CFG`, whose own values count only where the edge has no such file.
+lines), and `modules/ngx_cfm/src/waf_settings.rs` goes by them. The Lua that is left asks it (`cfm_waf_settings_v1`) and puts what it acts on into `cfm_waf.lua`'s `CFG`, whose own values count only where the edge does not say: no file yet, one of an older CFM's, or an older cfm-edge.
 
 No comparison on the nodes: on 2027-01-02 none of the eight had the file, so what they were told were the same numbers on every one. cfm-edge's `make test-rust` holds its own to those of `cfm_waf.lua`'s `CFG`.
 
 ## Behaviour kept and changed
 
-**Kept:** every setting but one, its name (in capitals; a rule by its number, `RULE_402`, in place of its name) and its default.
+**Kept:** every setting but one, and every default. The names are the same in capitals, but: a rule goes by its number (`RULE_402`), `enabled` is `WAF`, and the table `body_scan_budget` is five keys (`BODY_SCAN_BUDGET_JSON` …).
 
 **Changed:** it applies within seconds, without a reload of the edge. A value outside its bounds is refused with a warning, where the Lua cut it to the next one that fits. `max_scan_len` is gone: it was read only where the table of budgets was missing.
 A body type without a budget of its own keeps its default, where the Lua gave it the one of `other`.

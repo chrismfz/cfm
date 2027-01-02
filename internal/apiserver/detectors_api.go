@@ -329,9 +329,6 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 		if isCustomSection(sec.Name) {
 			validateCustomSectionRules(push, sec)
 		}
-		if webdetector.WAFSectionMisnamed(sec.Name) {
-			push(sec.Name, "nothing reads this section", "invalid_waf_section", "[waf], in small letters and alone")
-		}
 		isWAF := strings.TrimSpace(sec.Name) == "waf"
 		if isWAF {
 			_, refused := webdetector.ReadWAFSettings(sec.Keys)

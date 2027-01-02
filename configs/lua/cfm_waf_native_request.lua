@@ -82,7 +82,8 @@ local function symbol(name)
 end
 
 -- What the node sets for its WAF is cfm-edge's: it has the defaults, and the node's own from the daemon's file (its
--- waf_settings.rs). What the Lua still acts on is put into cfm_waf.lua's CFG when it is new. 0, or an older cfm-edge: as it ships.
+-- waf_settings.rs). What the Lua still acts on is put into cfm_waf.lua's CFG when it is new. 0, or an older cfm-edge: nothing changes here, and a worker that was
+-- never told otherwise goes by what it ships.
 local C_settings, set, settings_at
 local function settings()
   if not C_settings then return end

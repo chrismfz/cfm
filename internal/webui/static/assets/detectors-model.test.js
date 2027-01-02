@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isOn, keyChanges, countChanges, sectionId, parseSectionId, sectionState,
   headerCounts, matchesQuery, matchingKeys, splitDuration, joinDuration,
-  newSectionKeys
+  newSectionKeys, sectionTypes
 } from './detectors-model.js';
 
 const saved = () => ({
@@ -163,4 +163,12 @@ test('newSectionKeys: a detector that would block starts as a dry run, and [waf]
   assert.deepEqual(newSectionKeys('ssh_auth', { ENABLED: '1', BLOCK: '1h' }), { ENABLED: '1', BLOCK: '1h' });
   assert.deepEqual(newSectionKeys('waf', { ENABLED: '1' }), { ENABLED: '1' });
   assert.deepEqual(newSectionKeys('waf'), { ENABLED: '0' });
+});
+
+test('sectionTypes: the whole type comes before its first word', () => {
+  assert.deepEqual(sectionTypes('waf_security.leniency'), ['waf_security.leniency', 'waf_security', 'waf']);
+  assert.deepEqual(sectionTypes('custom:mine'), ['custom:mine', 'custom']);
+  assert.deepEqual(sectionTypes('ssh_2'), ['ssh_2', 'ssh']);
+  assert.deepEqual(sectionTypes('waf'), ['waf']);
+  assert.deepEqual(sectionTypes(''), []);
 });

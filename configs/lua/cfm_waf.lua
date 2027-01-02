@@ -518,9 +518,10 @@ function _M.cart_crawl_redirect(hits)
 end
 _M.query_without_field = util.query_without_field
 
--- What this node runs, for cfm_stats.lua: the Lua's settings, and each rule's mode as it ships. The modes that the node has
--- otherwise are in the status of cfm-edge (`waf_settings`) by their number, and in `cfm edge check`.
+-- For cfm_stats.lua: the settings that the Lua goes by, and each rule's mode as it ships. What the node has otherwise ([waf]) is in
+-- `cfm edge check` (waf-settings).
 function _M.get_config()
+  native_req.begin()
   local snap = {}
   for _, r in pairs(MODES) do snap[r.name] = r.mode end
   for k, v in pairs(CFG) do snap[k] = v end

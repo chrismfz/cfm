@@ -84,7 +84,8 @@ func EdgeNodePolicyFile(now time.Time) (seq uint64, written int64, behind bool, 
 	if written > 0 {
 		err = nil
 	}
-	if s := publishedEdgeNode.Load(); s != nil && now.Unix()-publishedEdgeNodeAt.Load() > edgeNodeSlow {
+	// (a clock that went back leaves a time ahead of now: that is long ago too)
+	if s, age := publishedEdgeNode.Load(), now.Unix()-publishedEdgeNodeAt.Load(); s != nil && (age > edgeNodeSlow || age < -60) {
 		behind = !bytes.Equal(rows, edgeNodeRows(*s))
 	}
 	return seq, written, behind, err

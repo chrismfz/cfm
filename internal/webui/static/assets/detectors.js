@@ -5,7 +5,7 @@ import { coverageBadge, coverageSummaryItems, unitStateText } from './detector-c
 import {
   enabledOn, countChanges, sectionId, parseSectionId, sectionState, headerCounts,
   matchesQuery, matchingKeys, splitDuration, joinDuration, DURATION_UNITS, compactDiff,
-  newSectionKeys,
+  newSectionKeys, sectionTypes,
 } from './detectors-model.js';
 
 // The Detectors page: a section list on the left, one section's form on the
@@ -191,7 +191,8 @@ function detectorMeta(sectionName){
 }
 
 function metaFor(sec){
-  return detectorMeta(sec?.name) || detectorMeta(detectorTypeFromSectionName(sec?.name));
+  for(const type of sectionTypes(sec?.name)){ const m = detectorMeta(type); if(m) return m; }
+  return null;
 }
 
 function findSection(list, name){
@@ -229,6 +230,12 @@ function uniqueCoreSectionName(base){
 }
 
 function addCoreFromTemplate(typeKey, template){
+  if(typeKey === 'waf' && findSection(state.draft.core, 'waf')){
+    // there is one, or nothing reads the other
+    selectView(sectionId('core', 'waf'));
+    setStatus('There is a [waf] section already: this is it.');
+    return;
+  }
   const name = uniqueCoreSectionName(typeKey);
   const keys = newSectionKeys(typeKey, template);
   state.draft.core = state.draft.core || [];
@@ -397,12 +404,6 @@ function isThresholdKey(k){
 
 function isPermanentBlock(v){
   return ['permanent', 'perm'].includes(String(v||'').trim().toLowerCase());
-}
-
-function detectorTypeFromSectionName(sectionName){
-  const name = String(sectionName || '').trim().toLowerCase();
-  if(!name) return '';
-  return name.split('.')[0].split('_')[0];
 }
 
 // ── validation ───────────────────────────────────────────────────────────

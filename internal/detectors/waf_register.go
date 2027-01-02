@@ -18,3 +18,14 @@ func init() {
 	})
 	Register(wafType, func(string, KV, KV) (core.PeriodicDetector, error) { return nil, nil })
 }
+
+// inventoryTypes is what cfm-admin may call missing where it has no section: every type but [waf], without which a node's WAF runs as it ships.
+func inventoryTypes[KV any](available []string, sections map[string]KV) []string {
+	out := make([]string, 0, len(available))
+	for _, typ := range available {
+		if _, there := sections[typ]; there || typ != wafType {
+			out = append(out, typ)
+		}
+	}
+	return out
+}

@@ -296,12 +296,7 @@ func (m *manager) maybeReload(parent context.Context) {
 	detectorstatus.UpsertConfiguredSections(configured)
 	detectorstatus.SetLoadedTypes(len(availableTypes))
 	// (what runs without a section is not missing one)
-	inventory := make([]string, 0, len(availableTypes))
-	for _, typ := range availableTypes {
-		if _, there := secs.ByName[typ]; there || typ != wafType {
-			inventory = append(inventory, typ)
-		}
-	}
+	inventory := inventoryTypes(availableTypes, secs.ByName)
 	detectorstatus.SetInventory(inventory, configuredSections, enabledCount)
 	now := time.Now()
 	// No change from current running config: clear any pending reload — UNLESS

@@ -195,7 +195,7 @@ BLOCK_TTL_SEC = 60
 
 It applies within seconds of the save, without a reload of the edge. What is not there is as it ships, and as it ships with every later version: cfm-edge has the defaults itself,
 and the daemon hands it only the lines that the node has (`/var/lib/cfm/edge-node.policy`, its `w` lines). A line that is none of these, or has no value for it, changes nothing:
-cfm-admin does not save it, nor a section such as `[WAF]` or `[waf:x]`, which nothing reads; the daemon's log says `[waf] … ignored`, and `cfm edge check` warns (`waf-settings`, which also lists what the node sets).
+cfm-admin does not save it, the daemon's log says `[waf] … ignored`, and `cfm edge check` warns (`waf-settings`, which also lists what the node sets, and names a section such as `[WAF]` or `[waf_2]`, which nothing reads).
 
 | Key | As it ships | What it is |
 |---|---|---|

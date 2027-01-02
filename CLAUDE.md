@@ -663,7 +663,7 @@ apart from the 403 (`docs/waf.md` playbook "Exception"). Reference: `docs/waf.md
 `docs/challenge-waf-release-checklist.md`.
 
 **What one node sets for its WAF is `[waf]` in `detectors.conf`** (`webdetector/waf_settings.go`; `docs/waf.md` "A node's own settings"), handed to cfm-edge in
-`edge-node.policy`. The defaults stand in cfm-edge alone; `configs/lua/cfm_waf.lua`'s `CFG` is only what an edge without the daemon's file goes by. A new setting: cfm-edge's
+`edge-node.policy`. The defaults stand in cfm-edge alone; `configs/lua/cfm_waf.lua`'s `CFG` is only what the Lua goes by where the edge does not say. A new setting: cfm-edge's
 `cfm_flow/src/settings.rs` or `cfm_waf/src/judge.rs`, `wafSetting` here, and a line in `scripts/tests/fixtures/waf_settings.txt`, which both repositories hold.
 
 **`docs/waf-rules-ledger.md` is the memory of the rules**: one row per rule

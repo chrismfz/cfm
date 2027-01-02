@@ -27,9 +27,9 @@ func wafSettingsFinding(ctx context.Context, engine string, now time.Time, sev *
 	}
 	own, refused, ok := edgeHealthWAFSettings()
 	if !ok {
-		return sev.add(check, "ok", "the daemon has no [webdetector] configuration: the WAF runs as it ships", map[string]any{"measured": false}, "")
+		return sev.add(check, "ok", "the daemon has no [webdetector] configuration and hands the edge no settings, those of [waf] neither: the WAF goes by the last ones, or as it ships", map[string]any{"measured": false}, "")
 	}
-	line, off := "the WAF runs as it ships: this node sets nothing in [waf]", false
+	line := "the WAF runs as it ships: this node sets nothing in [waf]"
 	var l []string
 	for _, s := range own {
 		name := strings.ToUpper(s.Name)
@@ -38,8 +38,7 @@ func wafSettingsFinding(ctx context.Context, engine string, now time.Time, sev *
 		}
 		value := strings.Trim(s.Value, ",")
 		if s.Name == "enabled" {
-			off = s.Value == "0"
-			name, value = "WAF", map[bool]string{true: "off", false: "on"}[off]
+			name, value = "WAF", map[string]string{"0": "off", "1": "on"}[s.Value]
 		}
 		l = append(l, name+" = "+value)
 	}
@@ -61,7 +60,8 @@ func wafSettingsFinding(ctx context.Context, engine string, now time.Time, sev *
 		ev["error"] = err.Error()
 		return sev.add(check, "unknown", "cannot ask the edge what it goes by for its WAF: "+err.Error()+"; "+line, ev, "")
 	}
-	if off {
+	// (what the edge does, whatever this daemon has told it)
+	if st.Native != nil && st.Native.WAFSettings != nil && !st.Native.WAFSettings.Enabled {
 		return sev.add(check, "warn", "the WAF is OFF on every site of this node ([waf] WAF = off); "+line, ev, "WAF = on in [waf], or take the line out")
 	}
 	if len(refused) > 0 {
@@ -85,10 +85,11 @@ func wafSettingsFinding(ctx context.Context, engine string, now time.Time, sev *
 	}
 	seq, written, behind, err := edgeHealthNodeFile(now)
 	switch node := st.Native.Node; {
-	case err != nil || behind:
+	// (the file is written once the daemon's bridge serves)
+	case (err != nil || behind) && now.Sub(edgeHealthDaemonStart) > time.Minute:
 		ev["behind"] = true
 		return sev.add(check, "warn", "the daemon could not hand this node's settings to cfm-edge, whose WAF goes by older ones; "+line, ev, "\"[edge-node]\" in the daemon's log; is the disk full?")
-	case node == nil || node.Loaded == nil || node.Loaded.Seq != seq && now.Unix()-written > 15:
+	case node == nil || node.Loaded == nil || node.Loaded.Seq != seq && (now.Unix()-written > 15 || written > now.Unix()+60):
 		return sev.add(check, "warn", "cfm-edge does not have the daemon's last file of this node's settings, and its WAF goes by older ones; "+line, ev,
 			"/var/lib/cfm/edge-node.policy; \"cfm_node\" in the edge's error log")
 	}
