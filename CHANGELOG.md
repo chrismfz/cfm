@@ -20,7 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **What the edge does with an answer of a site with the page cache on is compared with what cfm-edge would do itself** (with the next cfm-edge; its `NATIVE-FLOW.md`, step 6): may it be stored, which cookies leave it, for how long is it
+  good, and the `X-CFM-Cache` header. `edge_health` `native-cache` counts them (`answers`) and warns of a difference. Nothing changes for a visitor. Afterwards a site, or all, can have it done by cfm-edge with `on` in
+  `/etc/cfm-edge/cfm-answers.conf`. An older cfm-edge takes no notice of the new line in the edge's config.
 
 ## 2027.01.02
 

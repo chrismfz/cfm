@@ -320,6 +320,8 @@ type Stats struct {
 		} `json:"clear"` // nil: a cfm-edge without it
 		Tables *Tables `json:"tables"` // nil: a cfm-edge without them
 		Cache  *Tables `json:"cache"`  // the Site Cache's policies; nil: a cfm-edge without them
+		// Answers is what cfm-edge did with the answers of the sites with the page cache on; nil: a cfm-edge without it.
+		Answers *CacheAnswers `json:"answers"`
 		// WAFExcludes is the list of the WAF's excludes; nil: a cfm-edge without them.
 		WAFExcludes *Excludes `json:"waf_excludes"`
 		Log         *Log      `json:"log"` // nil: a cfm-edge without it
@@ -559,6 +561,32 @@ type CacheSeen struct {
 	// Page: a Lua from before 2026-12-29 (it compared its own answers with cfm-edge's).
 	Page json.RawMessage `json:"page"`
 }
+
+// CacheAnswers counts, since the edge's start, what follows for an answer of a site with the page cache on: may it be stored, which cookies leave
+// it, and the X-CFM-Cache header (cfm-edge's NATIVE-FLOW.md, step 6). cfm-edge does it for the hosts that are on in cfm-answers.conf, and
+// compares itself with cfm_cache.lua for the others.
+type CacheAnswers struct {
+	State string `json:"state"` // on; off: the edge's config does not have $cfm_cache_answers
+	// Of those it did itself: fetched and fit to be stored, fetched and not, from a copy, of a site on trial, with the header.
+	Storable   int64 `json:"storable"`
+	KeptOut    int64 `json:"kept_out"`
+	Copies     int64 `json:"copies"`
+	Trials     int64 `json:"trials"`
+	Looks      int64 `json:"looks"`
+	CookiesOut int64 `json:"cookies_out"` // the Set-Cookie lines it took out
+	// None is how many it had no policies for. Nothing is stored then, nor where it Failed.
+	None     int64 `json:"none"`
+	NoneAt   int64 `json:"none_at"`
+	Failed   int64 `json:"failed"`
+	FailedAt int64 `json:"failed_at"`
+	// Same and Differ are of cfm_cache.lua's, compared.
+	Same     int64 `json:"same"`
+	Differ   int64 `json:"differ"`
+	DifferAt int64 `json:"differ_at"`
+}
+
+// Done is how many answers cfm-edge did itself.
+func (a CacheAnswers) Done() int64 { return a.Storable + a.KeptOut + a.Copies + a.Trials }
 
 // Clearance is the edge's count of the clearance cookies cfm-edge checked and made
 // (cfm_clearance.lua).

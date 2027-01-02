@@ -20,6 +20,10 @@ func TestNativeCacheFinding(t *testing.T) {
 	on := func(seq int, trouble, seen string) string {
 		return fmt.Sprintf(`{"native":{"cache":{"state":"on","loaded":{"seq":%d,"written":5,"at":1},"trouble":%s}},"cache_seen":{"native":true%s}}`, seq, trouble, seen)
 	}
+	// the answers' counts next to it
+	answers := func(a string) string {
+		return strings.Replace(on(3, "null", ""), `"trouble":null}`, `"trouble":null},"answers":{"state":"on",`+fmt.Sprintf(a, now.Unix()-30)+`}`, 1)
+	}
 	for _, x := range []struct {
 		name, engine, stats, sev, text string
 		written                        int64 // the daemon's file, seconds ago
@@ -40,6 +44,13 @@ func TestNativeCacheFinding(t *testing.T) {
 		{name: "a reload", stats: on(3, "null", fmt.Sprintf(`,"none":40,"none_at":%d`, now.Unix()-30)), written: 60, sev: "ok", text: "cfm-edge decides"},
 		{name: "not reported", stats: on(3, "null", fmt.Sprintf(`,"none":5000,"none_at":%d`, now.Unix()-30)), written: 60, sev: "warn", text: "said nothing of 5000 requests"},
 		{name: "long ago", stats: on(3, "null", fmt.Sprintf(`,"none":5000,"none_at":%d`, now.Unix()-9000)), written: 60, sev: "ok", text: "cfm-edge decides"},
+		{name: "a config without the variable", stats: strings.Replace(on(3, "null", ""), `"trouble":null}`, `"trouble":null},"answers":{"state":"off"}`, 1), written: 60, sev: "ok", text: "by the daemon's policies"},
+		{name: "answers compared", stats: answers(`"same":40,"differ":0,"differ_at":%d`), written: 60, sev: "ok", text: "of 40 answers that cfm_cache.lua looked at it would have done the same with 40"},
+		{name: "answers its own", stats: answers(`"storable":3,"kept_out":4,"copies":5,"trials":1,"none":7,"none_at":%d`), written: 60, sev: "ok", text: "it did 13 answers itself (5 from a copy, 3 that could be stored, 4 that could not, 1 of sites on trial)"},
+		{name: "another answer", stats: answers(`"same":40,"differ":1,"differ_at":%d`), written: 60, sev: "warn", text: "something else than cfm_cache.lua with 1 answers"},
+		{name: "another answer, long ago", stats: answers(`"same":40,"differ":1,"differ_at":5,"none_at":%d`), written: 60, sev: "ok", text: "of 41 answers"},
+		{name: "a fault", stats: answers(`"differ":1,"failed":2,"failed_at":%[1]d,"differ_at":%[1]d`), written: 60, sev: "warn", text: "failed on 2 answers"},
+		{name: "no policies for them", stats: answers(`"none":5000,"none_at":%d`), written: 60, sev: "warn", text: "no policies for 5000 answers"},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {
 			var st edgenative.Stats
