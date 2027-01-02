@@ -24,6 +24,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Requests to cPanel's ports are compared with what cfm-edge would do with them** (needs the cfm-edge released with this version; its `NATIVE-PANEL.md`, P2). `cfm_panel.lua` goes on deciding, and nothing changes for a visitor. `cfm edge check` has a new line, `native-panel`:
   how many requests would have ended the same, by what ended them (the challenge, a solved one, a refusal by the WAF, a policy or the daemon, cPanel's API), and a warning for any that would not. Later a port can be given to cfm-edge with a line in `/etc/cfm-edge/cfm-panel.conf`; none is now.
 
+### Fixed
+- **Who solves the challenge on a cPanel port and comes back without a good cookie is no longer sent round for ever**: a browser that keeps no cookie, or an edge with an old secret of this daemon's. cfm-edge remembers for 10 minutes that this browser solved it on
+  this port, and lets it in to cPanel's own login, with a line in the edge's error log (`came back without a good cookie`). What the WAF, a policy or the daemon refuses stays refused. `native-panel` warns when there are too many. Needs the cfm-edge released with this version.
+
 ### Changed
 - **The panel listeners have cPanel's address in the configuration** (`proxy_pass https://127.0.0.1:2083;`), where `cfm_panel.lua` had to set it in a variable first. What cPanel gets and sends is the same. (A `cfm_panel.lua` that does not load still keeps everybody out; that ends for a port that cfm-edge decides.)
 - A path in the lines `[cfm_panel_waf]`, `[cfm_panel_decision]` and `[cfm_panel_fppolicy]` has its blanks as `\x20` and ends after 512 characters, so that it makes no fields of its own for `waf_fp_hunt`, and the rule behind it is there. What nginx adds to such a line (the request, its Referer) is not taken for CFM's own any more.

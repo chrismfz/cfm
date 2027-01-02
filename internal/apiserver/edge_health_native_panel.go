@@ -19,6 +19,7 @@ var nativePanelWords = []struct{ why, words string }{
 	{"rest", "its other pages"},
 	{"challenge", "sent to the challenge"},
 	{"cleared", "with a solved one"},
+	{"solved", "let in, for they had solved one and came back without a good cookie"},
 	{"program", "programs at the front door"},
 	{"waf", "refused by the WAF"},
 	{"policy", "by a fingerprint's policy"},
@@ -86,6 +87,10 @@ func nativePanelFinding(ctx context.Context, engine string, now time.Time, sev *
 	case p.Differ+p.Short > 0 && max(p.DifferAt, p.ShortAt) > day:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm_panel.lua with %d requests to cPanel's ports; ", p.Differ+p.Short)+line, ev,
 			"\"native_differ\" in the edge's error log names what differs; turn no port on in /etc/cfm-edge/cfm-panel.conf. Nobody is sent anywhere by it")
+	// (a browser that keeps no cookie is one now and then; an edge with an old secret is all of them)
+	case p.LetIn > 20 && p.LetInAt > hour && p.LetIn*3 > p.Same["challenge"]+p.Did["challenge"]:
+		return sev.add(check, "warn", fmt.Sprintf("%d visits to cPanel's ports solved the challenge and came back without a good cookie, which is too many for browsers that keep none; they were let in; ", p.LetIn)+line, ev,
+			"does the edge have this daemon's secret? /var/lib/cfm/lua/cfm_bridge_token.lua, and \"ngx_cfm: cfm_ask: ... not loaded\" in the edge's error log; \"came back without a good cookie\" there names each")
 	// a worker's first requests and the seconds after a change of settings are always among them
 	case p.Skipped > 50 && p.SkippedAt > now.Unix()-600 && p.Skipped > same-p.Same["own"]:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge could not compare %d requests to cPanel's ports, more than it did compare: it does not know what this node sets for its WAF; ", p.Skipped)+line, ev,

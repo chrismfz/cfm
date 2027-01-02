@@ -435,7 +435,7 @@ require_own_store() {
     [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_tls_stamp): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
     # and cPanel's ports, whose listeners name cfm_flow panel (cfm-edge NATIVE-PANEL.md, P2)
     rc=0
-    grep -qaF cfm_panel_said_v1 "$EDGE_BIN" || rc=$?
+    grep -qaF cfm_panel_solved_v1 "$EDGE_BIN" || rc=$?
     [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's panel listeners (no cfm_flow panel): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
 }
 

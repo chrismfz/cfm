@@ -1483,6 +1483,13 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
             return allow_origin(mode, "daemon_away_no_challenge", origin, method, ua)
         end
 
+        -- It solved one a short while ago and has no good cookie all the same: a browser that keeps
+        -- none, or an edge with an old secret. Another would give it none either, for ever.
+        if panel_ask and panel_ask.panel_solved then
+            local oks, solved = pcall(panel_ask.panel_solved)
+            if oks and solved then return allow_origin(mode, "solved_no_good_cookie", origin, method, ua) end
+        end
+
         -- Un-cleared browser: challenge once, then it rides the per-scope
         -- clearance cookie. The prior_attempts>=3 circuit breaker was removed in
         -- the Phase 3 cookie-net cleanup (docs/edge-unification-plan.md) after the

@@ -81,6 +81,9 @@ Nobody is to be kept out of cPanel because of CFM (operator decision 2027-01-01;
   only reports: `[dnat:cpanel] front door:` in `cfm.log` at three failures in a row, and `cfm edge check`
   (`panel-front-door`), which also watches what real visitors get. Whether it may switch the panel DNAT off by itself is decided after two weeks of that.
 
+**Who solved the challenge and has no good cookie** (the browser keeps none, or the edge has an old secret) goes to the login too, for 10 minutes: cfm-edge remembers that this browser (address, port and User-Agent) solved this port's one
+(`cfm_flow solved <port>;` in the listeners, `cfm_panel_solved_v1`), and `cfm_panel.lua` asks it. The edge's error log says `came back without a good cookie`; `cfm edge check` (`native-panel`) warns when it is more than a browser now and then.
+
 **Inside a session no WAF rule runs** (`/cpsess<digits>/…`; same decision): cpsrvd lets nobody in there who is not logged in (checked on 2083, 2087 and 2096 with no cookie and with a made-up one: its login page each time; the address has to be a session's as it was sent, too, and have no dot segments), and SQL in phpMyAdmin's
 addresses or PHP in the file editor is what people do there. A fingerprint's `deny` still holds.
 

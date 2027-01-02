@@ -675,7 +675,7 @@ out=$(run_or "$pkg" "$live")
 assert_untouched "$live" "$before" "cfm-edge without cfm_flow panel"
 printf '%s\n' "$out" | rg -q 'no cfm_flow panel' \
   || { echo "FAIL: a cfm-edge without cfm_flow panel must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
-printf '%s\n' '# cfm_panel_said_v1' >>"$bin_dir/fake-engine"
+printf '%s\n' '# cfm_panel_solved_v1' >>"$bin_dir/fake-engine"
 run_or "$pkg" "$live" >/dev/null
 cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
 rg -q 'cfm_flow panel' "$live/cfm-panel-listeners.conf" || { echo "FAIL: a cfm-edge with cfm_flow panel must get the listeners" >&2; exit 1; }
