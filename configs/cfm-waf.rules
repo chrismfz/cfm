@@ -1001,9 +1001,11 @@
  {"id": 303, "name": "rule_js_proto", "mode": "block", "modes": {"JS_PROTO_CONSTRUCTOR": "challenge_v2"}, "hold": true,
   "description": "JavaScript prototype pollution",
   "cfm": {"pos": 6030},
-  "rev": 1, "tags": ["WAF_JS_PROTO"], "engine_min": 16, "phase": "request",
+  "rev": 2, "tags": ["WAF_JS_PROTO"], "engine_min": 16, "phase": "request",
   "legs": [
    {"tag": "JS_PROTO_PROTO", "where": [{"t": "scan_all"}], "match": [{"op": "pm", "v": ["__proto__"]}]},
+   {"tag": "JS_PROTO_DEEP", "when": {"media_not": ["application/x-www-form-urlencoded", "application/json"]}, "where": [{"t": "body"}], "tf": ["lowercase"], "match": [{"op": "pm", "v": [":__proto__", "[__proto__]", "{\"__proto__\":", ",\"__proto__\":", " \"__proto__\":", "\n\"__proto__\":", "\t\"__proto__\":", "{\"__proto__\" :", ",\"__proto__\" :", "&__proto__", "name=\"__proto__"]}]},
+   {"tag": "JS_PROTO_DEEP", "when": {"ct": ["application/x-www-form-urlencoded"]}, "where": [{"t": "body"}], "tf": ["lua_normalize"], "match": [{"op": "pm", "v": [":__proto__", "[__proto__]", "{\"__proto__\":", ",\"__proto__\":", " \"__proto__\":", "\n\"__proto__\":", "\t\"__proto__\":", "{\"__proto__\" :", ",\"__proto__\" :", "&__proto__", "name=\"__proto__"]}]},
    {"tag": "JS_PROTO_CONSTRUCTOR", "where": [{"t": "scan_all"}], "match": [{"op": "pm", "v": ["constructor"]}, {"op": "pm", "v": [".prototype", "[prototype"]}]}]},
  {"id": 304, "name": "rule_b64_injection", "mode": "challenge_v2", "modes": {"B64_OBJ_INJECT": "logonly"},
   "description": "PHP, HTML or SQL in base64 in a parameter of the body",
