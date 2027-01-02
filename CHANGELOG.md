@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2027.01.02
+
 ### Added
 - **What one node sets for its WAF is `[waf]` in `detectors.conf`** (with the next cfm-edge): a rule's mode on that node (`RULE_402 = logonly`), how long a hit holds, the login limits, how much of a body is read. It can be edited in
   cfm-admin, which refuses a line that would change nothing, and applies within seconds without a reload of the edge. The defaults are in cfm-edge, so a node without the section, or without a line, follows every upgrade. All keys:
@@ -32,8 +36,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Security
 - **Attacks on JavaScript sites that hide behind a filling are refused further in** (WAF rule 303): in the first 32 KB of a body that the WAF reads, where it was 8 KB of a form and 16 of a multipart
   one. In 3.7 days the nodes had 174 requests with its word behind that, none from a visitor. Further in it wants the word as an attack writes it, so saving a script is not refused for it.
-
-## 2027.01.02
 
 ### Added
 - **What the edge does with an answer of a site with the page cache on is compared with what cfm-edge would do itself** (with the next cfm-edge; its `NATIVE-FLOW.md`, step 6): may it be stored, which cookies leave it, for how long is it
