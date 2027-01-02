@@ -92,6 +92,8 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		next := "check that the edge answers on 127.0.0.1:" + itoa(httpPort)
 		if errors.Is(err, edgenative.ErrOldEdge) {
 			next = "deploy CFM's edge config (the package's deploy) and reload the edge"
+		} else if errors.Is(err, edgenative.ErrOldBinary) {
+			next = "upgrade cfm-edge"
 		}
 		return sev.add(check, "unknown", "cannot ask the edge about its country and ASN table: "+err.Error(), ev, next)
 	}

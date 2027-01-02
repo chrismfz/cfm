@@ -1,5 +1,5 @@
 -- cfm_tables.lua: the daemon's lists as cfm-edge answers them, what each answer
--- becomes, fail-open and the counts; cfm_edgeban.lua and cfm.lua on top of it.
+-- becomes, fail-open; cfm_edgeban.lua and cfm.lua on top of it.
 -- (What cfm-edge answers is cfm-edge's own: modules/cfm_tables, tests/t.)
 package.path = "configs/lua/?.lua;" .. package.path
 local ffi = require "ffi"
@@ -38,7 +38,6 @@ local T = require "cfm_tables"
 -- without the functions (this luajit has none): nothing is on any list
 check(T.ban("192.0.2.1") == false and T.lockdown("a.gr") == false and T.deny("192.0.2.1", "GR", "1") == nil
   and T.revoked(nil, "192.0.2.1") == false and T.fp("1|TLSv1.3|a|b|h2") == "" and T.ua("curl/8") == nil, "an older cfm-edge: fail open")
-check(T.stats().native == false, "and it says so")
 
 local ans, args = {}, {}
 local function f(name)
@@ -52,7 +51,6 @@ local C = {
   cfm_tables_client_v1 = function(_, _, count, out) args.count = count; ffi.copy(out, "2001:db8::/64", 13); return ans.client end,
 }
 T._reset(C, ffi)
-local function n(kind, what) return T.stats()[kind][what] end
 
 -- ban: 0 no, 1 log, 2 enforce, +8 by the /64, -1 no such list
 for v, w in pairs({ [0] = { false, false }, [1] = { "log", false }, [2] = { "enforce", false }, [9] = { "log", true }, [10] = { "enforce", true }, [-1] = { false }, [3] = { false }, raise = { false } }) do
@@ -60,9 +58,6 @@ for v, w in pairs({ [0] = { false, false }, [1] = { "log", false }, [2] = { "enf
   local word, wide = T.ban("2001:db8::1")
   check(word == w[1] and wide == w[2], "ban " .. tostring(v) .. ": " .. tostring(word) .. " " .. tostring(wide))
 end
-check(n("ban", "yes") == 4 and n("ban", "none") == 1, "counted, a missing list once a second")
-now = now + 1; ans.ban = -1; T.ban("192.0.2.1"); check(n("ban", "none") == 2, "and again in the next")
-check(T.stats().none_at == now, "when a list was missing")
 check(T.ban(nil) == false and T.ban("") == false, "no address")
 
 ans.lockdown = 2
@@ -83,8 +78,8 @@ check(T.count_key("2001:db8::7") == "2001:db8::7", "nothing is known: the addres
 C.cfm_tables_client_v1 = function(_, _, count, out) if count == 1 then return -1 end ffi.copy(out, "2001:db8::/64", 13) return 13 end
 check(T.count_key("2001:db8::7") == "2001:db8::/64", "not which are left alone: its /64")
 ans.throttle = 0; check(T.throttle("r", "", 5, 10) == false and args.throttle[5] == 5 and args.throttle[6] == 10000, "within its budget")
-ans.throttle = 7; check(T.throttle("r", "x", 5, 10) == 7 and n("throttle", "yes") == 1, "the wait")
-ans.throttle = -1; check(T.throttle("r", "x", 5, 10) == nil and n("throttle", "none") == 1, "not counted")
+ans.throttle = 7; check(T.throttle("r", "x", 5, 10) == 7, "the wait")
+ans.throttle = -1; check(T.throttle("r", "x", 5, 10) == nil, "not counted")
 ans.throttle = "raise"; check(T.throttle("r", "x", 5, 10) == nil, "nor when it fails")
 
 -- deny: only a sure "enforce" refuses
@@ -92,7 +87,6 @@ for v, want in pairs({ [0] = false, [1] = false, [2] = true, [4] = false, [-1] =
   ans.deny = v
   check(T.deny("192.0.2.1", "GR", "64500") == (want or nil), "deny " .. tostring(v))
 end
-check(n("deny", "unsure") == 1, "one it could not tell")
 ans.deny = 0
 T.deny("192.0.2.1", nil, function(ip) check(ip == "192.0.2.1", "asked about it"); return "0" end)
 check(args.deny[3] == "" and args.deny[5] == 0, "no country; an ASN that has no record")
@@ -120,7 +114,6 @@ ans.fp = -1; check(T.fp("t") == "", "no list: no policy")
 ans.fp, ans.id = 0, nil
 local act, id = T.fp("t"); check(act == "" and id == nil, "not a tuple")
 check(T.fp(nil) == "" and T.fp("") == "", "plain HTTP")
-check(n("fp", "yes") == 3 and n("fp", "none") == 1, "counted")
 
 -- user agents
 ans.ua = 2; local u = T.ua("BadBot/1"); check(u.ua == "badbot" and u.action == "block", "block")
@@ -129,6 +122,8 @@ ans.ua = 0; check(T.ua("BadBot/1") == nil and T.ua(nil) == nil, "none")
 ans.ua = -1; check(T.ua("BadBot/1") == nil, "no list")
 
 -- ── cfm_edgeban.lua ──────────────────────────────────────────────────────────
+check(#logs == 1 and logs[1]:find("[cfm] native_missing what=tables", 1, true), "an edge without the functions is said once: " .. #logs)
+logs = {}
 local eb = require "cfm_edgeban"
 ngx.var.realip_remote_addr = "198.51.100.1"
 ans.ban = 2

@@ -1,20 +1,14 @@
 -- cfm_waf_excluded: what CFM excludes from its WAF for a request. cfm-edge says it (cfm_waf_excluded_v1; its
--- NATIVE-WAF-EXCLUDES.md), by the file that the daemon writes; this asks, once a request, and counts. How a value,
+-- NATIVE-WAF-EXCLUDES.md), by the file that the daemon writes; this asks, once a request; cfm-edge counts. How a value,
 -- a scope, an expiry or a client is read stands there and in the daemon (waf_exclude_match.go), and never here: the
 -- Lua that did it is in edge-native/0023-waf-excludes.
 --
 -- No answer (no file yet, a cfm-edge without the function) is not "nothing is excluded": it is not known, and every
--- rule runs. That is counted, logged, and critical in edge_health (`native-waf-excludes`).
---
--- Counters in cfm_metrics, zero after an edge restart: neither (nothing excluded; by BATCH a worker), all, critical,
--- rules (what was excluded), none (no answer), failed (this file raised: no answer either).
+-- rule runs. That is logged (`waf_excludes_unknown`), and where cfm-edge was asked it is counted, and critical in edge_health (`native-waf-excludes`).
 
 local _M = {}
 
-local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init)
-
-local PREFIX = "nwxn:"
-local BATCH = 64
+local SAID = "nwxn:said" -- in cfm_metrics
 local SAY = 300 -- seconds between two lines in the log
 
 local C, ffi, get_request -- C: false where this cfm-edge has no such function
@@ -56,24 +50,11 @@ local function ask(host, uri, ours)
   return false, ids, out.critical ~= 0
 end
 
-local neither = 0
-local function count(what)
+local function say()
   local d = ngx.shared.cfm_metrics
-  if not d then return end
-  if what == "neither" then
-    neither = neither + 1
-    if neither < BATCH then return end
-    shd.incr(d, PREFIX .. what, neither)
-    neither = 0
-    return
-  end
-  shd.incr(d, PREFIX .. what, 1)
-  if what == "none" or what == "failed" then
-    d:set(PREFIX .. "none_at", ngx.time())
-    if d:add(PREFIX .. "said", 1, SAY) then
-      ngx.log(ngx.WARN, "[cfm_waf] kind=waf_excludes_unknown cfm-edge does not say what is excluded from the WAF: every rule runs ",
-        "(one line per ", SAY, " s; `cfm edge check`)")
-    end
+  if d and d:add(SAID, 1, SAY) then
+    ngx.log(ngx.WARN, "[cfm_waf] kind=waf_excludes_unknown cfm-edge does not say what is excluded from the WAF: every rule runs ",
+      "(one line per ", SAY, " s; `cfm edge check`)")
   end
 end
 
@@ -84,27 +65,15 @@ end
 function _M.skip_for(host, uri, ours)
   local ok, all, ids, critical = pcall(ask, host, uri, ours)
   if not ok or all == nil then
-    pcall(count, ok and "none" or "failed")
+    pcall(say)
     return false, nil, false
   end
-  pcall(count, all and "all" or critical and "critical" or ids and "rules" or "neither")
   return all, ids, critical
-end
-
--- For /cfm-admin/native-stats. by: who decides ("native"; a Lua from before it has no such field).
-function _M.stats()
-  local d = ngx.shared.cfm_metrics
-  if not d then return nil end
-  local o = { by = "native" }
-  for _, k in ipairs { "neither", "all", "critical", "rules", "none", "none_at", "failed" } do
-    o[k] = tonumber(d:get(PREFIX .. k)) or 0
-  end
-  return o
 end
 
 -- tests only: starts anew; functions: in place of cfm-edge's.
 function _M._restart(functions)
-  C, _M._functions, neither = nil, functions, 0
+  C, _M._functions = nil, functions
 end
 
 return _M

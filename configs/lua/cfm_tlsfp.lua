@@ -163,25 +163,10 @@ function M.ja4()
   return j, n, q
 end
 
--- Tell cfm_native whether this TLS request had a tuple (edge_health `native-fp`).
-local native -- cfm_native (nil = not resolved yet, false = unavailable)
-local function count(has)
-  if native == nil then
-    local ok, mod = pcall(require, "cfm_native")
-    native = (ok and type(mod) == "table" and mod.tuple_count) and mod or false
-  end
-  if native then pcall(native.tuple_count, ngx.var, has) end
-end
-
 function M.value()
   if via_trusted_proxy() then return nil end
   local v = getvar("cfm_tls_tuple")
-  if type(v) ~= "string" or v == "" then
-    local proto = getvar("ssl_protocol")
-    if proto and proto ~= "" then count(false) end
-    return nil
-  end
-  count(true)
+  if type(v) ~= "string" or v == "" then return nil end
   local ja4, ja4n = M.ja4()
   -- 8 and 9 only when known and when they fit: fields 1-7 decide the id and the
   -- fppolicy key, so they are the same with or without a JA4 (an oversized hello

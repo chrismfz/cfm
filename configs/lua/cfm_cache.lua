@@ -14,13 +14,11 @@
 --   micro_note()              the log phase: remembers a page that could not be stored
 --   note_skip(why)            cfm.lua let a request by without asking
 --   observe()                 the X-CFM-Cache debug stamp
---   stats()                   for edge_health `native-cache` (cfm_native.lua)
 -- micro_setcookie_filter, micro_note and observe stand back where cfm-edge did their work itself (by_edge, below).
 -- When cfm-edge says nothing (no policies loaded yet, a conf without the directive) nothing is cached, and it is
 -- counted. The switches: SITE_CACHE (all of it) and MICRO_CACHE_ENFORCE (Tier B: 0 is a dry run).
 
 local bcfg = require "cfm_bridge_cfg" -- the switches (~10 s TTL)
-local shd  = require "cfm_shdict"     -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
 
 local _M = {}
 
@@ -57,25 +55,19 @@ local function native()
     return C.cfm_cache_page_v1, C.cfm_cache_asset_v1, C.cfm_cache_answer_v1, C.cfm_cache_keep_v1, C.cfm_cache_old_v1,
       C.cfm_cache_drop_v1
   end)
-  if found then _C, _ffi, _out, _request = ffi.C, ffi, ffi.new("cfm_cache_v1_t"), base.get_request end
+  if found then _C, _ffi, _out, _request = ffi.C, ffi, ffi.new("cfm_cache_v1_t"), base.get_request
+  else ngx.log(ngx.ERR, "[cfm] native_missing what=cache: cfm-edge's functions are not found, and the Lua keeps no page") end
   if found and pcall(function() return ffi.C.cfm_cache_marked_v1 end) then _mark = ffi.new("unsigned char[96]") end
   return _C
 end
 
--- An answer: { ok, gen, secs, old, site, why }; false for a host without a policy, nil for "not reported" (counted).
+-- An answer: { ok, gen, secs, old, site, why }; false for a host without a policy, nil for "not reported" (cfm-edge counts it).
 local function ask(f, ...)
   local C = native()
   if not C then return nil end -- (native-cache says so)
   local ok, v = pcall(f, C, ...)
   if ok and v == 2 then return false end
-  if not ok or v ~= 0 and v ~= 1 then
-    local d = ngx.shared.cfm_metrics
-    if d then
-      shd.incr(d, "ncache:none", 1)
-      d:set("ncache:none_at", ngx.time())
-    end
-    return nil
-  end
+  if not ok or v ~= 0 and v ~= 1 then return nil end
   return { ok = v == 1, gen = tonumber(_out.version), secs = tonumber(_out.ttl), old = tonumber(_out.old),
     site = tonumber(_out.site), why = v == 1 and "ok" or _ffi.string(_out.why, _out.why_len) }
 end
@@ -338,13 +330,6 @@ function _M.observe()
     s = s .. (why and " microcache=bypass:" .. why or " microcache=would/" .. n.secs .. "s")
   end
   ngx.header["X-CFM-Cache"] = s
-end
-
--- native: this cfm-edge has the rules; none: requests it said nothing of, since the edge's start.
-function _M.stats()
-  local d = ngx.shared.cfm_metrics
-  return { native = native() and true or false, none = d and tonumber(d:get("ncache:none")) or 0,
-    none_at = d and tonumber(d:get("ncache:none_at")) or nil }
 end
 
 function _M._reset(C, ffi, request) -- tests

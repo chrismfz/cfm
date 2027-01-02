@@ -9,14 +9,15 @@
 // while every blocklist search for their IP comes back empty.
 //
 // ForceUnblock clears both: ClearIP() drops the Go-side challenge/block state,
-// and purgeShared() calls the local nginx /cfm-admin/purge-ip endpoint (served
-// by cfm_purge.lua) to delete the per-IP shared-dict keys. It also reports what
+// and purgeShared() has the edge forget it: cfm-edge what it keeps itself, and
+// cfm_purge.lua its keys in the shared dict. It also reports what
 // it found, which doubles as the "was this IP actually being enforced, and
 // why" signal surfaced in the unblock report / Slack notification.
 package webdetector
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +27,7 @@ import (
 
 	"cfm/internal/dnat"
 	"cfm/internal/edgeban"
+	"cfm/internal/edgenative"
 	"cfm/internal/ttlban"
 	"cfm/internal/unblock"
 )
@@ -80,7 +82,7 @@ func (b *NginxBridge) ForceUnblock(ip string) unblock.WAFResult {
 	}
 	b.ClearIP(ip)
 
-	// 3) Purge the per-IP shared-dict caches inside nginx.
+	// 3) Purge what the edge keeps per IP.
 	purged, err := b.purgeShared(ip)
 	res.Cleared = append(res.Cleared, purged...)
 	if err != nil {
@@ -91,7 +93,7 @@ func (b *NginxBridge) ForceUnblock(ip string) unblock.WAFResult {
 	return res
 }
 
-// purgeSharedResponse mirrors the JSON returned by cfm_purge.lua.
+// purgeSharedResponse is the JSON of cfm_purge.lua, and of cfm-edge (stats.rs `forget`).
 type purgeSharedResponse struct {
 	IP      string         `json:"ip"`
 	Deleted map[string]int `json:"deleted"`
@@ -99,10 +101,13 @@ type purgeSharedResponse struct {
 	Error   string         `json:"error,omitempty"`
 }
 
-// purgeShared calls the local nginx /cfm-admin/purge-ip endpoint, which deletes
-// the per-IP keys from the cfm_decisions shared dict and
-// returns per-plane counts. Authenticated with the same bridge token nginx
-// already trusts.
+// purgeShared forgets ip at the edge, in both of its memories, and returns what was there:
+//
+//   - cfm-edge's own (what the daemon was told of a client's WAF hits), which its cfm_stats forgets at a POST, without Lua;
+//   - the keys of CFM's Lua in the cfm_decisions shared dict, by /cfm-admin/purge-ip (cfm_purge.lua). It goes when that dict does.
+//
+// Each is asked whatever became of the other, and what went wrong with either is said. A cfm-edge from before this takes no notice of
+// the first: cfm_purge.lua tells it of every unblock too.
 func (b *NginxBridge) purgeShared(ip string) ([]unblock.WAFFinding, error) {
 	// Validate and canonicalise the IP up front. Besides rejecting junk, this
 	// is a deliberate taint barrier: the value only ever leaves this function
@@ -113,43 +118,20 @@ func (b *NginxBridge) purgeShared(ip string) ([]unblock.WAFFinding, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("purge: invalid ip %q", ip)
 	}
-
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d/cfm-admin/purge-ip", nginxAdminHTTPPort())
-	req, err := http.NewRequest(http.MethodPost, endpoint, nil)
-	if err != nil {
-		return nil, fmt.Errorf("purge build request: %w", err)
+	deleted, err := b.purgeAt(edgenative.LivePath, parsed, true)
+	dict, err2 := b.purgeAt("/cfm-admin/purge-ip", parsed, false)
+	if deleted == nil {
+		deleted = map[string]int{}
 	}
-	req.Header.Set("X-CFM-Purge-IP", parsed.String())
-	if b.cfg.Token != "" {
-		req.Header.Set("X-CFM-Token", b.cfg.Token)
-	}
-
-	// Dedicated short-timeout TCP client for the nginx admin port.
-	hc := &http.Client{Timeout: 3 * time.Second}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("purge unreachable: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("purge http %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-
-	var pr purgeSharedResponse
-	if err := json.Unmarshal(body, &pr); err != nil {
-		return nil, fmt.Errorf("purge decode: %w", err)
-	}
-	if pr.Error != "" {
-		return nil, fmt.Errorf("purge: %s", pr.Error)
+	for plane, n := range dict {
+		deleted[plane] += n
 	}
 
 	// Map non-zero per-plane counts to findings. The plane names mirror the
 	// shared-dict key namespaces in configs/lua/cfm_purge.lua.
-	findings := make([]unblock.WAFFinding, 0, len(pr.Deleted))
+	findings := make([]unblock.WAFFinding, 0, len(deleted))
 	for _, plane := range []string{"decision_cache", "ok_touch", "wafpush"} {
-		if n := pr.Deleted[plane]; n > 0 {
+		if n := deleted[plane]; n > 0 {
 			detail := fmt.Sprintf("%d key", n)
 			if n != 1 {
 				detail += "s"
@@ -161,5 +143,48 @@ func (b *NginxBridge) purgeShared(ip string) ([]unblock.WAFFinding, error) {
 			findings = append(findings, unblock.WAFFinding{Plane: plane, Detail: detail})
 		}
 	}
-	return findings, nil
+	return findings, errors.Join(err, err2)
+}
+
+// purgeAt asks one of the two. Authenticated with the same bridge token the edge already trusts. native: cfm-edge's own, and an answer that
+// is not one of these, by an older cfm-edge or config, is no error.
+func (b *NginxBridge) purgeAt(path string, ip net.IP, native bool) (map[string]int, error) {
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", nginxAdminHTTPPort(), path), nil)
+	if err != nil {
+		return nil, fmt.Errorf("purge build request: %w", err)
+	}
+	req.Header.Set("X-CFM-Purge-IP", ip.String())
+	if b.cfg.Token != "" {
+		req.Header.Set("X-CFM-Token", b.cfg.Token)
+	}
+
+	// Dedicated short-timeout TCP client for the nginx admin port: both are over before `cfm unblock` gives up (5 s).
+	wait := 3 * time.Second
+	if native {
+		wait = time.Second
+	}
+	hc := &http.Client{Timeout: wait, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("purge unreachable: %w", err)
+	}
+	defer resp.Body.Close()
+	// (an older config hands the address to the daemon's own pages)
+	if native && resp.Header.Get("X-CFM-Native") == "" {
+		return nil, nil
+	}
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("purge %s http %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var pr purgeSharedResponse
+	if err := json.Unmarshal(body, &pr); err != nil {
+		return nil, fmt.Errorf("purge %s decode: %w", path, err)
+	}
+	if pr.Error != "" {
+		return nil, fmt.Errorf("purge: %s", pr.Error)
+	}
+	return pr.Deleted, nil
 }

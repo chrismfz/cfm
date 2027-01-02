@@ -28,30 +28,17 @@ func fpMissing(missing, of, run int64) bool {
 // an empty fingerprint in its key (challenge_groups.go groupKeyOf).
 const fpNoTuple = "no tls_fp: no policy on a fingerprint acts (a deny included), the group challenge and the solver-farm detector stop, and the group ask groups without it"
 
-// fpUnread: from this many connections, not one tuple read is not chance (a
-// worker holds back up to 15 of each count). It is the Lua's count: where cfm-edge
-// takes a request's first steps itself (cfm_flow front), the policies go by its own
-// reading, and on a quiet node no Lua needs a tuple for hours.
+// fpUnread: from this many connections, and questions to the daemon, not one tuple read is not chance: each question of a client
+// that came straight to the edge reads it, whoever asks.
 const fpUnread = 1000
 
-// fpLuaShould: had cfm.lua enough requests that one of them must have read its tuple? One that cfm-edge does to its end has
-// its fingerprint read there, and no Lua sees it; one that nginx ends before (a client that left, a body too long) nobody reads.
-// What cfm.lua had cfm_flow counts: left_* of those past the first steps, or the comparison's; same, differ and left of those
-// whose first steps were cfm.lua's too. Where cfm-edge ends no request itself it left none either, and all that went on were
-// cfm.lua's. Plain HTTP is among them and has no tuple, so this is enough only together with fpUnread connections. An edge
-// without the first steps, or with every host's off, counts nothing: all were cfm.lua's.
-func fpLuaShould(f *edgenative.Flow) bool {
-	if f == nil || !f.Front {
-		return true
+// fpAsked: how many questions cfm-edge made, or held next to the Lua's. What ends before one (a ban, a static file, a
+// cleared client) needs no tuple. A cfm-edge that does not say counts as enough.
+func fpAsked(a *edgenative.Ask) int64 {
+	if a == nil || a.State != "on" {
+		return fpUnread
 	}
-	left := f.LeftBody + f.LeftForm + f.LeftPages + f.LeftPanel + f.LeftTest + f.LeftRevoked + f.LeftDeny + f.LeftHit + f.LeftSwitches + f.LeftLists +
-		f.LeftToken + f.LeftSettings + f.LeftExcludes + f.LeftVerdict + f.LeftMemory + f.LeftHeaders + f.LeftPolicies + f.LeftNoPlace + f.LeftBusy
-	later := max(left, f.MiddleSame+f.MiddleDiffer+f.MiddleFact+f.MiddleShort)
-	if f.GetSite+f.GetChallenge+f.GetRefused+f.GetFailed+left == 0 {
-		later = f.WentOn
-	}
-	lua := later + f.Same + f.Differ + f.Left
-	return lua >= fpUnread || f.WentOn+f.Passed+f.Bans+f.UA+f.FP+lua == 0
+	return a.Asked + a.Copies + a.Same + a.Differ
 }
 
 var reBridgeFPPolicyOff = regexp.MustCompile(`(?m)^\s*fp_policy\s*=\s*false\b`)
@@ -114,8 +101,8 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 		return sev.add(check, "warn", "TLS requests had no tls_fp in the last 24 h, so no fingerprint policy covered them: "+line, ev, "cfm_fp in the edge's error log")
 	case fpMissing(c.None, c.Seen+c.None, c.NoneRun) || fpMissing(c.PanelNone, c.Panel+c.PanelNone, c.PanelNoneRun) || fpMissing(c.QNone, c.QSeen+c.QNone, c.QNoneRun):
 		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
-	case tuples == 0 && total >= fpUnread && fpLuaShould(st.Native.Flow) && !fpPolicyOff():
-		return sev.add(check, "unknown", "no request of cfm.lua's read its tls_fp, so what it asks and tells the daemon has none (where it takes the first steps too, no fingerprint policy either): "+line, ev, "cfm_tlsfp in the edge's error log")
+	case tuples == 0 && total >= fpUnread && fpAsked(st.Native.Ask) >= fpUnread && !fpPolicyOff():
+		return sev.add(check, "unknown", "no request read its tls_fp, so no fingerprint policy covered one and the daemon was told of none: "+line, ev, "cfm_tlsfp in the edge's error log")
 	case fpMissing(syn.None, syn.Seen+syn.None, syn.NoneRun):
 		return sev.add(check, "warn", "many connections come without the client's SYN ($cfm_syn), so os_lie and the group challenge's SYN reading do not see them: "+line, ev, "a cfm-edge from 1.31.11-20261227.231205 on; under a SYN flood the kernel keeps none")
 	case total == 0 && tuples == 0:

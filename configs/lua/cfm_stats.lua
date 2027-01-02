@@ -190,14 +190,6 @@ local function certs_stats()
   return oks and st or { error = "cfm_certs_failed" }
 end
 
--- What cfm-edge's native module does, and who decides the country
--- (cfm_native.lua).
-local function native_stats()
-  local ok, native = pcall(require, "cfm_native")
-  if not ok or type(native) ~= "table" then return { error = "module_load_failed" } end
-  return native.stats()
-end
-
 function _M.stats()
   return {
     ts        = ngx.now(),
@@ -205,7 +197,6 @@ function _M.stats()
     certs     = certs_stats(),
     decisions = decisions_stats(ngx.shared.cfm_decisions),
     waf       = waf_config(),
-    native    = native_stats(),
   }
 end
 

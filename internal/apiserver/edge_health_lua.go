@@ -31,7 +31,7 @@ var (
 	edgeHealthLuaScan  = edgelog.ScanError
 
 	// Each up to where the client's own text can begin: its referrer and address are in these lines too.
-	edgeLuaPassedRe = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[error\] \d+#\d+: (?:\*\d+ )?\[lua\] (?:\S+ ){1,2}\[cfm\] (request_failure|waf_error) `)
+	edgeLuaPassedRe = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[error\] \d+#\d+: (?:\*\d+ )?\[lua\] (?:\S+ ){1,2}\[cfm\] (request_failure|waf_error|native_missing) `)
 	edgeLuaDeadRe   = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[error\] \d+#\d+: (?:\*\d+ )?(?:lua entry thread aborted: |failed to (?:load external Lua file|run access_by_lua))`)
 	// where in the Lua, of cfm.lua's own line: "cfm.lua:123: attempt to index ..."
 	edgeLuaWhereRe = regexp.MustCompile(` (?:stack|err)=(?:\S*/)?(cfm[a-z_]*\.lua:\d+)`)
@@ -68,14 +68,16 @@ func edgeLuaFinding(ctx context.Context, engine string, now time.Time, sev *seve
 	status, own, askErr := edgeHealthLuaProbe(ctx, httpPort)
 	ev := map[string]any{"probe_status": status}
 
-	passed, noWAF, dead, last, where := 0, 0, 0, time.Time{}, ""
-	_, scanned, logErr := edgeHealthLuaScan(ctx, []string{"request_failure", "waf_error", "lua entry thread aborted", "failed to load external lua file", "failed to run access_by_lua"}, "", edgeHealthLuaTail, func(line string) {
+	passed, noWAF, dead, missing, last, where := 0, 0, 0, 0, time.Time{}, ""
+	_, scanned, logErr := edgeHealthLuaScan(ctx, []string{"request_failure", "waf_error", "native_missing", "lua entry thread aborted", "failed to load external lua file", "failed to run access_by_lua"}, "", edgeHealthLuaTail, func(line string) {
 		m, n := edgeLuaPassedRe.FindStringSubmatch(line), &passed
 		switch {
 		case m == nil:
 			m, n = edgeLuaDeadRe.FindStringSubmatch(line), &dead
 		case m[2] == "waf_error":
 			n = &noWAF
+		case m[2] == "native_missing":
+			n = &missing
 		}
 		if m == nil {
 			return
@@ -90,7 +92,7 @@ func edgeLuaFinding(ctx context.Context, engine string, now time.Time, sev *seve
 			where = w[1]
 		}
 	})
-	ev["passed_hour"], ev["no_waf_hour"], ev["failed_hour"], ev["log_lines"] = passed, noWAF, dead, scanned
+	ev["passed_hour"], ev["no_waf_hour"], ev["failed_hour"], ev["missing_hour"], ev["log_lines"] = passed, noWAF, dead, missing, scanned
 	span := "in the last hour (or since the log's rotation)"
 	if scanned >= edgeHealthLuaTail {
 		span = fmt.Sprintf("in the last %d lines of the log", scanned)
@@ -117,6 +119,10 @@ func edgeLuaFinding(ctx context.Context, engine string, now time.Time, sev *seve
 		return sev.add(check, "critical", fmt.Sprintf("the WAF failed on %d requests %s%s: they went on without it", noWAF, span, in), ev, next)
 	case dead > 0:
 		return sev.add(check, "warn", fmt.Sprintf("Lua of the edge stopped %d times %s; each was an error for its visitor, or an answer without that part", dead, span), ev, next)
+	case missing > 0:
+		// (each worker says it once, when it begins)
+		return sev.add(check, "warn", fmt.Sprintf("the edge's Lua does not find functions of cfm-edge's that it asks (%d workers %s): it goes without their answers", missing, span), ev,
+			"the edge's error log says which ([cfm] native_missing); is cfm-edge older than this package asks for, or not restarted since?")
 	case askErr != nil || logErr != nil:
 		ev["error"] = strings.TrimSpace(fmt.Sprint(errors.Join(askErr, logErr)))
 		return sev.add(check, "unknown", "cannot tell whether cfm.lua runs: "+ev["error"].(string), ev, "")

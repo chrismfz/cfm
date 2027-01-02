@@ -41,14 +41,9 @@ end
 -- cfm-edge older than the packages allow) no clearance is good, and edge_health's
 -- native-clearance says so.
 --
--- Counts, in cfm_metrics (one per node, zero after an edge restart):
---   clr:<verdict>            cookies read, by what cfm-edge said of them
---   clr:made                 new ones made
---   clr:not_made, …_at       asked for and not made, and the last time
---   clr:panel_ok, clr:panel_made   how many of ok and made were for a panel port
+-- cfm-edge counts what it said of them (its cfm_stats, edge_health native-clearance).
 local VERDICT = { [0] = "ok", "missing", "missing_secret", "bad_sig", "expired",
                   "ip_mismatch", "host_mismatch", "scope_mismatch" }
-local CPFX = "clr:"
 
 local native -- { check =, mint = }; false when this cfm-edge has none
 
@@ -82,19 +77,10 @@ local function find_native()
     end
   end
   if not native then
-    ngx.log(ngx.ERR, "[cfm_clearance] this cfm-edge cannot check the clearance cookie (no cfm_clear_check_v1): ",
+    ngx.log(ngx.ERR, "[cfm] native_missing what=clearance: this cfm-edge cannot check the clearance cookie (no cfm_clear_check_v1): ",
       "no visitor's clearance is good. Upgrade cfm-edge, or restart it if a newer one is installed")
   end
   return native
-end
-
-local function count(key, scope, panel_key)
-  local d = ngx.shared and ngx.shared.cfm_metrics
-  if not d then return end
-  local shd = require "cfm_shdict" -- never dict:incr(key, n, init), see there
-  d:add(CPFX .. "since", ngx.time())
-  shd.incr(d, CPFX .. key, 1)
-  if panel_key and scope:sub(1, 6) == "panel:" then shd.incr(d, CPFX .. panel_key, 1) end
 end
 
 local function s(v) return tostring(v or "") end
@@ -110,7 +96,6 @@ function _M.validate(token, ip, host, scope, secret)
   -- the panel ports let the visitor on for this one (validator_degraded_reason)
   if not n then return false, "crypto_unavailable" end
   local said = n.check(token, s(ip), s(host), scope, secret, ngx.time()) or "bad_sig"
-  count(said, scope, said == "ok" and "panel_ok" or nil)
   return said == "ok", said
 end
 
@@ -124,27 +109,8 @@ function _M.mint(ip, host, scope, secret, ttl_sec)
   local n = find_native()
   if not n then return nil, "crypto_unavailable" end
   local token = n.mint(s(ip), s(host), scope, secret, math.floor(ngx.time() + ttl_sec)) -- whole seconds
-  if token then
-    count("made", scope, "panel_made")
-    return token, nil
-  end
-  count("not_made", scope)
-  local d = ngx.shared and ngx.shared.cfm_metrics
-  if d then d:set(CPFX .. "not_made_at", ngx.time()) end
+  if token then return token, nil end
   return nil, "not_made"
-end
-
--- native_stats: the counts, for /cfm-admin/native-stats. available is false on a
--- cfm-edge without the functions.
-function _M.native_stats()
-  local d = ngx.shared and ngx.shared.cfm_metrics
-  if not d then return nil end
-  local out = { available = find_native() and true or false }
-  for _, k in ipairs({ "since", "ok", "expired", "bad_sig", "ip_mismatch", "host_mismatch", "scope_mismatch",
-    "made", "not_made", "not_made_at", "panel_ok", "panel_made" }) do
-    out[k] = tonumber(d:get(CPFX .. k)) or 0
-  end
-  return out
 end
 
 -- _set_native puts another in its place (tests); nil: look again.

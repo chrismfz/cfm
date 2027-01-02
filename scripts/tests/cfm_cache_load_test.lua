@@ -23,7 +23,7 @@ check(ok and type(mod) == "table", "cfm_cache returns its module table")
 if ok and type(mod) == "table" then
   -- every entry point the confs, cfm.lua and cfm_native.lua call
   for _, fn in ipairs({ "observe", "micro_gate", "micro_note", "note_skip",
-                        "micro_setcookie_filter", "stats" }) do
+                        "micro_setcookie_filter" }) do
     check(type(mod[fn]) == "function", "cfm_cache exports " .. fn)
   end
 end
