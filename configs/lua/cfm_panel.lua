@@ -248,7 +248,7 @@ end
 -- Is the daemon away? `err` is why its decision did not come (nil: it did, or nobody asked just
 -- now). An answer that is an error ("http 500 …", one that does not parse) is an answer: the
 -- daemon is there. Without one, or with a copy of an earlier answer, the breakers say it: this
--- file's client's, and cfm-edge's own, which every site's requests feed.
+-- file's client's, and cfm-edge's own, which every site's requests feed. Then true: only the first does.
 local function panel_daemon_away(err)
     if type(err) == "string" and err ~= "" then
         if err:sub(1, 5) ~= "http " and err ~= "decode_failed" then return true end
@@ -258,14 +258,14 @@ local function panel_daemon_away(err)
     local sh = ngx.shared.cfm_decisions
     if sh and sh:get("panel_challenge_gone") then return true end
     if err then return false end
-    if panel_decision then
-        local okb, open = pcall(panel_decision.breaker_should_skip, panel_decision, "decision")
-        if okb and open == true then return true end
-    end
     local oka, ask = pcall(require, "cfm_ask")
     if oka and type(ask) == "table" and type(ask.open) == "function" then
         local oko, open = pcall(ask.open)
         if oko and open == true then return true end
+    end
+    if panel_decision then
+        local okb, open = pcall(panel_decision.breaker_should_skip, panel_decision, "decision")
+        if okb and open == true then return true, true end
     end
     return false
 end
@@ -1471,8 +1471,8 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
         -- of cPanel's own login, so the browser goes there (operator decision 2027-01-01: no
         -- service stops because CFM does). Only what is known of the node opens this door: an
         -- answer that did not come, never one visitor's failed page.
-        local away = panel_daemon_away(dec_err)
-        if panel_ask then pcall(panel_ask.panel_away, away) end
+        local away, own = panel_daemon_away(dec_err)
+        if panel_ask then pcall(panel_ask.panel_away, away, own) end
         if PANEL_FAIL_OPEN and away then
             local sh = ngx.shared.cfm_decisions
             if not sh or sh:add("panel_daemon_away", 1, 60) then

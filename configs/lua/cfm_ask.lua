@@ -133,10 +133,10 @@ function _M.panel_said(d)
   C.cfm_panel_said_v1(get_request(), what, ACT[d.ip_action] or 0, ACT[d.vhost_action] or 0, ACT[d.rule_action] or 0, d.policy_deny == true and 1 or 0)
 end
 
--- And whether the daemon was taken for away.
-function _M.panel_away(away)
+-- And whether the daemon was taken for away; `own`: by the breaker of the Lua's client alone, which cfm-edge knows nothing of.
+function _M.panel_away(away, own)
   if ngx.var.cfm_panel_mode ~= "compare" or not panel_native() then return end
-  C.cfm_panel_away_v1(get_request(), away and 1 or 0)
+  C.cfm_panel_away_v1(get_request(), away and (own and 2 or 1) or 0)
 end
 
 -- The challenge's page did not come, for the daemon took no connection: what cfm-edge itself goes by where it decides.

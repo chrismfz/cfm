@@ -117,6 +117,7 @@ local function all()
   pa.panel_said({ ip_action = "allow", vhost_action = "allow", err = "decode_failed" })
   pa.panel_said({ ip_action = "allow", vhost_action = "allow", err = "timeout" })
   pa.panel_away(true)
+  pa.panel_away(true, true)
   pa.panel_away(false)
   pa.panel_compare("/t", "{}", true)
   return table.concat(told, "; ")
@@ -130,7 +131,7 @@ check(all() == "", "a configuration without it: nobody is told")
 pa.panel_gone()
 check(told[1] == "gone", "the page that did not come is told whoever decides")
 ngx.var.cfm_panel_mode = "compare"
-check(all() == "said 0 3 2 1 1; said 0 0 0 0 0; said 1 0 0 0 0; said 1 0 0 0 0; said 2 0 0 0 0; away 1; away 0; compare /t {} 1", "compared: " .. table.concat(told, "; "))
+check(all() == "said 0 3 2 1 1; said 0 0 0 0 0; said 1 0 0 0 0; said 1 0 0 0 0; said 2 0 0 0 0; away 1; away 2; away 0; compare /t {} 1", "compared: " .. table.concat(told, "; "))
 
 if fails > 0 then os.exit(1) end
 print("cfm_ask_test: all checks passed")
