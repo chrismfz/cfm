@@ -36,7 +36,7 @@ func TestWAFSettingsFinding(t *testing.T) {
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
 		{name: "no configuration", unknown: true, sev: "ok", text: "no [webdetector]"},
-		{name: "nothing of its own", stats: `{"enabled":true,"own":0,"refused":[]}`, sev: "ok", text: "as it ships"},
+		{name: "nothing of its own, as the edge's Lua writes it", stats: `{"enabled":true,"own":0,"refused":{}}`, sev: "ok", text: "as it ships"},
 		{name: "nothing of its own, an older edge", stats: `null`, sev: "ok", text: "as it ships"},
 		{name: "its own", own: own{{Name: "402", Value: "logonly"}, {Name: "xmlrpc_jetpack_nets", Value: ","}}, stats: `{"enabled":true,"own":2,"refused":[]}`, sev: "ok", text: "RULE_402 = logonly, XMLRPC_JETPACK_NETS = "},
 		{name: "its own, an older edge", own: own{{Name: "402", Value: "logonly"}}, stats: `null`, sev: "warn", text: "does not go by"},

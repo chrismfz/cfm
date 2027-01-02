@@ -20,7 +20,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **`cfm edge check` can read cfm-edge's status again**: on a node with nothing in `[waf]` every check that asks the edge (`native-*`, `waf-settings`) said `UNKNOWN`. The edge writes an empty list as `{}`, which the daemon did not take.
+  Sites, WAF and challenge were not touched by it.
 
 ## 2027.01.02
 

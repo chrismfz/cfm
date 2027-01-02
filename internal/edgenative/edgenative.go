@@ -7,6 +7,7 @@
 package edgenative
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -78,9 +79,22 @@ type TablesCount struct {
 
 // WAFSettings: Own, how many of the node's own it goes by; Refused, the names of those that it does not know.
 type WAFSettings struct {
-	Enabled bool     `json:"enabled"`
-	Own     int      `json:"own"`
-	Refused []string `json:"refused"`
+	Enabled bool  `json:"enabled"`
+	Own     int   `json:"own"`
+	Refused Names `json:"refused"`
+}
+
+// Names is a list that may be empty. The edge's Lua reads cfm-edge's status and writes it anew, and there an empty list is {}: without this one
+// such list makes the whole of Stats unreadable, and every check that asks the edge says "unknown" (all nodes, 2027-01-02).
+type Names []string
+
+// UnmarshalJSON reads a list, or {} for none.
+func (n *Names) UnmarshalJSON(b []byte) error {
+	if string(bytes.TrimSpace(b)) == "{}" {
+		*n = nil
+		return nil
+	}
+	return json.Unmarshal(b, (*[]string)(n))
 }
 
 // GeoOn reports whether conf holds the directive outside a comment.
