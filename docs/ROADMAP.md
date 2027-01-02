@@ -235,6 +235,9 @@ source detection) and `detectors.d` overlays (`detconf` layering).
 - **Fleet migration** — [track, operator]. Move each node's deltas to an
   overlay; `config_drift` reports a clean base.
 
+- **A file of its own for the edge's settings** (operator, 2027-01-02: perhaps later): `/etc/cfm/edge.conf` with what `[webdetector]` and `[waf]` have of the edge (challenge, WAF, Site Cache, panel ports), out of `detectors.conf`. Not
+  `cfm-edge.conf`, which is nginx's own configuration. Until then the same sections can stand in a file of `/etc/cfm/detectors.d/`.
+
 ## 8. Traffic classifier / abuse defense
 
 **Plans of record: `docs/challenge.md`** (the challenge: doctrine, score,

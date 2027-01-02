@@ -14,6 +14,7 @@ func TestEdgeNodeFixture(t *testing.T) {
 	const path = "../../scripts/tests/fixtures/edge_node.policy"
 	rows := edgeNodeRows(EdgeNodeSwitches{CookieRefresh: true, CookieLifeSec: 3600, Policies: true, SiteCache: true,
 		PanelWAF: "logonly", PanelPolicy: "Enforce", PanelDecision: "0",
+		WAF:        []WAFSetting{{"402", "logonly"}, {"block_ttl_sec", "60"}},
 		WAFTestIPs: []string{"203.0.113.7", " ::ffff:203.0.113.7", "2001:DB8::7", "nobody", "fe80::1%eth0"}})
 	got := edgePolicyEncode(edgeNodeMagic, 7, 1700000000, rows)
 	if os.Getenv("UPDATE_EDGE_NODE") == "1" {
@@ -46,7 +47,7 @@ func TestEdgeNodePanelModes(t *testing.T) {
 		}
 	}
 	for mode, want := range map[string]string{"off": "off", "0": "off", "LogOnly": "logonly", "1": "logonly"} {
-		if got := string(edgeNodeRows(EdgeNodeSwitches{PanelPolicy: mode})); !strings.Contains(got, "\np policy "+want+"\nend 7\n") {
+		if got := string(edgeNodeRows(EdgeNodeSwitches{PanelPolicy: mode})); !strings.Contains(got, "\np policy "+want+"\nw on\nend 8\n") {
 			t.Errorf("%q: %s", mode, got)
 		}
 	}
@@ -98,4 +99,32 @@ func TestEdgeNodeTheBridgeWritesIt(t *testing.T) {
 func fileThere(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// Behind: what the configuration says is not in the file, and has had its time to get there.
+func TestEdgeNodePolicyFileBehind(t *testing.T) {
+	oldSpare, state, was, at := edgeNodeSpare, defaultStateDir, publishedEdgeNode.Load(), publishedEdgeNodeAt.Load()
+	defaultStateDir = t.TempDir()
+	edgeNodeSpare = filepath.Join(defaultStateDir, "spare")
+	t.Cleanup(func() {
+		edgeNodeSpare, defaultStateDir = oldSpare, state
+		publishedEdgeNode.Store(was)
+		publishedEdgeNodeAt.Store(at)
+	})
+	has := EdgeNodeSwitches{CookieLifeSec: 60}
+	if err := os.WriteFile(defaultStatePath(edgeNodeFile), edgePolicyEncode(edgeNodeMagic, 3, 1700000000, edgeNodeRows(has)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	PublishEdgeNodeSwitches(has)
+	later := time.Now().Add(time.Minute)
+	if seq, written, behind, err := EdgeNodePolicyFile(later); seq != 3 || written != 1700000000 || behind || err != nil {
+		t.Error(seq, written, behind, err)
+	}
+	PublishEdgeNodeSwitches(EdgeNodeSwitches{CookieLifeSec: 60, WAF: []WAFSetting{{"402", "block"}}})
+	if _, _, behind, err := EdgeNodePolicyFile(time.Now()); behind || err != nil {
+		t.Error("it had no time yet", err)
+	}
+	if _, _, behind, err := EdgeNodePolicyFile(later); !behind || err != nil {
+		t.Error("not behind", err)
+	}
 }

@@ -211,3 +211,18 @@ export function compactDiff(diff, context = 2) {
   });
   return hunks.map(({ section: s, line, lines }) => ({ section: s, line, lines }));
 }
+
+// newSectionKeys: what a new section of this type starts with. It is off, and a detector that would block says so only, unless its template has it
+// otherwise. [waf] is no detector: a BLOCK there is no setting, and the daemon refuses the whole file for it.
+export function newSectionKeys(typeKey, template) {
+  const keys = { ENABLED: '0', ...(typeKey === 'waf' ? {} : { BLOCK: 'dryrun' }), ...(template || {}) };
+  return keys;
+}
+
+// sectionTypes: which types a section may be of, the surest first: its name, without its companion's ending or its instance, and the word before the first
+// underscore. So [waf_security.leniency] is of waf_security, and not of waf.
+export function sectionTypes(name) {
+  const n = String(name || '').trim().toLowerCase();
+  const base = n.split(/[.:\s]/)[0];
+  return [...new Set([n, base, base.split('_')[0]])].filter(Boolean);
+}

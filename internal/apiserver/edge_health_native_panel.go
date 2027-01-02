@@ -94,10 +94,10 @@ func nativePanelFinding(ctx context.Context, engine string, now time.Time, sev *
 	// a worker's first requests and the seconds after a change of settings are always among them
 	case p.Skipped > 50 && p.SkippedAt > now.Unix()-600 && p.Skipped > same-p.Same["own"]:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge could not compare %d requests to cPanel's ports, more than it did compare: it does not know what this node sets for its WAF; ", p.Skipped)+line, ev,
-			"\"kind=waf_request_native\" and \"cfm_waf_config\" in the edge's error log; turn no port on in /etc/cfm-edge/cfm-panel.conf: it would have no WAF")
+			"/var/lib/cfm/edge-node.policy and the `waf-settings` check; turn no port on in /etc/cfm-edge/cfm-panel.conf: it would have no WAF")
 	case p.Lacked > 20 && p.LackedAt > now.Unix()-600:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge left out a check for %d requests to cPanel's ports, for it does not have what it needs; ", p.Lacked)+line, ev,
-			"cfm edge tables; /var/lib/cfm/edge-node.policy; \"kind=waf_request_native\" in the edge's error log: a worker that had no request of a site yet does not know the WAF's settings")
+			"cfm edge tables; /var/lib/cfm/edge-node.policy; the `waf-settings` check")
 	case p.Unasked > 0 && p.UnaskedAt > hour:
 		return sev.add(check, "warn", fmt.Sprintf("%d visitors of cPanel's front door went on without this daemon's word, for the edge had no connection left to ask: browsers met the challenge all the same; ", p.Unasked)+line, ev,
 			"worker_connections, and who holds so many at cPanel's ports")

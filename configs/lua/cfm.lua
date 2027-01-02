@@ -1640,7 +1640,7 @@ if waf_runs then
     end
     if too_many_headers then
       -- More header lines than the WAF reads (cfm_waf_util; max_header_lines /
-      -- max_header_lines_mode in cfm_waf_config.lua). Logged (one line per IP a
+      -- MAX_HEADER_LINES_MODE in [waf]). Logged (one line per IP a
       -- minute, through log_ev: host/uri are client-controlled, F39), and
       -- refused only under max_header_lines_mode = "block".
       if not SH or SH:add("hdrlines|" .. tostring(ip), 1, 60) then

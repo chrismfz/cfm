@@ -23,10 +23,9 @@ local engine = {
   cfm_waf_push_forget_v1 = function(ip, n) check(#ip == n, "its length") asked[#asked + 1] = "forget " .. ip return says end,
   cfm_waf_pushed_v1 = function() return says end,
 }
--- cfm_waf anew, with these settings of the node
-local function load_waf(own, functions)
-  for _, m in ipairs({ "cfm_waf", "cfm_waf_native_request", "cfm_waf_config" }) do package.loaded[m] = nil end
-  package.preload["cfm_waf_config"] = own and function() return own end or nil
+-- cfm_waf anew
+local function load_waf(functions)
+  for _, m in ipairs({ "cfm_waf", "cfm_waf_native_request" }) do package.loaded[m] = nil end
   local waf = require("cfm_waf")
   local native = require("cfm_waf_native_request")
   native._restart(functions)
@@ -38,7 +37,7 @@ local dict = { add = function(_, k, _, win) if added[k] then return false, "exis
 local IP, KEY = "2001:db8::1", "wafpush|WAF_RCE#320|block|2001:db8::1"
 local function push(waf) return waf.should_push(dict, IP, "WAF_RCE:X", "block", 320) end
 
-local waf, native = load_waf(nil, engine)
+local waf, native = load_waf(engine)
 says = 1
 local ok, key, win = push(waf)
 check(ok == true and key == KEY and win == 60, "1: it is told (" .. tostring(ok) .. " " .. tostring(key) .. " " .. tostring(win) .. ")")
@@ -51,22 +50,21 @@ ok = waf.should_push(dict, IP, "WAF_CART_CRAWL:CRAWLER", "logonly", 530)
 check(asked[3] == "wafpush|WAF_CART_CRAWL:CRAWLER|logonly|" .. IP .. " " .. IP .. " 3600", "an hour for those families: " .. tostring(asked[3]))
 
 for _, n in ipairs({ -1, -2, -3 }) do
-  waf = load_waf(nil, engine)
+  waf = load_waf(engine)
   says = n
   local a, b = push(waf), push(waf)
   check(a == true and b == false and added[KEY] == 60 and #asked == 2, n .. ": the dict has it (" .. tostring(a) .. " " .. tostring(b) .. ")")
 end
-says = 0 -- so that going by it would show
 for _, secs in ipairs({ 0.5, 1.5, 86401 }) do
-  waf = load_waf({ push_cooldown_sec = secs }, engine)
-  check(push(waf) == true and push(waf) == false and added[KEY] == secs and #asked == 0, "a window of " .. secs .. " is the dict's, and cfm-edge is not asked")
+  waf, native = load_waf(engine)
+  check(native.push_first(KEY, IP, secs) == nil and #asked == 0, "a window of " .. secs .. " is the dict's, and cfm-edge is not asked")
 end
 -- an older cfm-edge: no such symbol, which throws
-waf, native = load_waf(nil, setmetatable({}, { __index = function(_, k) error("missing declaration for symbol '" .. k .. "'") end }))
+waf, native = load_waf(setmetatable({}, { __index = function(_, k) error("missing declaration for symbol '" .. k .. "'") end }))
 check(push(waf) == true and push(waf) == false and added[KEY] == 60, "no symbol: the dict has it")
 check(native.push_forget(IP) == nil and native.pushed() == nil, "and nothing is said of it")
 
-waf, native = load_waf(nil, engine)
+waf, native = load_waf(engine)
 says = 1
 check(native.push_forget(IP) == true and asked[1] == "forget " .. IP, "forgiven, and it had been told of lately")
 says = 0

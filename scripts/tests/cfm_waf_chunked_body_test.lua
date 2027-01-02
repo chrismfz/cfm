@@ -61,8 +61,7 @@ do
   r = post{ buffered = true, ct = "text/plain", body = "<?php system($_GET['c']); ?>" }
   check(r.ok and r.exited == 403, "chunked PHP file body on `location /`: blocked (" .. desc(r) .. ")")
   check(r.rpcs:find("ip_push", 1, true) ~= nil, "the hit is pushed (" .. r.rpcs .. ")")
-  -- The old switch, left in a node's environment, changes nothing (left in its
-  -- cfm_waf_config.lua: below).
+  -- The old switch, left in a node's environment, changes nothing.
   r = post{ buffered = true, env = { CFM_WAF_BODY_BUFFERED_ENFORCE = "0" } }
   check(r.ok and r.exited == 403, "CFM_WAF_BODY_BUFFERED_ENFORCE=0 left behind: still blocked (" .. desc(r) .. ")")
 
@@ -165,18 +164,6 @@ do
 
   r = post{ buffered = true, headers_extra = true }
   check(r.ok and r.exited == 403, "logonly header hit + enforced body: the body blocks (" .. desc(r) .. ")")
-end
-
--- The old switch left in a node's cfm_waf_config.lua.
-do
-  local saved_waf, saved_cfg = package.loaded["cfm_waf"], package.loaded["cfm_waf_config"]
-  package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = nil, { body_buffered_enforce = false }
-  local waf = require("cfm_waf")
-  package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = saved_waf, saved_cfg
-  local r = H.run{ method = "POST", uri = "/checkout", body = SQLI, waf_fake = waf,
-                   headers = { ["content-type"] = FORM, ["user-agent"] = "Mozilla/5.0" },
-                   vars = { http_content_type = FORM, cfm_body_buffered = "1" } }
-  check(r.ok and r.exited == 403, "body_buffered_enforce = false left behind: still blocked (" .. desc(r) .. ")")
 end
 
 -- ── waf_body_gate's `buffered` argument ─────────────────────────────────────

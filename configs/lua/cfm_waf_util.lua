@@ -7,7 +7,7 @@
 local _M = {}
 
 -- cfm_waf.lua's settings, via _M.init(cfg) at its load.
--- body_budget() (body_scan_budget, max_scan_len) and waf_request_headers() (max_header_lines) read it.
+-- body_budget() (body_scan_budget) and waf_request_headers() (max_header_lines) read it.
 local CFG
 
 function _M.init(cfg)
@@ -84,7 +84,7 @@ _M.url_decode_once = url_decode_once -- tests
 
 -- Pick the body-scan byte budget for a request based on its Content-Type.
 -- Falls back to body_scan_budget.other when the header is missing/empty/
--- unrecognised, and to CFG.max_scan_len when the table itself is absent
+-- unrecognised, and to 2048 when the table itself is absent
 -- (preserves behaviour in environments running an older config layout).
 -- Header parameters after ";" (e.g. "application/json; charset=utf-8")
 -- are handled — substring match on the type/subtype prefix.
@@ -95,9 +95,6 @@ _M.url_decode_once = url_decode_once -- tests
 -- numeric comparison would raise on every request.
 local function body_budget(headers)
   local fallback = 2048
-  if CFG and type(CFG.max_scan_len) == "number" and CFG.max_scan_len > 0 then
-    fallback = CFG.max_scan_len
-  end
   local budget = CFG and CFG.body_scan_budget
   if type(budget) ~= "table" then
     return fallback

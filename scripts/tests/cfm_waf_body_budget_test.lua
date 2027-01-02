@@ -6,7 +6,7 @@
 --   * Content-Type parameters after ";" (charset, boundary) are handled
 --   * table-form header values (duplicates) are collapsed to first non-empty
 --   * lower-cased and Mixed-Case header keys both resolve
---   * fallback to CFG.max_scan_len when body_scan_budget is missing
+--   * 2048 when body_scan_budget is missing
 --   * cfm-edge's engine is told the picked budget, with the whole query and the whole body
 
 _G.ngx = {
@@ -74,43 +74,26 @@ do
   check(got == 32768, "Mixed-case Content-Type key resolves")
 end
 
--- ── Test 5: fallback to CFG.max_scan_len when budget table absent ────────────
+-- ── Test 5: no budget table ─────────────────────────────────────────────────
 do
-  -- Simulate a stale config layout by stashing and clearing the budget
-  -- table on the live CFG, then restoring it.
-  local snap = waf.get_config()
-  -- get_config returns a shallow copy, so we can't mutate via it. Instead,
-  -- exercise the fallback by passing an isolated CFG to a fresh util via
-  -- the same module's init.
   local fresh_util = loadfile("configs/lua/cfm_waf_util.lua")()
-  fresh_util.init({ max_scan_len = 1234 })  -- no body_scan_budget at all
-  check(fresh_util.body_budget({ ["content-type"] = "application/json" }) == 1234,
-    "missing body_scan_budget falls back to CFG.max_scan_len")
-  check(fresh_util.body_budget(nil) == 1234,
-    "missing body_scan_budget + nil headers falls back to CFG.max_scan_len")
-
-  fresh_util.init({})  -- both absent
-  check(fresh_util.body_budget(nil) == 2048,
-    "missing CFG entirely defaults to 2048")
-  -- snap unused; included to assert get_config() is still callable post-load.
-  check(type(snap) == "table" and snap.max_scan_len == 2048,
-    "live CFG still exposes max_scan_len = 2048 fallback")
+  fresh_util.init({})
+  check(fresh_util.body_budget({ ["content-type"] = "application/json" }) == 2048 and fresh_util.body_budget(nil) == 2048, "no budget table: 2048")
 end
 
 -- ── Test 5b: defensive config — malformed body_scan_budget must never crash ──
--- A user override (cfm_waf_config.lua) can replace any CFG entry. body_budget
--- runs on every body-aware request, so a bad override must fall back rather
+-- body_budget runs on every body-aware request, so a bad table must fall back rather
 -- than bubble nil / non-numeric values into cap(), where #s <= n would error.
 do
   local cases = {
-    { cfg = { max_scan_len = 4096, body_scan_budget = "not a table" }, want = 4096, label = "non-table -> max_scan_len" },
-    { cfg = { max_scan_len = 4096, body_scan_budget = 1234 },          want = 4096, label = "number -> max_scan_len" },
-    { cfg = { max_scan_len = 4096, body_scan_budget = {} },            want = 4096, label = "empty table -> max_scan_len (no other)" },
-    { cfg = { max_scan_len = 4096, body_scan_budget = { other = 999 } }, want = 999,  label = "only other -> other" },
-    { cfg = { max_scan_len = 4096, body_scan_budget = { json = -1, other = 999 } },     want = 999,  label = "negative json -> other" },
-    { cfg = { max_scan_len = 4096, body_scan_budget = { json = 0,  other = 999 } },     want = 999,  label = "zero json -> other" },
-    { cfg = { max_scan_len = 4096, body_scan_budget = { json = "32k", other = 999 } },  want = 999,  label = "string json -> other" },
-    { cfg = { max_scan_len = 4096, body_scan_budget = { json = -1, other = -1 } },      want = 4096, label = "all bad -> max_scan_len" },
+    { cfg = { body_scan_budget = "not a table" }, want = 2048, label = "non-table -> 2048" },
+    { cfg = { body_scan_budget = 1234 },          want = 2048, label = "number -> 2048" },
+    { cfg = { body_scan_budget = {} },            want = 2048, label = "empty table -> 2048 (no other)" },
+    { cfg = { body_scan_budget = { other = 999 } }, want = 999,  label = "only other -> other" },
+    { cfg = { body_scan_budget = { json = -1, other = 999 } },     want = 999,  label = "negative json -> other" },
+    { cfg = { body_scan_budget = { json = 0,  other = 999 } },     want = 999,  label = "zero json -> other" },
+    { cfg = { body_scan_budget = { json = "32k", other = 999 } },  want = 999,  label = "string json -> other" },
+    { cfg = { body_scan_budget = { json = -1, other = -1 } },      want = 2048, label = "all bad -> 2048" },
     { cfg = {},                                                                          want = 2048, label = "no CFG entries at all -> 2048" },
   }
   for _, c in ipairs(cases) do

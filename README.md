@@ -163,7 +163,7 @@ tokens, stores) lives in `/var/lib/cfm/`.
 | `cfm.blocklists` | external feeds: `BLOCK` / `ALLOW` (nft sets), `CHALLENGE`, `IGNORE` (never banned automatically, no port opened) | [`docs/ignore-list.md`](docs/ignore-list.md) |
 | `cfm.dnat_bypass` / `cfm.dnat_cpanel_bypass` | sources that skip the web / panel DNAT | [`docs/dnat-bypass.md`](docs/dnat-bypass.md) |
 | `kernsec.conf` / `lsm.conf` | kernel hardening and BPF LSM policy | kernsec / cfm-lsm docs |
-| `cfm_waf_config.lua` (optional) | per-rule WAF mode overrides; the daemon copies it for the edge, then reload the edge | [`docs/waf.md`](docs/waf.md) "Promoting a rule" |
+| `detectors.conf` `[waf]` (optional) | what this node sets for its WAF: a rule's mode, times, limits | [`docs/waf.md`](docs/waf.md) "A node's own settings" |
 | `cfm-edge.conf` | the edge configuration, deployed to `/etc/cfm-edge/` | |
 
 **GeoIP / ASN data.** With `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` set,
