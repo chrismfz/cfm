@@ -295,7 +295,9 @@ func (m *manager) maybeReload(parent context.Context) {
 	availableTypes := RegisteredTypes()
 	detectorstatus.UpsertConfiguredSections(configured)
 	detectorstatus.SetLoadedTypes(len(availableTypes))
-	detectorstatus.SetInventory(availableTypes, configuredSections, enabledCount)
+	// (what runs without a section is not missing one)
+	inventory := inventoryTypes(availableTypes, secs.ByName)
+	detectorstatus.SetInventory(inventory, configuredSections, enabledCount)
 	now := time.Now()
 	// No change from current running config: clear any pending reload — UNLESS
 	// a boot-race re-resolution is due. A provisional mail section waiting for
@@ -473,7 +475,12 @@ func (m *manager) maybeReload(parent context.Context) {
 			const bridgeConfigPath = "/var/lib/cfm/lua/cfm_bridge_config.lua"
 			bridgeCfg := webdetectorBridgeConfig(secs.Global, wdKV)
 			// the same for cfm-edge itself, whatever becomes of the Lua's file
-			webdet.PublishEdgeNodeSwitches(edgeNodeSwitches(bridgeCfg))
+			wafOwn, wafRefused := webdet.ReadWAFSection(secs.ByName)
+			for _, r := range wafRefused {
+				logging.Logf("[detectors] [waf] %s ignored: %s", r.Key, r.Why)
+			}
+			webdet.PublishWAFSettingsRefused(wafRefused)
+			webdet.PublishEdgeNodeSwitches(edgeNodeSwitches(bridgeCfg, wafOwn))
 			if err := sslcollector.WriteWebdetectorBridgeConfig(bridgeConfigPath, bridgeCfg, cfmGID); err != nil {
 				logging.Logf("[detectors] cfm_bridge_config.lua write failed path=%s err=%v", bridgeConfigPath, err)
 			} else {

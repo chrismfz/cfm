@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -38,23 +39,56 @@ type EdgeNodeSwitches struct {
 	WAFTestIPs    []string
 	// The panel ports' modes, off | logonly | enforce (PANEL_WAF_MODE, PANEL_FP_POLICY_MODE, PANEL_DECISION_MODE), for where cfm-edge decides there itself.
 	PanelWAF, PanelPolicy, PanelDecision string
+	// What the node sets for its WAF (ReadWAFSettings); cfm-edge has the rest as it ships.
+	WAF []WAFSetting
 }
 
-var publishedEdgeNode atomic.Pointer[EdgeNodeSwitches]
+var (
+	publishedEdgeNode   atomic.Pointer[EdgeNodeSwitches]
+	publishedEdgeNodeAt atomic.Int64 // Unix seconds
+)
 
 // PublishEdgeNodeSwitches is called with every configuration that takes effect.
 func PublishEdgeNodeSwitches(s EdgeNodeSwitches) {
 	s.WAFTestIPs = append([]string(nil), s.WAFTestIPs...)
+	s.WAF = append([]WAFSetting(nil), s.WAF...)
 	publishedEdgeNode.Store(&s)
+	publishedEdgeNodeAt.Store(time.Now().Unix())
 }
 
 func edgeNodeKind() edgePolicyKind {
 	return edgePolicyKind{magic: edgeNodeMagic, spare: edgeNodeSpare, tag: "[edge-node]", what: "the node's switches"}
 }
 
-// EdgeNodePolicyFile: the content number of the file cfm-edge should have, and when it was written.
-func EdgeNodePolicyFile() (seq uint64, written int64, err error) {
-	return edgeNodeKind().newest(defaultStatePath(edgeNodeFile))
+// edgeNodeSlow is how long the file may be behind the configuration: it is looked at once a second, and a write that failed is tried again after 10.
+const edgeNodeSlow = 15
+
+// EdgeNodePolicyFile: the content number of the file cfm-edge should have, when it was written, and whether it is behind the configuration that runs.
+func EdgeNodePolicyFile(now time.Time) (seq uint64, written int64, behind bool, err error) {
+	k := edgeNodeKind()
+	var rows []byte
+	for _, p := range []string{defaultStatePath(edgeNodeFile), k.spare} {
+		file, ferr := os.ReadFile(p)
+		if ferr == nil {
+			var s uint64
+			var w int64
+			var r []byte
+			if s, w, r, ferr = edgePolicyDecode(k.magic, file); ferr == nil && w > written {
+				seq, written, rows = s, w, r
+			}
+		}
+		if err == nil {
+			err = ferr
+		}
+	}
+	if written > 0 {
+		err = nil
+	}
+	// (a clock that went back leaves a time ahead of now: that is long ago too)
+	if s, age := publishedEdgeNode.Load(), now.Unix()-publishedEdgeNodeAt.Load(); s != nil && (age > edgeNodeSlow || age < -60) {
+		behind = !bytes.Equal(rows, edgeNodeRows(*s))
+	}
+	return seq, written, behind, err
 }
 
 // edgeNodeRows is the file but for its first line.
@@ -84,6 +118,13 @@ func edgeNodeRows(s EdgeNodeSwitches) []byte {
 			fmt.Fprintf(&b, "p %s %s\n", m.name, mode)
 			n++
 		}
+	}
+	// The first says that the others are all there are: without it cfm-edge waits for the Lua of an older CFM to tell it.
+	b.WriteString("w on\n")
+	n++
+	for _, x := range s.WAF {
+		fmt.Fprintf(&b, "w %s %s\n", x.Name, x.Value)
+		n++
 	}
 	seen := map[string]bool{}
 	for _, a := range s.WAFTestIPs {

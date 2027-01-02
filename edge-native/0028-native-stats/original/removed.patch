@@ -101,23 +101,29 @@ index eda894794..cdb1fb354 100644
          }
  
 diff --git a/configs/lua/cfm_cache.lua b/configs/lua/cfm_cache.lua
-index 666914d15..d3db0fab9 100644
+index 666914d15..3f6fe9eda 100644
 --- a/configs/lua/cfm_cache.lua
 +++ b/configs/lua/cfm_cache.lua
-@@ -21,5 +21,4 @@
+@@ -15,5 +15,4 @@
+ --   note_skip(why)            cfm.lua let a request by without asking
+ --   observe()                 the X-CFM-Cache debug stamp
+---   stats()                   for edge_health `native-cache` (cfm_native.lua)
+ -- micro_setcookie_filter, micro_note and observe stand back where cfm-edge did their work itself (by_edge, below).
+ -- When cfm-edge says nothing (no policies loaded yet, a conf without the directive) nothing is cached, and it is
+@@ -21,5 +20,4 @@
  
  local bcfg = require "cfm_bridge_cfg" -- the switches (~10 s TTL)
 -local shd  = require "cfm_shdict"     -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
  
  local _M = {}
-@@ -63,5 +62,5 @@ local function native()
+@@ -63,5 +61,5 @@ local function native()
  end
  
 --- An answer: { ok, gen, secs, old, site, why }; false for a host without a policy, nil for "not reported" (counted).
 +-- An answer: { ok, gen, secs, old, site, why }; false for a host without a policy, nil for "not reported" (cfm-edge counts it).
  local function ask(f, ...)
    local C = native()
-@@ -69,12 +68,5 @@ local function ask(f, ...)
+@@ -69,12 +67,5 @@ local function ask(f, ...)
    local ok, v = pcall(f, C, ...)
    if ok and v == 2 then return false end
 -  if not ok or v ~= 0 and v ~= 1 then
@@ -131,7 +137,7 @@ index 666914d15..d3db0fab9 100644
 +  if not ok or v ~= 0 and v ~= 1 then return nil end
    return { ok = v == 1, gen = tonumber(_out.version), secs = tonumber(_out.ttl), old = tonumber(_out.old),
      site = tonumber(_out.site), why = v == 1 and "ok" or _ffi.string(_out.why, _out.why_len) }
-@@ -342,10 +334,4 @@ end
+@@ -342,10 +333,4 @@ end
  
  -- native: this cfm-edge has the rules; none: requests it said nothing of, since the edge's start.
 -function _M.stats()

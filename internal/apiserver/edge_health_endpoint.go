@@ -617,6 +617,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	findings = append(findings, nativeUploadsFinding(ctx, engine, time.Unix(now, 0), &sev))
 	findings = append(findings, nativeFlowFinding(ctx, engine, time.Unix(now, 0), &sev))
 	findings = append(findings, nativePanelFinding(ctx, engine, time.Unix(now, 0), &sev))
+	findings = append(findings, wafSettingsFinding(ctx, engine, time.Unix(now, 0), &sev))
 	findings = append(findings, nativeAskFinding(ctx, engine, time.Unix(now, 0), &sev))
 	findings = append(findings, nativePostFinding(ctx, engine, &sev))
 

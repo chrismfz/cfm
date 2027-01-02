@@ -199,65 +199,34 @@ eq("nobody is asked", told, nil)
 eq("what /stats has: the rules' modes", waf.get_config().rule_sqli, "block")
 eq("and the Lua's settings", waf.get_config().push_cooldown_sec, 60)
 
--- What a node sets for itself: a fresh worker tells the engine
-do
-  logged = {}
-  package.loaded.cfm_waf = nil
-  package.loaded.cfm_waf_config = { rule_sqli = "logonly", block_ttl_sec = 60, auth_window_sec = 30, xmlrpc_jetpack_nets = { "10.0.0.0/8", "192.0.2.0/24" },
-    push_cooldown_sec = 5, rule_xss = true, body_scan_wide = 0, no_such = 1 }
-  engine.refuses["302"] = true
-  waf = require("cfm_waf")
-  engine.back()
-  check()
-  eq("a rule's mode, by its number", engine.node["301"], "logonly")
-  eq("a time", engine.node.block_ttl_sec, "60")
-  eq("the login window, the engine's and the Lua's", engine.node.auth_window_sec .. "/" .. waf.auth_window_sec(), "30/30")
-  eq("networks", engine.node.xmlrpc_jetpack_nets, "10.0.0.0/8,192.0.2.0/24")
-  eq("the Lua's own is not told", engine.node.push_cooldown_sec, nil)
-  eq("the second look", told.wide, 0)
-  local text = table.concat(logged, "\n")
-  eq("what the engine refuses is said", text:find("cfm_waf_config.lua: NOT applied, nothing that the engine knows: 302=true", 1, true) ~= nil, true)
-  eq("and what nobody knows", text:find("cfm_waf_config.lua: no_such ignored", 1, true) ~= nil, true)
-  local c = waf.get_config()
-  eq("/stats", c.rule_sqli .. "/" .. c.block_ttl_sec .. "/" .. c.push_cooldown_sec, "logonly/60/5")
-end
-
--- No setting of a node, whatever its shape, may leave a worker without the WAF
-local function fresh(cfg)
-  logged = {}
-  engine.node, engine.refuses = {}, {}
-  package.loaded.cfm_waf, package.loaded.cfm_waf_config = nil, cfg
-  waf = require("cfm_waf")
-  engine.back()
-  check()
-  return table.concat(logged, "\n")
-end
+-- What a node sets for its WAF is cfm-edge's, and the Lua goes by it from the next request on, without a reload
 do
   say = { hits = { { 301, BLOCK, 10, "WAF_SQLI" } }, head = 1, cleared = BLOCK, cleared_head = 1 }
-  local odd = setmetatable({}, { __tostring = function() error("no") end })
-  for name, cfg in pairs({
-    ["a list in a list"] = { xmlrpc_jetpack_nets = { { "192.0.64.0", 18 }, true, "10.0.0.0/8" } },
-    ["a rule's mode that is a list"] = { rule_sqli = { true } },
-    ["a value that cannot be written"] = { rule_sqli = odd },
-    ["a function"] = { rule_sqli = print, block_ttl_sec = print, body_scan_wide = {}, max_header_lines = {} },
-  }) do
-    fresh(cfg)
-    local first = last[1]
-    check()
-    eq(name .. ": a verdict on the first request and the next", tostring(first) .. " " .. tostring(last[1]), "WAF_SQLI WAF_SQLI")
-    if name == "a list in a list" then eq("what is an address stays", engine.node.xmlrpc_jetpack_nets, "10.0.0.0/8") end
-  end
-  local text = fresh({ rule_sqli = false, block_ttl_sec = 60.5, auth_window_sec = 0, auth_burst_threshold = math.huge, xmlrpc_post_window_sec = 1e9, body_scan_wide = -1 })
-  eq("false is disabled", engine.node["301"] .. "/" .. waf.get_config().rule_sqli, "disabled/disabled")
-  eq("whole numbers, within what the engine takes", table.concat({ engine.node.block_ttl_sec, engine.node.auth_window_sec, engine.node.auth_burst_threshold,
-    engine.node.xmlrpc_post_window_sec }, " "), "60 1 4294967295 86400")
-  eq("the Lua's window is the engine's", waf.auth_window_sec(), 1)
-  eq("nothing refused", text:find("NOT applied", 1, true), nil)
-  check(); eq("no second look", told.wide, 0)
-  engine.refuses["301"] = true
-  package.loaded.cfm_waf, package.loaded.cfm_waf_config = nil, { rule_sqli = "off" }
-  waf = require("cfm_waf"); engine.back(); check()
-  eq("a word that is no mode: the shipped one stays, in /stats too", waf.get_config().rule_sqli, "block")
+  check(); eq("nobody says: as it ships", told.wide .. " " .. waf.auth_window_sec() .. " " .. waf.get_config().push_cooldown_sec, "32768 20 60")
+  engine.settings = { wide = 0, login_secs = 30, push_secs = 5, json = 100, form = 50, max_headers = 100, more_headers = 2, redirect = 0 }
+  eq("on", waf.enabled(), true)
+  check()
+  local c, util = waf.get_config(), require("cfm_waf_util")
+  eq("the second look, and the login window", told.wide .. " " .. waf.auth_window_sec(), "0 30")
+  eq("the rest", table.concat({ c.push_cooldown_sec, c.max_header_lines, c.max_header_lines_mode, tostring(c.wc_cart_crawl_redirect) }, " "), "5 100 block false")
+  eq("how much of a body", table.concat({ util.body_budget({ ["content-type"] = "application/json" }), util.body_budget({ ["content-type"] = "application/x-www-form-urlencoded" }),
+    util.body_budget({}) }, " "), "100 50 2048")
+  engine.settings = { more_headers = 0, max_headers = 1000 }
+  waf.enabled()
+  eq("nobody minds how many header lines", table.concat({ tostring(select(1, util.header_lines())), tostring(select(2, util.header_lines())) }, " "), "1000 false")
+  engine.settings = { enabled = 0 }
+  eq("off, from the next request on", waf.enabled(), false)
+  engine.settings = {}
+  waf.enabled()
+  engine.settings = { wide = 7 }
+  check(); eq("a change while a body was read counts for the question", told.wide, 7)
+  engine.settings = { enabled = 0 }
+  waf.enabled()
+  engine.settings = nil
+  eq("a file that says nothing any more changes nothing", waf.enabled(), false)
+  engine.settings = {}
+  eq("and back", waf.enabled(), true)
+  eq("as it ships", waf.get_config().push_cooldown_sec .. " " .. waf.get_config().max_header_lines .. " " .. waf.get_config().max_header_lines_mode, "60 1000 logonly")
 end
 
 if fails > 0 then os.exit(1) end

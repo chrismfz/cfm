@@ -5,6 +5,7 @@ import { coverageBadge, coverageSummaryItems, unitStateText } from './detector-c
 import {
   enabledOn, countChanges, sectionId, parseSectionId, sectionState, headerCounts,
   matchesQuery, matchingKeys, splitDuration, joinDuration, DURATION_UNITS, compactDiff,
+  newSectionKeys, sectionTypes,
 } from './detectors-model.js';
 
 // The Detectors page: a section list on the left, one section's form on the
@@ -190,7 +191,8 @@ function detectorMeta(sectionName){
 }
 
 function metaFor(sec){
-  return detectorMeta(sec?.name) || detectorMeta(detectorTypeFromSectionName(sec?.name));
+  for(const type of sectionTypes(sec?.name)){ const m = detectorMeta(type); if(m) return m; }
+  return null;
 }
 
 function findSection(list, name){
@@ -228,10 +230,14 @@ function uniqueCoreSectionName(base){
 }
 
 function addCoreFromTemplate(typeKey, template){
+  if(typeKey === 'waf' && findSection(state.draft.core, 'waf')){
+    // there is one, or nothing reads the other
+    selectView(sectionId('core', 'waf'));
+    setStatus('There is a [waf] section already: this is it.');
+    return;
+  }
   const name = uniqueCoreSectionName(typeKey);
-  const keys = clone(template||{});
-  if(!Object.prototype.hasOwnProperty.call(keys,'ENABLED')) keys.ENABLED = '0';
-  if(!Object.prototype.hasOwnProperty.call(keys,'BLOCK')) keys.BLOCK = 'dryrun';
+  const keys = newSectionKeys(typeKey, template);
   state.draft.core = state.draft.core || [];
   state.draft.core.push({ name, kind: 'core', enabled: enabledOn(cleanScalar(keys.ENABLED)), keys });
   selectView(sectionId('core', name));
@@ -398,12 +404,6 @@ function isThresholdKey(k){
 
 function isPermanentBlock(v){
   return ['permanent', 'perm'].includes(String(v||'').trim().toLowerCase());
-}
-
-function detectorTypeFromSectionName(sectionName){
-  const name = String(sectionName || '').trim().toLowerCase();
-  if(!name) return '';
-  return name.split('.')[0].split('_')[0];
 }
 
 // ── validation ───────────────────────────────────────────────────────────
@@ -993,7 +993,7 @@ function renderAll(){
 }
 
 function buildCatalogDefaultsConfig(){
-  const core = (state.catalog||[]).map((m)=>({ name: m.type_key, kind: 'core', enabled: false, keys: { ENABLED: '0', BLOCK: 'dryrun', ...(m.defaults_template||{}) } }));
+  const core = (state.catalog||[]).map((m)=>({ name: m.type_key, kind: 'core', enabled: false, keys: newSectionKeys(m.type_key, m.defaults_template) }));
   return { global: { DEFAULT_EVERY: '30s', DEFAULT_WINDOW: '10m', DEFAULT_COOLDOWN: '20m' }, core, leniency: [], advanced: [], examples: [] };
 }
 

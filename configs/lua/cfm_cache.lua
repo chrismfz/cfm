@@ -14,7 +14,6 @@
 --   micro_note()              the log phase: remembers a page that could not be stored
 --   note_skip(why)            cfm.lua let a request by without asking
 --   observe()                 the X-CFM-Cache debug stamp
---   stats()                   for edge_health `native-cache` (cfm_native.lua)
 -- micro_setcookie_filter, micro_note and observe stand back where cfm-edge did their work itself (by_edge, below).
 -- When cfm-edge says nothing (no policies loaded yet, a conf without the directive) nothing is cached, and it is
 -- counted. The switches: SITE_CACHE (all of it) and MICRO_CACHE_ENFORCE (Tier B: 0 is a dry run).

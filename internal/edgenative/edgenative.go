@@ -76,6 +76,13 @@ type TablesCount struct {
 	NoneAt int64 `json:"none_at"` // the last None; 0: none, or an older Lua
 }
 
+// WAFSettings: Own, how many of the node's own it goes by; Refused, the names of those that it does not know.
+type WAFSettings struct {
+	Enabled bool     `json:"enabled"`
+	Own     int      `json:"own"`
+	Refused []string `json:"refused"`
+}
+
 // GeoOn reports whether conf holds the directive outside a comment.
 func GeoOn(conf []byte) bool {
 	for l := range strings.Lines(string(conf)) {
@@ -324,8 +331,12 @@ type Stats struct {
 		// Uploads counts what was not handed over for its scan; nil: a cfm-edge that does not say.
 		Uploads *Uploads `json:"uploads"`
 		Flow    *Flow    `json:"flow"` // nil: a cfm-edge without it
-		Ask     *Ask     `json:"ask"`  // nil: a cfm-edge without it
-		Post    *Post    `json:"post"` // nil: a cfm-edge without it
+		// Node is the daemon's file of switches (edge-node.policy); nil: a cfm-edge without it.
+		Node *Tables `json:"node"`
+		// WAFSettings is what the edge goes by of what the node sets for its WAF; nil: a cfm-edge without it, or the daemon's file does not say.
+		WAFSettings *WAFSettings `json:"waf_settings"`
+		Ask         *Ask         `json:"ask"`  // nil: a cfm-edge without it
+		Post        *Post        `json:"post"` // nil: a cfm-edge without it
 		// HTTP3 is the list of the sites that offer HTTP/3; nil: a cfm-edge without it.
 		HTTP3 *HTTP3 `json:"http3"`
 	} `json:"native"`

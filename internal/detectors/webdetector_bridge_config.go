@@ -73,7 +73,7 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 }
 
 // edgeNodeSwitches is what cfm-edge itself has to know of them (internal/webdetector/edge_node.go).
-func edgeNodeSwitches(c sslcollector.WebdetectorBridgeConfig) webdet.EdgeNodeSwitches {
+func edgeNodeSwitches(c sslcollector.WebdetectorBridgeConfig, waf []webdet.WAFSetting) webdet.EdgeNodeSwitches {
 	return webdet.EdgeNodeSwitches{
 		CookieRefresh: c.ClearanceRefresh,
 		CookieLifeSec: c.CookieLifeSec,
@@ -85,5 +85,6 @@ func edgeNodeSwitches(c sslcollector.WebdetectorBridgeConfig) webdet.EdgeNodeSwi
 		PanelWAF:      c.PanelWAFMode,
 		PanelPolicy:   c.PanelFPPolicyMode,
 		PanelDecision: c.PanelDecisionMode,
+		WAF:           waf,
 	}
 }

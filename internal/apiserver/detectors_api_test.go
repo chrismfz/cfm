@@ -329,3 +329,23 @@ func TestDetectorsPreviewDiffsAgainstTheFileOnDisk(t *testing.T) {
 		t.Fatalf("one changed key should be one line out, one in:\n- %q\n+ %q", minus, plus)
 	}
 }
+
+// What cfm-admin starts a [waf] section with is saved, what would change nothing is not.
+func TestValidateDetectorDraft_WAF(t *testing.T) {
+	for _, x := range []struct {
+		name string
+		keys map[string]string
+		errs int
+	}{
+		{"waf", map[string]string{"ENABLED": "1"}, 0},
+		{"waf", map[string]string{"ENABLED": "0", "RULE_402": "challenge_click", "BLOCK_TTL_SEC": ""}, 0},
+		{"waf", map[string]string{"ENABLED": "1", "BLOCK": "dryrun", "RULE_402": "1"}, 2},
+		// (nothing reads it, which waf-settings says: a file that has one already must still be saved)
+		{"waf_2", map[string]string{"RULE_402": "block"}, 0},
+	} {
+		cfg := detectorscfg.AdminConfig{Core: []detectorscfg.AdminSection{{Name: x.name, Kind: "core", Keys: x.keys}}}
+		if got := validateDetectorDraft(cfg); len(got) != x.errs {
+			t.Errorf("[%s] %v: %v", x.name, x.keys, got)
+		}
+	}
+}

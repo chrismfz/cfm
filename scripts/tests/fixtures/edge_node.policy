@@ -1,4 +1,4 @@
-CFMNODE1 7 1700000000 449495cd8eafd274f1f474115321995aa61ede1517ed8f8e1efefc7addab362c
+CFMNODE1 7 1700000000 c8baa23c1524672c08ed8f58659bd5c25775a78cf2f60f95f83c27a73a3abfc2
 s cookie_refresh 1
 s cookie_life 3600
 s cadence 0
@@ -7,6 +7,9 @@ s site_cache 1
 s micro_cache 0
 p waf logonly
 p decision off
+w on
+w 402 logonly
+w block_ttl_sec 60
 t 2001:db8::7
 t 203.0.113.7
-end 10
+end 13

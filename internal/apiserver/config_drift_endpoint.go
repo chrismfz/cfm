@@ -237,7 +237,7 @@ func diffDetectorsConfig(stock, live detconf.Sections) configdrift.DetectorsRepo
 		typ, _ := detconf.SplitTypeInstance(base)
 		// Built in when absent (the daemon runs the stock values), so a
 		// config without them is not missing anything.
-		return typ == "cfm_endpoints" || typ == "api_abuse" || typ == "login_bruteforce"
+		return typ == "cfm_endpoints" || typ == "api_abuse" || typ == "login_bruteforce" || typ == "waf"
 	})
 	// The EDGE_* keys were OPENRESTY_* until 2026-12 and the daemon reads
 	// either spelling: a key the other side has under its other name is

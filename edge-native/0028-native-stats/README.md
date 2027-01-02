@@ -1,6 +1,6 @@
 # 0028: what cfm-edge says of itself, by the Lua
 
-`original/removed.patch` is what this change took out of `configs/`, verbatim, as a diff against commit `eda1986f`, a `main` that still ran it. No file went whole: `git show eda1986f:configs/lua/cfm_native.lua` has the first of them.
+`original/removed.patch` is what this change took out of `configs/`, verbatim, as a diff against commit `3026c431`, a `main` that still ran it. No file went whole: `git show 3026c431:configs/lua/cfm_native.lua` has the first of them.
 
 ## What it did
 
@@ -23,7 +23,7 @@ The goal is an edge without Lua (cfm-edge `NATIVE-FLOW.md`, step 6). And where a
 
 ## Where it lives now
 
-cfm-edge: `cfm_stats;` in the location (`modules/ngx_cfm/src/stats.rs`, `asked.rs`), first in the cfm-edge built after 1.31.11-20270102.083000. It counts where it is asked, in the functions that the Lua calls.
+cfm-edge: `cfm_stats;` in the location (`modules/ngx_cfm/src/stats.rs`, `asked.rs`), first in the cfm-edge built after 1.31.11-20270102.102200. It counts where it is asked, in the functions that the Lua calls.
 
 ## Behaviour kept and changed
 

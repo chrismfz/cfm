@@ -503,8 +503,6 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the `hostsecrets` `Dir` (`/var/lib/cfm/secrets`; `SetDirForTest`, which
     also clears the per-process token caches, from a `TestMain` or per test
     before resolving a token);
-  - the `wafconfig` `SourcePath` / `LuaPath` (set per test; the sync is
-    started only by the daemon, never by the detectors manager);
   - the `webdetector` `ChallengeGroupsPath` (`/var/lib/cfm/challenge_groups.json`,
     set by the webdetector `TestMain`; saved only by the daemon);
   - the `webdetector` `FormAbusePath` (`/var/lib/cfm/form_abuse.json`, the
@@ -663,6 +661,10 @@ with its nft ban held per rule (`HoldAutoblock`), and the ban is decided
 apart from the 403 (`docs/waf.md` playbook "Exception"). Reference: `docs/waf.md`
 (FP case studies, excludes, the promotion playbook),
 `docs/challenge-waf-release-checklist.md`.
+
+**What one node sets for its WAF is `[waf]` in `detectors.conf`** (`webdetector/waf_settings.go`; `docs/waf.md` "A node's own settings"), handed to cfm-edge in
+`edge-node.policy`. The defaults stand in cfm-edge alone; `configs/lua/cfm_waf.lua`'s `CFG` is only what the Lua goes by where the edge does not say. A new setting: cfm-edge's
+`cfm_flow/src/settings.rs` or `cfm_waf/src/judge.rs`, `wafSetting` here, and a line in `scripts/tests/fixtures/waf_settings.txt`, which both repositories hold.
 
 **`docs/waf-rules-ledger.md` is the memory of the rules**: one row per rule
 with its age, tier, fleet hits, false positives, what was tried, and a verdict

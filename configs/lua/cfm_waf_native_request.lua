@@ -5,7 +5,7 @@
 -- both are for a client who has solved a challenge. No WAF rule and no part of the verdict is
 -- decided in Lua (edge-native/0008, 0010 to 0014 and 0021).
 --
--- Told once per worker: what the node sets for itself (cfm_waf_config.lua). A worker says once
+-- What the node sets for itself is cfm-edge's, and is asked for here (`settings`). A worker says once
 -- which rules it does not have:
 --   [cfm_waf] kind=waf_request_native rules=<how many it runs> not_run=<ids, or ->
 --
@@ -50,7 +50,6 @@ typedef struct {
   const uint32_t *silent;
 } cfm_waf_decision_t;
 int cfm_waf_decide_v1(void *r, const cfm_waf_request_t *in, const cfm_waf_decide_t *how, cfm_waf_decision_t *out);
-int cfm_waf_node_v1(const char *name, size_t name_len, const char *value, size_t value_len);
 ]]
 function _M.cdef(f) pcall(f.cdef, CDEF) end -- a second cdef throws
 
@@ -61,7 +60,7 @@ local COUNTS = { [501] = 1, [502] = 2, [512] = 4 } -- in `uncounted`
 
 local pushes -- cfm-edge's count of what the daemon was told (push_ffi); nil: not looked for yet
 local C_hold, C_said -- the comparison of step 5.5; nil: an older cfm-edge
-local CFG, own, silent -- cfm_waf.lua's settings, those of the node's own that are the engine's, its native_silent
+local CFG, silent -- cfm_waf.lua's settings, its native_silent
 local started, on, why = false, false, "start"
 local of_any_method = false -- the engine keeps a DELETE's or a GET's body from every rule but 448 (engine 23)
 local USUAL = { post = true, put = true, patch = true }
@@ -82,41 +81,23 @@ local function symbol(name)
   return ok and f or nil
 end
 
--- A setting's value as the engine reads it. false is the mode "disabled", as it always was here; a
--- number is a whole one, and a window within the engine's day; of a list, what is no text is left out.
-local function as_text(name, value)
-  if value == false then return "disabled" end
-  if type(value) == "table" then
-    local l = {}
-    for _, v in ipairs(value) do if type(v) == "string" then l[#l + 1] = v end end
-    return table.concat(l, ",")
-  end
-  local n = not name:find("^%d+$") and tonumber(value)
-  if n and n == n then
-    local window = name:find("_window_sec$") ~= nil
-    return ("%.0f"):format(math.floor(math.max(window and 1 or 0, math.min(n, window and 86400 or 4294967295))))
-  end
-  return tostring(value)
-end
-
--- What the node sets for itself, name by name; a rule by its number. One that the engine does not
--- know stays without effect, is said, and is no longer `own`.
-local function tell_own(set)
-  local refused = {}
-  for name, value in pairs(own or {}) do
-    local text = as_text(name, value)
-    if not (set and set(name, #name, text, #text) == 1) then
-      refused[#refused + 1] = name .. "=" .. text
-      own[name] = nil
-    elseif value == false then
-      own[name] = text
-    end
-  end
-  if refused[1] then
-    table.sort(refused)
-    log(ngx.ERR, "cfm_waf_config.lua: NOT applied, ", set and "nothing that the engine knows" or "this cfm-edge takes no settings", ": ",
-      (table.concat(refused, " "):sub(1, 500):gsub("[^\32-\126]", "?")))
-  end
+-- What the node sets for its WAF is cfm-edge's: it has the defaults, and the node's own from the daemon's file (its
+-- waf_settings.rs). What the Lua still acts on is put into cfm_waf.lua's CFG when it is new. 0, or an older cfm-edge: nothing changes here, and a worker that was
+-- never told otherwise goes by what it ships.
+local C_settings, set, settings_at
+local function settings()
+  if not C_settings then return end
+  local at = tonumber(C_settings(set))
+  if at == 0 or at == settings_at then return end
+  settings_at = at
+  CFG.enabled = set.enabled == 1
+  CFG.max_header_lines = set.more_headers == 0 and 0 or tonumber(set.max_headers)
+  CFG.max_header_lines_mode = set.more_headers == 2 and "block" or "logonly"
+  CFG.wc_cart_crawl_redirect = set.redirect == 1
+  CFG.push_cooldown_sec, CFG.auth_window_sec = tonumber(set.push_secs), tonumber(set.login_secs)
+  CFG.body_scan_wide = tonumber(set.wide)
+  CFG.body_scan_budget = { other = tonumber(set.other), urlencoded = tonumber(set.form), json = tonumber(set.json), xml = tonumber(set.xml),
+    multipart = tonumber(set.multipart) }
 end
 
 local function start()
@@ -149,45 +130,20 @@ local function start()
   tables = ok_t and type(tables) == "table" and tables or {}
   addr, client_key = tables.addr, tables.count_key
   on = true
-  -- last, and caught: no setting of a node may leave a worker without the WAF
-  local told, err = pcall(tell_own, symbol("cfm_waf_node_v1"))
-  if not told then log(ngx.ERR, "cfm_waf_config.lua: NOT applied: ", (tostring(err):gsub("[^\32-\126]", "?"))) end
-  -- from here on this worker's cfm-edge may ask about a request without a body itself (its NATIVE-FLOW.md, step 5.4 b)
-  pcall(ffi.cdef, "void cfm_waf_told_v1(int enabled, uint32_t max_headers, uint32_t body_budget);")
-  local tell_all = symbol("cfm_waf_told_v1")
-  if told and tell_all then
-    -- (the budget of a request that names no type of body: the engine reads the query by it too)
-    pcall(tell_all, CFG.enabled == true and 1 or 0, (util.header_lines()), math.min(util.body_budget({}), 1e9))
-  end
-  -- and about one with a body (step 5.6): how far it reads one of each type, and how far the second look goes
-  pcall(ffi.cdef, "void cfm_waf_budgets_v1(const uint32_t *of, size_t n);")
-  local tell_budgets = symbol("cfm_waf_budgets_v1")
-  if told and tell_budgets then
-    local of = {}
-    for i, t in ipairs({ "", "application/x-www-form-urlencoded", "application/json", "application/xml", "multipart/form-data" }) do
-      of[i] = math.min(util.body_budget({ ["content-type"] = t }), 1e9)
-    end
-    of[6] = math.max(0, math.min(tonumber(CFG.body_scan_wide) or 0, util.BODY_CUT))
-    pcall(tell_budgets, ffi.new("uint32_t[6]", of), 6)
-  end
-  -- and, for the panel ports, what becomes of a request with more header lines than are read: 0 nothing, 1 it is logged, 2 refused
-  pcall(ffi.cdef, "void cfm_waf_headers_v1(int how);")
-  local tell_headers = symbol("cfm_waf_headers_v1")
-  if told and tell_headers then
-    pcall(tell_headers, not select(2, util.header_lines()) and 0 or CFG.max_header_lines_mode == "block" and 2 or 1)
-  end
-  -- and do what follows from a hit (step 5.5): how often it may tell the daemon of one client, and whether rule 530 sends a crawler on. A window that
-  -- is no whole number of seconds within a day it is not told, and then hits stay here
   pcall(ffi.cdef, [[
-    void cfm_hit_told_v1(uint32_t push_secs, int redirect);
+    typedef struct { uint32_t size, enabled, max_headers, more_headers, redirect, push_secs, login_secs,
+                     other, form, json, xml, multipart, wide; } cfm_waf_settings_t;
+    unsigned int cfm_waf_settings_v1(cfm_waf_settings_t *out);
+  ]])
+  set = ffi.new("cfm_waf_settings_t")
+  set.size = ffi.sizeof(set)
+  C_settings = symbol("cfm_waf_settings_v1")
+  -- what follows from a hit, next to what cfm-edge would do (step 5.5)
+  pcall(ffi.cdef, [[
     int cfm_hit_hold_v1(void *r);
     void cfm_hit_said_v1(void *r, int what, const char *text, size_t len, const char *key, size_t key_len, uint32_t secs);
   ]])
   C_hold, C_said = symbol("cfm_hit_hold_v1"), symbol("cfm_hit_said_v1")
-  local tell_hits = symbol("cfm_hit_told_v1")
-  if told and tell_hits and _M.whole_secs(CFG.push_cooldown_sec) then
-    pcall(tell_hits, CFG.push_cooldown_sec, CFG.wc_cart_crawl_redirect == false and 0 or 1)
-  end
 end
 
 -- A string the caller does not have is NULL: the engine's rules on it match nothing.
@@ -260,6 +216,7 @@ end
 function _M.decide(ctx, line)
   if not started then start() end
   if not on then return nil, why end
+  settings() -- (the body may have taken long: cfm-edge asks the same by what the node sets now)
   if untold(ctx) then line = nil end
   -- (what comes to a panel's own port is the panel's, whatever name it is asked by)
   how.flags = (ctx.panel_port and 0 or host_flags(ctx.host)) + (ctx.critical_only == true and 1 or 0)
@@ -369,16 +326,16 @@ function _M.said(what, text, key, secs)
   C_said(get_request(), what, text, #text, key, #key, secs or 0)
 end
 
--- cfm_waf.lua's, at a worker's first request, whatever becomes of that: cfm-edge itself waits for it.
-function _M.begin() if not started then start() end end
-
--- cfg: cfm_waf.lua's settings; own_settings: { [<name, or a rule's number as text>] = value }, those that the
--- node sets for itself and the engine acts on; native_silent: cfm_waf.lua's.
-function _M.init(cfg, own_settings, native_silent)
-  CFG, own, silent = cfg, own_settings, native_silent
+-- cfm_waf.lua's, at each request, whatever becomes of that.
+function _M.begin()
+  if not started then start() end
+  settings()
 end
 
+-- cfg: cfm_waf.lua's settings; native_silent: cfm_waf.lua's.
+function _M.init(cfg, native_silent) CFG, silent = cfg, native_silent end
+
 -- tests only: starts the worker anew; functions: in place of the engine's, by name.
-function _M._restart(functions) started, on, why, of_any_method, C = false, false, "start", false, functions; pushes, C_hold, C_said = nil end
+function _M._restart(functions) started, on, why, of_any_method, C = false, false, "start", false, functions; pushes, C_hold, C_said, C_settings, settings_at = nil end
 
 return _M

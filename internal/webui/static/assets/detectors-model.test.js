@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isOn, keyChanges, countChanges, sectionId, parseSectionId, sectionState,
   headerCounts, matchesQuery, matchingKeys, splitDuration, joinDuration,
+  newSectionKeys, sectionTypes
 } from './detectors-model.js';
 
 const saved = () => ({
@@ -155,4 +156,19 @@ test('compactDiff: no change, an empty diff and a line that starts with a diff s
   // A file line that itself starts with "-" or "@@" is content after the header.
   const hunks = compactDiff('--- f\n+++ f\n@@ -1,2 +1,3 @@\n [a]\n+-- note\n @@ odd\n', 0);
   assert.deepEqual(hunks, [{ section: 'a', line: 2, lines: [{ kind: '+', text: '-- note' }] }]);
+});
+
+test('newSectionKeys: a detector that would block starts as a dry run, and [waf] has no BLOCK', () => {
+  assert.deepEqual(newSectionKeys('ssh_auth', { WINDOW: '5m' }), { ENABLED: '0', BLOCK: 'dryrun', WINDOW: '5m' });
+  assert.deepEqual(newSectionKeys('ssh_auth', { ENABLED: '1', BLOCK: '1h' }), { ENABLED: '1', BLOCK: '1h' });
+  assert.deepEqual(newSectionKeys('waf', { ENABLED: '1' }), { ENABLED: '1' });
+  assert.deepEqual(newSectionKeys('waf'), { ENABLED: '0' });
+});
+
+test('sectionTypes: the whole type comes before its first word', () => {
+  assert.deepEqual(sectionTypes('waf_security.leniency'), ['waf_security.leniency', 'waf_security', 'waf']);
+  assert.deepEqual(sectionTypes('custom:mine'), ['custom:mine', 'custom']);
+  assert.deepEqual(sectionTypes('ssh_2'), ['ssh_2', 'ssh']);
+  assert.deepEqual(sectionTypes('waf'), ['waf']);
+  assert.deepEqual(sectionTypes(''), []);
 });
