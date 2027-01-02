@@ -1558,7 +1558,7 @@ on every GET, so they are not asked as the rules above:
 - **How far they read is the engine's**, whatever `max_scan_len` says: mostly 8 KB of a
   path or a query, 2 KB for the rules on single parameters, and of a body as far as `body_scan_budget`
   says for its type. Some read a query or a body to 2 KB, some all of it whatever the budget (304, 326,
-  338, 440, 601, and the CVE rules but for 10011's and 10030's marks): "Behaviour kept and changed"
+  338, 440, 601, 303 for the shapes of an attack, and the CVE rules but for 10011's and 10030's marks): "Behaviour kept and changed"
   in `edge-native/0011-waf-query-body-rules` and `0013-waf-cve-rules`. Of a value that goes into
   an evidence line (10034, 10036) it gives 128 bytes.
 - **The rules that count** (501, 512 and a HEAD of 502): the engine says that a request counts and
@@ -3276,6 +3276,11 @@ value="wide=301:SQLI len=<bytes>"`). The first question, and what is done with i
 one costs it nothing (`kind=waf_wide_error`; after three the worker asks it no more). A rule that is excluded
 or `disabled` is not named, and an exclude of 427 / 428 ends it for a site.
 
+- **303 reads past the budget itself** (since its rev 2, 2027-01-02): it looks for `__proto__` in all that is held of a body, 32 KB. Past the budget
+  it wants the word as an attack has it, `JS_PROTO_DEEP`: in a path behind a `:`, in brackets, as the key of a JSON object, or at the start of a field's name.
+  The word alone stands in about one of 20 files of the sites themselves (1,072 of 24,118 JavaScript, PHP and JSON files of two nodes, read on 2027-01-02; those shapes in none), so who saves
+  a script behind 8 or 16 KB of a form is let be; in the budget the word alone is enough, as before. A `WIDE:303` is then the word as an attack does not write it, or a shape on a site that only logs 303.
+  **Before `body_scan_budget` goes up**, the word alone has to keep its reach of today: with 32 KB for it, that script would be a 403.
 - **It is a burn-in:** once the hits are read (`scripts/waf_rule_ledger.py look --rules 427,428 --tag WIDE`; behind another hit only the evidence line tells) and no visitor is among
   them, `body_scan_budget` goes up and the second question away.
 - **Which rules:** those that read by the budget. 322 to 325 and 327 read 2 KB whatever it is, and the rules of phase
