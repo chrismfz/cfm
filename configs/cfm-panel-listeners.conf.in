@@ -23,7 +23,7 @@ map $http_upgrade $cfm_connection_upgrade {
 # Who decides on a request to cPanel's ports, by listener: `compare`: cfm_panel.lua does, and cfm-edge says at the end whether it would have done the same
 # (its NATIVE-PANEL.md, P2); `on`: cfm-edge does, and no Lua runs. To set one: /etc/cfm-edge/cfm-panel.conf, a line such as `12087 on;`.
 # `cfm_flow solved <port>;` is where the cookie of a solved challenge comes from: cfm-edge remembers the browser for 10 minutes, and lets it in to the
-# panel's login if it comes back without a good cookie, rather than send it round for ever.
+# panel's login if it comes back without a good cookie (this edge has an old secret of the daemon's, or the daemon has none), rather than send it round for ever.
 map $server_port $cfm_panel_mode {
     default compare;
     include /etc/cfm-edge/cfm-panel.con[f];

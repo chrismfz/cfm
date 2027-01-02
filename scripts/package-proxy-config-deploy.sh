@@ -743,7 +743,7 @@ process_engine() {
         grep -qaF cfm_panel_solved_v1 "$pe_bin" || pe_rc=$?
         if [ "$pe_rc" -eq 1 ]; then
             echo "################################################################"
-            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's panel listeners (no cfm_flow panel)."
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's panel listeners (no cfm_flow panel, or no cfm_flow solved)."
             echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
             echo "WARNING: the edge goes on with its present config. Upgrade cfm-edge, then run:"
             echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"

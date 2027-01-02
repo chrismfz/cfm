@@ -1483,8 +1483,8 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
             return allow_origin(mode, "daemon_away_no_challenge", origin, method, ua)
         end
 
-        -- It solved one a short while ago and has no good cookie all the same: a browser that keeps
-        -- none, or an edge with an old secret. Another would give it none either, for ever.
+        -- It solved one a short while ago and has no good cookie all the same: this edge has an old
+        -- secret, or the daemon has none. Another would give it none either, for ever.
         if panel_ask and panel_ask.panel_solved then
             local oks, solved = pcall(panel_ask.panel_solved)
             if oks and solved then return allow_origin(mode, "solved_no_good_cookie", origin, method, ua) end
