@@ -2,7 +2,6 @@ package dnat
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -48,37 +47,8 @@ func TestOrderedPanelListenerConfigPathsPrefersOnlyActiveService(t *testing.T) {
 	}
 }
 
-func TestPanelLuaGuardPathPrefersActiveServiceConfig(t *testing.T) {
-	withSecondEdgeProfile(t)
-	tmp := t.TempDir()
-	edgeLua := filepath.ToSlash(filepath.Join(tmp, "cfm-edge", "cfm_panel.lua"))
-	otherLua := filepath.ToSlash(filepath.Join(tmp, "edge2", "cfm_panel.lua"))
-	edgeConf := tmp + "/etc/cfm-edge/cfm-panel-listeners.conf"
-	otherConf := tmp + "/nonexistent/edge2/conf/cfm-panel-listeners.conf"
-	for _, c := range []struct{ path, lua string }{
-		{edgeConf, edgeLua},
-		{otherConf, otherLua},
-	} {
-		if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(c.path, []byte("access_by_lua_file "+c.lua+";\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	paths := []string{edgeConf, otherConf}
-
-	withPanelListenerService(t, "edge2", paths)
-	if got := panelLuaGuardPath(); got != otherLua {
-		t.Fatalf("edge2 active: got %q, want %q", got, otherLua)
-	}
-	withPanelListenerService(t, "cfm-edge", paths)
-	if got := panelLuaGuardPath(); got != edgeLua {
-		t.Fatalf("cfm-edge active: got %q, want %q", got, edgeLua)
-	}
-}
-
-func TestActiveConfigMissingDoesNotFallBackToInactiveEngine(t *testing.T) {
+// The live edge's own listeners are read, and no other engine's: also where it has none.
+func TestPanelGuardIsTheLiveEdges(t *testing.T) {
 	withSecondEdgeProfile(t)
 	tmp := t.TempDir()
 	edgeConf := tmp + "/etc/cfm-edge/cfm-panel-listeners.conf"
@@ -86,102 +56,18 @@ func TestActiveConfigMissingDoesNotFallBackToInactiveEngine(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(edgeConf), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(edgeConf, []byte("location = /__cfm_panel_decide { return 204; }\naccess_by_lua_file /stale/cfm_panel.lua;\n"), 0o644); err != nil {
+	if err := os.WriteFile(edgeConf, []byte("cfm_flow panel 2083 $cfm_panel_mode;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
+	if err := os.WriteFile(filepath.Join(filepath.Dir(edgeConf), "cfm-panel.conf"), []byte("12083 off;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	withPanelListenerService(t, "edge2", []string{edgeConf, otherConf})
-	if got := panelLuaGuardPath(); got != "" {
-		t.Fatalf("expected missing active edge2 config to stay missing, got stale Lua path %q", got)
+	if g := panelGuardFromPaths(orderedPanelListenerConfigPaths()); g.Path != "" || len(PanelGuardWarnings()) != 0 {
+		t.Fatalf("edge2 active, without a configuration: %+v", g)
 	}
-	p := probePanelDecisionEndpoint(orderedPanelListenerConfigPaths())
-	if p.Status != "MISSING" || p.Path != "" {
-		t.Fatalf("expected missing active listener endpoint without stale fallback, got %+v", p)
-	}
-}
-
-func TestPanelLuaSelftestScriptCoversSharedDictEnvPathAndHookContract(t *testing.T) {
-	s := panelLuaSelftestScript()
-	for _, want := range []string{
-		"CFM_PANEL_SELFTEST_PATH",
-		"shared=setmetatable({},{__index=function(t,k)",
-		"get=function() return nil end",
-		"set=function() return true end",
-		"add=function() return true end",
-		"incr=function() return nil end",
-		"if a==true then return end",
-		"if type(cfm_panel_selftest)=='function' then",
-		"error('missing cfm_panel_selftest')",
-	} {
-		if !strings.Contains(s, want) {
-			t.Fatalf("selftest stub missing %q", want)
-		}
-	}
-	if strings.Contains(s, "dofile(arg[1])") {
-		t.Fatal("selftest must not depend on positional arg[1]; plain lua auto-executes trailing file arguments")
-	}
-}
-
-func TestCheckPanelLuaGuardLoadTimeSharedAccess(t *testing.T) {
-	luaJIT, err := exec.LookPath("luajit")
-	if err != nil {
-		t.Skip("luajit not installed; CI installs it before Go tests")
-	}
-	tmp := t.TempDir()
-	luaPath := filepath.Join(tmp, "cfm_panel.lua")
-	src := "local shd = ngx.shared.cfm_decisions\n" +
-		"if type(shd) ~= 'table' then error('shared dict missing') end\n" +
-		"function cfm_panel_selftest() return true end\n" +
-		"if os.getenv('CFM_PANEL_SELFTEST_ONLY') == '1' then return cfm_panel_selftest() end\n"
-	if err := os.WriteFile(luaPath, []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	oldLookPath := lookPath
-	t.Cleanup(func() { lookPath = oldLookPath })
-	lookPath = func(name string) (string, error) {
-		if name == "luajit" {
-			return luaJIT, nil
-		}
-		return "", exec.ErrNotFound
-	}
-
-	st := checkPanelLuaGuard(luaPath)
-	if st.LoadState != "true" {
-		t.Fatalf("LoadState=%q LoadError=%q", st.LoadState, st.LoadError)
-	}
-	if st.LoadError != "" {
-		t.Fatalf("unexpected LoadError=%q", st.LoadError)
-	}
-}
-
-func TestCheckPanelLuaGuardRejectsNilResultWithoutSelftestHook(t *testing.T) {
-	luaJIT, err := exec.LookPath("luajit")
-	if err != nil {
-		t.Skip("luajit not installed; CI installs it before Go tests")
-	}
-	tmp := t.TempDir()
-	luaPath := filepath.Join(tmp, "cfm_panel.lua")
-	src := "local shd = ngx.shared.cfm_decisions\n" +
-		"if type(shd) ~= 'table' then error('shared dict missing') end\n"
-	if err := os.WriteFile(luaPath, []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	oldLookPath := lookPath
-	t.Cleanup(func() { lookPath = oldLookPath })
-	lookPath = func(name string) (string, error) {
-		if name == "luajit" {
-			return luaJIT, nil
-		}
-		return "", exec.ErrNotFound
-	}
-
-	st := checkPanelLuaGuard(luaPath)
-	if st.LoadState != "false" {
-		t.Fatalf("LoadState=%q LoadError=%q", st.LoadState, st.LoadError)
-	}
-	if !strings.Contains(st.LoadError, "missing cfm_panel_selftest") {
-		t.Fatalf("expected missing selftest hook error, got %q", st.LoadError)
+	withPanelListenerService(t, "cfm-edge", []string{edgeConf, otherConf})
+	if got := PanelGuardWarnings(); len(got) != 1 || !strings.HasPrefix(got[0], "straight to the panel, without the WAF, a ban or the challenge: 2083 (") {
+		t.Fatalf("cfm-edge active: %v", got)
 	}
 }

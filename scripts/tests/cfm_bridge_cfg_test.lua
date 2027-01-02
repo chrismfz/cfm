@@ -79,25 +79,6 @@ cfg = bc.get()
 check(cfg.fp_policy == false, "explicit FP_POLICY=0: fp_policy is false")
 
 -- 4b) Panel enforce modes: present strings pass through; absent → nil so
---     cfm_panel.lua's resolver applies the "enforce" default.
-expire()
-fixture = table.concat({
-  "return {",
-  "  clearance_refresh = true,",
-  "  panel_waf_mode = \"logonly\",",
-  "  panel_decision_mode = \"enforce\",",
-  "}",
-}, "\n")
-cfg = bc.get()
-check(cfg.panel_waf_mode == "logonly", "daemon file: panel_waf_mode parsed as string")
-check(cfg.panel_decision_mode == "enforce", "daemon file: panel_decision_mode parsed as string")
-
-expire()
-fixture = "return { clearance_refresh = true }"
-cfg = bc.get()
-check(cfg.panel_waf_mode == nil, "old daemon file: panel_waf_mode nil → resolver defaults enforce")
-check(cfg.panel_decision_mode == nil, "old daemon file: panel_decision_mode nil → resolver defaults enforce")
-
 -- 4c) Site Cache gates. SITE_CACHE absent (old daemon) → on. MICRO_CACHE_ENFORCE
 --     defaults ON in the daemon, which always writes the field, so an absent
 --     field is a file the edge cannot trust → off (dry run, fail-safe). Only an

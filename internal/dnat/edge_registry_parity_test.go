@@ -15,9 +15,6 @@ func TestDNATEdgeListsUnchangedByTheEdgeRegistry(t *testing.T) {
 	}; !reflect.DeepEqual(panelListenerChallengeConfigPaths, want) {
 		t.Errorf("panelListenerChallengeConfigPaths = %v, want %v", panelListenerChallengeConfigPaths, want)
 	}
-	if want := []string{"cfm-edge"}; !reflect.DeepEqual(edgeCommands(), want) {
-		t.Errorf("edgeCommands() = %v, want %v", edgeCommands(), want)
-	}
 	for path, want := range map[string]string{
 		"/etc/angie/cfm-panel-listeners.conf":                            "",
 		"/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf":       "",

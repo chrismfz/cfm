@@ -281,11 +281,11 @@ and the hooks.
 
 - **The challenge.** The panel serves its own human-entry challenge. Its verify
   scope is `panel:<port>` and its cookie is `cfm_clearance_p<port>`.
-- **Fingerprint policy.** Only `deny` acts (`cfm_panel.lua` step 2f,
+- **Fingerprint policy.** Only `deny` acts (cfm-edge's `cfm_flow panel`,
   `PANEL_FP_POLICY_MODE`, default `enforce`; env kill switch
   `CFM_PANEL_FP_POLICY`). The challenge tiers are observe-only there.
   **Limit (deliberate):** the panel's API / SSO / transfer hard-skip
-  (`is_panel_api_or_sso`) returns before step 2f, so a denied fingerprint still
+  (cfm-edge's list) comes before it, so a denied fingerprint still
   reaches `/json-api/*`, `/xml-api/*`, `/execute/*`, `/session*` and
   `/cpanelwebcall*`. API-credential brute force is not covered; human entry and
   plain `/login` POSTs are. Transfers and the API must never break.

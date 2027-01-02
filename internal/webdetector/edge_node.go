@@ -145,7 +145,7 @@ func edgeNodeRows(s EdgeNodeSwitches) []byte {
 	return b.Bytes()
 }
 
-// edgePanelMode reads a mode as cfm_panel.lua does: a number is one too, and what is none of them is enforce.
+// edgePanelMode reads a mode: a number is one too, and what is none of them is enforce.
 func edgePanelMode(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "0", "off":

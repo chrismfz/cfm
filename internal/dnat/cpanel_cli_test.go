@@ -149,19 +149,12 @@ func TestPanelOnHelpSnapshot(t *testing.T) {
 func TestChallengeModeFromActiveConfig(t *testing.T) {
 	tmp := t.TempDir()
 	cfg := filepath.Join(tmp, "cfm-panel-listeners.conf")
-	content := `server { set $cfm_panel_challenge_mode "off"; access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`
+	content := `server { set $cfm_panel_challenge_mode "off"; cfm_flow panel 2083 $cfm_panel_mode; }`
 	if err := os.WriteFile(cfg, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mode, loaded, path := panelListenerGuardStateFromPaths([]string{cfg})
-	if mode != "off" {
-		t.Fatalf("mode=%q", mode)
-	}
-	if !loaded {
-		t.Fatalf("expected lua guard loaded")
-	}
-	if path != cfg {
-		t.Fatalf("path=%q", path)
+	if g := panelGuardFromPaths([]string{cfg}); g.Mode != "off" || g.Path != cfg {
+		t.Fatalf("%+v", g)
 	}
 }
 
@@ -181,7 +174,7 @@ func TestChallengeModeDefaultReflected(t *testing.T) {
 func TestPanelChallengeOn_ForcedUpdatesActiveConfigAndReloadsCfmEdge(t *testing.T) {
 	tmp := t.TempDir()
 	listenerPath := filepath.Join(tmp, "cfm-panel-listeners.conf")
-	content := `server { set $cfm_panel_challenge_mode "off"; access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`
+	content := `server { set $cfm_panel_challenge_mode "off"; cfm_flow panel 2083 $cfm_panel_mode; }`
 	if err := os.WriteFile(listenerPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -205,9 +198,8 @@ func TestPanelChallengeOn_ForcedUpdatesActiveConfigAndReloadsCfmEdge(t *testing.
 	if err := applyPanelChallengeModeToPaths("forced", []string{listenerPath}); err != nil {
 		t.Fatalf("apply forced mode: %v", err)
 	}
-	mode, loaded, path := panelListenerGuardStateFromPaths([]string{listenerPath})
-	if mode != "forced" || !loaded || path != listenerPath {
-		t.Fatalf("listener guard state mismatch: mode=%q loaded=%v path=%q", mode, loaded, path)
+	if g := panelGuardFromPaths([]string{listenerPath}); g.Mode != "forced" || g.Path != listenerPath {
+		t.Fatalf("listener guard state mismatch: %+v", g)
 	}
 
 	if err := reloadPanelListenerService(); err != nil {
@@ -263,7 +255,7 @@ func TestApplyPanelChallengeModeToPaths_NoReplacementIsNoOp(t *testing.T) {
 func TestApplyPanelChallengeModeToPaths_OnWhenAlreadyOnSucceeds(t *testing.T) {
 	tmp := t.TempDir()
 	listenerPath := filepath.Join(tmp, "cfm-panel-listeners.conf")
-	content := `server { set $cfm_panel_challenge_mode "forced"; access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`
+	content := `server { set $cfm_panel_challenge_mode "forced"; cfm_flow panel 2083 $cfm_panel_mode; }`
 	if err := os.WriteFile(listenerPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +288,7 @@ func TestApplyPanelChallengeModeToPaths_NoOpConfigApplyDoesNotFail(t *testing.T)
 func TestApplyPanelChallengeModeToPaths_OffWhenAlreadyOffSucceeds(t *testing.T) {
 	tmp := t.TempDir()
 	listenerPath := filepath.Join(tmp, "cfm-panel-listeners.conf")
-	content := `server { set $cfm_panel_challenge_mode "off"; access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`
+	content := `server { set $cfm_panel_challenge_mode "off"; cfm_flow panel 2083 $cfm_panel_mode; }`
 	if err := os.WriteFile(listenerPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +300,6 @@ func TestApplyPanelChallengeModeToPaths_OffWhenAlreadyOffSucceeds(t *testing.T) 
 
 func TestDeprecatedChallengeArgIsIgnored(t *testing.T) {
 	stubNoEdgeDetected(t)
-	stubNoExternalTools(t)
 	_, errOut := captureStreams(t, func() {
 		code := runPanelCLI([]string{"status", "--challenge", "bogus"}, nil)
 		if code != 0 {
@@ -322,7 +313,6 @@ func TestDeprecatedChallengeArgIsIgnored(t *testing.T) {
 
 func TestPanelStatusSnapshotOmitsRecentHitFields(t *testing.T) {
 	stubNoEdgeDetected(t)
-	stubNoExternalTools(t)
 	out, _ := captureStreams(t, func() {
 		code := runPanelCLI([]string{"status"}, nil)
 		if code != 0 {
@@ -412,7 +402,7 @@ func TestPanelOn_DefaultChallengeAppliesForcedAndPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(cfgDir, "cfm-panel-listeners.conf.in")
-	content := `server { set $cfm_panel_challenge_mode "off"; access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`
+	content := `server { set $cfm_panel_challenge_mode "off"; cfm_flow panel 2083 $cfm_panel_mode; }`
 	if err := os.WriteFile(cfgPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -453,106 +443,41 @@ func TestPanelOn_DefaultChallengeAppliesForcedAndPersists(t *testing.T) {
 	}
 }
 
-func TestCheckPanelLuaGuard_SelftestHookCleanExitIsTrue(t *testing.T) {
-	tmp := t.TempDir()
-	luaPath := filepath.Join(tmp, "cfm_panel.lua")
-	if err := os.WriteFile(luaPath, []byte("function cfm_panel_selftest() return true end\nif os.getenv('CFM_PANEL_SELFTEST_ONLY') == '1' then return cfm_panel_selftest() end\n"), 0o644); err != nil {
+// What `cfm dnat cpanel status` says of who decides: the listeners' own ports, and the ones that the operator took out of cfm-edge's way.
+func TestPanelGuard(t *testing.T) {
+	listeners, err := os.ReadFile("../../configs/cfm-panel-listeners.conf.in")
+	if err != nil {
 		t.Fatal(err)
 	}
-	fakeLua := filepath.Join(tmp, "lua")
-	if err := os.WriteFile(fakeLua, []byte("#!/bin/sh\n[ \"$CFM_PANEL_SELFTEST_ONLY\" = 1 ] || exit 8\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, x := range []struct{ name, listeners, dropIn, says string }{
+		{"as shipped", string(listeners), "", "Decided by cfm-edge (cfm_flow panel): 2083, 2087, 2096, 2082, 2086, 2095, 2222"},
+		{"with the nodes' own file of 2027-01-02", string(listeners), "# cPanel ports\n12082 on;\n12083 on;\n", "Decided by cfm-edge (cfm_flow panel): 2083, 2087, 2096, 2082, 2086, 2095, 2222"},
+		{"one out of the way", "    cfm_flow panel 2083 $cfm_panel_mode;\n    cfm_flow panel 2087 $cfm_panel_mode;\n", "# 12083 off;\n  12087\toff ;\n12096 on;\n",
+			"Decided by cfm-edge (cfm_flow panel): 2083, 2087\nWARNING: straight to the panel, without the WAF, a ban or the challenge: 2087 (`off` in DIR/cfm-panel.conf)"},
+		{"as nginx reads it", "    cfm_flow panel 2083 $cfm_panel_mode;\n", "\"12083\" 'off'; 12087\n off; # 12096 off;\n12082 on;12086 compare;\n",
+			"Decided by cfm-edge (cfm_flow panel): 2083\nWARNING: straight to the panel, without the WAF, a ban or the challenge: 2083, 2087 (`off` in DIR/cfm-panel.conf)\n" +
+				"WARNING: a line in DIR/cfm-panel.conf is neither `on` nor `off`, and a cfm-edge from before 2027-01-03 leaves that port without the WAF, a ban or the challenge: 12086 compare"},
+		{"an older CFM's", "    cfm_flow panel 2083 $cfm_panel_mode;\n    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;\n", "",
+			"Decided by cfm-edge (cfm_flow panel): 2083\nWARNING: the listeners are those of an older CFM (they name cfm_panel.lua): run /usr/share/cfm/scripts/package-proxy-config-deploy.sh, which says why the new ones are not in place"},
+		{"none", "server { }\n", "", "Decided by cfm-edge (cfm_flow panel): no port"},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "l.conf"), []byte(x.listeners), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if x.dropIn != "" {
+			if err := os.WriteFile(filepath.Join(dir, "cfm-panel.conf"), []byte(x.dropIn), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		g := panelGuardFromPaths([]string{filepath.Join(dir, "missing"), filepath.Join(dir, "l.conf")})
+		if got := strings.ReplaceAll(strings.Join(g.lines(), "\n"), dir, "DIR"); got != x.says {
+			t.Errorf("%s:\n%s\nwant\n%s", x.name, got, x.says)
+		}
 	}
-
-	oldPath := os.Getenv("PATH")
-	oldLookPath := lookPath
-	t.Cleanup(func() {
-		_ = os.Setenv("PATH", oldPath)
-		lookPath = oldLookPath
-	})
-	_ = os.Setenv("PATH", tmp)
-	lookPath = exec.LookPath
-
-	st := checkPanelLuaGuard(luaPath)
-	if st.LoadState != "true" {
-		t.Fatalf("LoadState=%q LoadError=%q", st.LoadState, st.LoadError)
+	if g := panelGuardFromPaths(nil); g.Mode != "unknown" || g.Path != "" {
+		t.Errorf("no configuration: %+v", g)
 	}
-	if st.LoadError != "" {
-		t.Fatalf("unexpected LoadError=%q", st.LoadError)
-	}
-}
-
-func TestCheckPanelLuaGuard_MissingSelftestHookIsUnknownWithoutUserError(t *testing.T) {
-	tmp := t.TempDir()
-	luaPath := filepath.Join(tmp, "cfm_panel.lua")
-	if err := os.WriteFile(luaPath, []byte("-- fake panel lua\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fakeLua := filepath.Join(tmp, "lua")
-	if err := os.WriteFile(fakeLua, []byte("#!/bin/sh\necho CFM_PANEL_SELFTEST_HOOK_MISSING\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	oldPath := os.Getenv("PATH")
-	oldLookPath := lookPath
-	t.Cleanup(func() {
-		_ = os.Setenv("PATH", oldPath)
-		lookPath = oldLookPath
-	})
-	_ = os.Setenv("PATH", tmp)
-	lookPath = exec.LookPath
-
-	st := checkPanelLuaGuard(luaPath)
-	if st.LoadState != "unknown" {
-		t.Fatalf("LoadState=%q LoadError=%q", st.LoadState, st.LoadError)
-	}
-	if st.LoadError != "" {
-		t.Fatalf("unexpected missing hook LoadError=%q", st.LoadError)
-	}
-}
-
-func setupPanelStatusLuaTest(t *testing.T, fakeResty string) string {
-	t.Helper()
-	tmp := t.TempDir()
-	luaPath := filepath.Join(tmp, "cfm_panel.lua")
-	if err := os.WriteFile(luaPath, []byte("function cfm_panel_selftest() return true end\nif os.getenv('CFM_PANEL_SELFTEST_ONLY') == '1' then return cfm_panel_selftest() end\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfgDir := filepath.Join(tmp, "configs")
-	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	listener := `server {
-    set $cfm_panel_challenge_mode "forced";
-    access_by_lua_file ` + luaPath + `;
-    location = /__cfm_panel_decide { internal; }
-}`
-	if err := os.WriteFile(filepath.Join(cfgDir, "cfm-panel-listeners.conf.in"), []byte(listener), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "resty"), []byte(fakeResty), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	oldPath := os.Getenv("PATH")
-	oldLookPath := lookPath
-	oldWD, _ := os.Getwd()
-	oldState := panelChallengeModeStatePath
-	panelChallengeModeStatePath = filepath.Join(tmp, "panel_challenge_mode")
-	// No edge engine on this "host": the status must pick the repo template.
-	stubNoEdgeDetected(t)
-	if err := os.Chdir(tmp); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.Setenv("PATH", tmp)
-	lookPath = exec.LookPath
-	t.Cleanup(func() {
-		_ = os.Setenv("PATH", oldPath)
-		lookPath = oldLookPath
-		_ = os.Chdir(oldWD)
-		panelChallengeModeStatePath = oldState
-	})
-	return tmp
 }
 
 // stubNoEdgeDetected makes the panel status see a host with NO edge engine.
@@ -571,49 +496,4 @@ func stubNoEdgeDetected(t *testing.T) {
 		panelSystemdUnitProbe = oldProbe
 		panelListenerProcessDetector = oldProc
 	})
-}
-
-// stubNoExternalTools makes every command lookup fail, so the panel status's
-// Lua-guard probe runs nothing on the host (no Lua interpreter, no live
-// `cfm-edge -t` / `openresty -t` against a dev box's real edge config). For tests
-// that assert on routing or priority, not on the guard.
-func stubNoExternalTools(t *testing.T) {
-	t.Helper()
-	old := lookPath
-	lookPath = func(file string) (string, error) { return "", exec.ErrNotFound }
-	t.Cleanup(func() { lookPath = old })
-}
-
-func TestPanelStatusSuppressesMissingSelftestHookWhenDecisionEndpointOK(t *testing.T) {
-	setupPanelStatusLuaTest(t, "#!/bin/sh\necho CFM_PANEL_SELFTEST_HOOK_MISSING\nexit 0\n")
-
-	out, _ := captureStreams(t, func() {
-		code := runPanelCLI([]string{"status"}, nil)
-		if code != 0 {
-			t.Fatalf("expected code 0, got %d", code)
-		}
-	})
-	if !strings.Contains(out, "Panel decision endpoint: OK") {
-		t.Fatalf("expected decision endpoint OK, got:\n%s", out)
-	}
-	if strings.Contains(out, "cfm_panel_selftest hook is missing") || strings.Contains(out, "CFM_PANEL_SELFTEST_HOOK_MISSING") {
-		t.Fatalf("status output should suppress missing hook warning when decision endpoint is OK:\n%s", out)
-	}
-}
-
-func TestPanelStatusShowsRealLuaLoadError(t *testing.T) {
-	setupPanelStatusLuaTest(t, "#!/bin/sh\necho \"syntax error near 'end'\" >&2\nexit 1\n")
-
-	out, _ := captureStreams(t, func() {
-		code := runPanelCLI([]string{"status"}, nil)
-		if code != 0 {
-			t.Fatalf("expected code 0, got %d", code)
-		}
-	})
-	if !strings.Contains(out, "Panel decision endpoint: OK") {
-		t.Fatalf("expected decision endpoint OK, got:\n%s", out)
-	}
-	if !strings.Contains(out, "Panel Lua load check error:") || !strings.Contains(out, "syntax error near 'end'") {
-		t.Fatalf("expected real lua load error in output:\n%s", out)
-	}
 }

@@ -20,10 +20,8 @@ CFM now uses one canonical model across challenge token issuance (Go) and Lua va
   `cfm_clearance`, panel scopes mint `cfm_clearance_p<port>` (e.g.
   `cfm_clearance_p2087`). Browsers do not isolate cookies by port, so the
   previously shared name let a panel solve clobber the web token (and vice
-  versa) — the per-scope name removes the clobber. `cfm_panel.lua` still
-  accepts a panel-scoped token under the legacy shared name (upgrade lag)
-  and migrates it to the scoped name on refresh; scope validation is
-  HMAC-bound either way.
+  versa) — the per-scope name removes the clobber. A panel's token under the
+  old shared name is not taken any more; the scope is HMAC-bound either way.
 - `cfm_ok` remains migration-only and non-authoritative.
 - Challenge/verify endpoints enforce forwarded-host presence and reject invalid/missing forwarded-port for panel scope contexts.
 
@@ -41,13 +39,13 @@ and must always reach the origin, never the challenge interstitial:
 - Let's Encrypt / cPanel AutoSSL HTTP-01 → `/.well-known/acme-challenge/<token>`
 - commercial CAs (Sectigo / DigiCert) HTTP DCV → `/.well-known/pki-validation/<file>`
 
-Both Lua listeners exempt the whole `/.well-known/` prefix **before** any
+Both listeners exempt the whole `/.well-known/` prefix **before** any
 challenge decision:
 
 - main web listener — `cfm.lua` Step 0a1 routes `/.well-known/` to the origin
   (`X-CFM-Bypass: well-known`) ahead of the WAF, forced-challenge, and bridge
   vhost/per-IP challenge steps;
-- panel listeners (2083/2087) — `cfm_panel.lua` `is_exempt_path`.
+- panel listeners (2083/2087) — cfm-edge's `cfm_flow panel`.
 
 **Why this matters:** a forced/auto vhost challenge such as
 
@@ -68,7 +66,7 @@ Invalid response from http://cpanel.<domain>/__cfm_challenge?next=%2F.well-known
 The carve-out is `/.well-known/`-wide on purpose: it is the RFC 8615 reserved
 namespace for validation/metadata (also `security.txt`, `mta-sts.txt`,
 `apple-app-site-association`, …) and matches what cPanel / Imunify /
-ModSecurity-CRS and `cfm_panel.lua` do. The ordering invariant is enforced by
+ModSecurity-CRS and the panel ports do. The ordering invariant is enforced by
 `scripts/tests/cfm_well_known_carveout_test.lua` (run via `make test-lua`).
 
 **Accepted trade-off:** the carve-out routes to the origin *before* the WAF

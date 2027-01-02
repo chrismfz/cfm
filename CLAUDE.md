@@ -343,7 +343,7 @@ internal/           # all daemon logic, one package per concern:
   sslcollector/     #   cert discovery + unix-socket API for the edge proxy
   ... (~45 packages total; `ls internal/` for the full list)
 configs/            # REFERENCE configs (packaged to /usr/share/cfm/configs/)
-  lua/              #   in-path Lua: cfm_clearance, cfm_waf, cfm_panel, ...
+  lua/              #   in-path Lua: cfm, cfm_clearance, cfm_waf, ...
   cfm-edge.conf     #   the edge config (deployed to /etc/cfm-edge)
 plugins/cfm-plugin-cpanel/   # cPanel plugin (install/uninstall, templates, lib)
 packaging/          # debian/ + rpm/ build assets
@@ -622,11 +622,12 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
   Nothing of that goes to the web's ports.
 - cPanel **account transfers** (DNAT/rsync `/acctxfer*`, WHM live-transfer)
   need challenge/WAF bypass and generous timeouts (several hang incidents).
-- **One list for cPanel's own API/SSO/transfer endpoints:**
-  `cfm_panel_hosts.is_panel_api_or_sso` (panel listeners 2083/2087/2096); the
+- **cPanel's own API/SSO/transfer endpoints** pass unasked on the panel listeners
+  (2083/2087/2096) by cfm-edge's list (`modules/cfm_flow/src/panel.rs`, `OWN*`;
+  a path is added there, with a test of its own); the
   443 proxy subdomains (`cpanel.`/`whm.`/`webmail.`, `cfm.lua` Step 0d) pass
-  only its `/cpsess<N>/` subset (`is_session_api`). Change the list there,
-  never in a copy. Step 0d trusts the Host prefix only behind three gates —
+  only its `/cpsess<N>/` subset (`cfm_panel_hosts.is_session_api`, `SESSION_KINDS`:
+  change that in both). Step 0d trusts the Host prefix only behind three gates —
   `proxysubdomains=1` + `proxysubdomainsoverride=0`
   (`proxy_hosts_reach_panel`) and a registrable-domain host (`cpanel.com.gr`
   is a tenant's own domain). Never drop them: without them a spoofed
@@ -785,7 +786,7 @@ family/rule arming table and the decision records:
   key, so it reaches configs that predate the rule), or hold the family
   (`heldAutoblockFamilies`). Arming a newly block-promoted family is a
   deliberate opt-in after its own burn-in. Block tier is also what the
-  panel-port gate (`cfm_panel.lua`) enforces, so a block promotion arms the
+  panel-port gate (cfm-edge's `cfm_flow panel`) enforces, so a block promotion arms the
   rule on `:2083/:2087/:2096` too — check the `waf_rule_detail` panel section
   for that rule in the same review.
 - **A held block family or rule shadows armed ones** (the first block hit owns
@@ -945,7 +946,7 @@ adverse decision. The ONE fingerprint enforcement path is the
 **operator-armed** per-fingerprint policy: cfm-web `fingerprint_policies` →
 agent pull → `fppolicy.go` → the edge tables (`edge_tables.go`, cfm-edge) → `cfm.lua` Step 0c (`deny`
 403s pre-clearance; challenge tiers are a floor for uncleared clients); the
-panel ports enforce an armed `deny` too (`cfm_panel.lua` step 2f,
+panel ports enforce an armed `deny` too (cfm-edge's `cfm_flow panel`,
 `PANEL_FP_POLICY_MODE`, default enforce) while challenge-tier fingerprints
 stay observe-only there (the panel serves no per-request challenge). The
 same feed carries **country / ASN / ip (address or CIDR) policy kinds**,

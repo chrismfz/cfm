@@ -28,9 +28,8 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// Panel enforce modes (off|logonly|enforce). Default ENFORCE:
 		// the fleet runs panel WAF + bridge-decision enforcement on by
 		// default; a node that misbehaves sets PANEL_*_MODE=off|logonly
-		// there. Missing/unknown → enforce (token.go re-normalises, and
-		// cfm_panel.lua's resolver defaults to enforce for an absent field
-		// too). kvStrClean tolerates an inline ;/# comment (§5).
+		// there. Missing/unknown → enforce (edge_node.go writes only what
+		// is not, and cfm-edge has the same default). kvStrClean tolerates an inline ;/# comment (§5).
 		PanelWAFMode:      kvStrClean(wdKV, "PANEL_WAF_MODE", "enforce"),
 		PanelDecisionMode: kvStrClean(wdKV, "PANEL_DECISION_MODE", "enforce"),
 		// Panel-port consult of the fleet-armed fingerprint policy

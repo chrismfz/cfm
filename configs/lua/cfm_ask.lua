@@ -6,8 +6,7 @@
 --   compare   Client:get asks. compare() has cfm-edge say whether it would have asked the same, and kept the answer or not.
 --   (else)    neither: also an older cfm-edge or config.
 --
--- The panel ports (cfm_panel.lua) ask through Client:get alone. Where $cfm_panel_mode is "compare", panel_compare() has cfm-edge look at the question, and
--- panel_said() and panel_away() tell it what came of it (its NATIVE-PANEL.md, P2; modules/ngx_cfm/src/panel.rs).
+-- On the panel ports cfm-edge asks by itself (its NATIVE-PANEL.md); panel_gone() is what their listeners tell it.
 
 local _M = {}
 
@@ -107,56 +106,14 @@ function _M.compare(target, body, kept)
   C.cfm_ask_compare_v1(get_request(), target, #target, body, #body, kept and 1 or 0)
 end
 
-local panel -- cfm-edge's functions for the panel ports; false: an older one
-
-local function panel_native()
-  if panel ~= nil or not native() then return panel end
-  pcall(ffi.cdef, [[
-    void cfm_panel_said_v1(void *r, int what, int ip, int vhost, int rule, int policy);
-    void cfm_panel_away_v1(void *r, int away);
-    void cfm_panel_gone_v1(void);
-    int cfm_panel_solved_v1(void *r);
-  ]])
-  panel = pcall(function() return C.cfm_panel_said_v1, C.cfm_panel_away_v1, C.cfm_panel_gone_v1 end)
-  return panel
-end
-
-local ACT = { throttle = 1, challenge = 2, block = 3 }
-
--- What became of a panel request's question: `d`, what Client:get gave.
-function _M.panel_said(d)
-  if ngx.var.cfm_panel_mode ~= "compare" or not panel_native() then return end
-  local err, what = d.err, 0
-  if type(err) == "string" and err ~= "" then
-    -- an answer that is an error's is one (panel_daemon_away)
-    what = (err:sub(1, 5) == "http " or err == "decode_failed") and 1 or 2
-  end
-  C.cfm_panel_said_v1(get_request(), what, ACT[d.ip_action] or 0, ACT[d.vhost_action] or 0, ACT[d.rule_action] or 0, d.policy_deny == true and 1 or 0)
-end
-
--- And whether the daemon was taken for away; `own`: by the breaker of the Lua's client alone, which cfm-edge knows nothing of.
-function _M.panel_away(away, own)
-  if ngx.var.cfm_panel_mode ~= "compare" or not panel_native() then return end
-  C.cfm_panel_away_v1(get_request(), away and (own and 2 or 1) or 0)
-end
-
--- Did this browser solve this port's challenge a short while ago (`cfm_flow solved` in the listeners)? Then it has no good cookie, would meet the
--- challenge for ever, and goes to the panel's login; cfm-edge logs it. Whatever decides: also where nothing is compared.
-local has_solved -- an older cfm-edge has it not
-function _M.panel_solved()
-  if not panel_native() then return false end
-  if has_solved == nil then has_solved = pcall(function() return C.cfm_panel_solved_v1 end) end
-  return has_solved and C.cfm_panel_solved_v1(get_request()) == 1
-end
-
--- The challenge's page did not come, for the daemon took no connection: what cfm-edge itself goes by where it decides.
+-- On cPanel's ports the challenge's page did not come, for the daemon took no connection: for 30 s cfm-edge sends nobody to it.
+local gone -- false: an older cfm-edge has it not
 function _M.panel_gone()
-  if panel_native() then C.cfm_panel_gone_v1() end
-end
-
-function _M.panel_compare(target, body, kept)
-  if ngx.var.cfm_panel_mode ~= "compare" or not native() then return end
-  C.cfm_ask_compare_v1(get_request(), target, #target, body, #body, kept and 1 or 0)
+  if gone == nil and native() then
+    pcall(ffi.cdef, "void cfm_panel_gone_v1(void);")
+    gone = pcall(function() return C.cfm_panel_gone_v1 end)
+  end
+  if gone then C.cfm_panel_gone_v1() end
 end
 
 -- Is the daemon left alone just now, for it did not answer?

@@ -79,7 +79,7 @@ end
 -- with `cfm_fp off;` builds none (edge_health `native-fp` warns: no policy on a
 -- fingerprint acts there). nil is "no fingerprint" to
 -- every consumer — the /__cfm_verify stamp, the fingerprint-policy lookups
--- (cfm.lua Step 0c, cfm_panel.lua 2f) and the WAF-hit attribution — so none of
+-- (cfm.lua Step 0c) and the WAF-hit attribution — so none of
 -- them can attribute the proxy's handshake to the client.
 --
 -- Field order is part of the wire format and is parsed positionally by

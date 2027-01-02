@@ -83,8 +83,8 @@ type TrafficRuleMatch struct {
 	CountryIn []string `json:"country_in,omitempty"`
 	// CountryNotIn matches when the request's country is known AND not one
 	// of these. An empty country ("") is the edge's fail-open sentinel — geo
-	// module down, DB mid-reload, enrich-cache miss, or cfm_panel.lua which
-	// always sends "" — so it deliberately does NOT match (same fail-open
+	// module down, DB mid-reload, enrich-cache miss, or the panel ports, which
+	// always send "" — so it deliberately does NOT match (same fail-open
 	// contract as CountryIn): a geo hiccup must never turn a not_in fence into
 	// a block of every visitor. Mutually exclusive with CountryIn.
 	CountryNotIn []string `json:"country_not_in,omitempty"`

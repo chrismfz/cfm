@@ -1,4 +1,4 @@
--- What cfm-edge's functions are declared by is declared once a worker. cfm.lua and cfm_panel.lua are loaded anew for each request: a declaration in
+-- What cfm-edge's functions are declared by is declared once a worker. cfm.lua is loaded anew for each request: a declaration in
 -- there adds to LuaJIT's table of C types each time, and once that is full nothing can be declared, or asked of the WAF, until a reload.
 -- Run: luajit scripts/tests/cfm_native_once_test.lua   (from the repo root)
 local fails = 0
@@ -6,7 +6,7 @@ local function check(ok, what)
   if not ok then fails = fails + 1; io.stderr:write("FAIL: " .. what .. "\n") end
 end
 
-for _, f in ipairs { "cfm.lua", "cfm_panel.lua" } do
+for _, f in ipairs { "cfm.lua" } do
   local h = assert(io.open("configs/lua/" .. f))
   for l in h:lines() do
     check(not l:gsub("%-%-.*", ""):find("cdef", 1, true), f .. " declares by itself: " .. l)

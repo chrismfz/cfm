@@ -36,7 +36,3 @@ func TestOffCleanupStatusesReported(t *testing.T) {
 		t.Fatalf("missing cleanup status categories: %v", changes)
 	}
 }
-
-func TestPanelLuaRuntimeBridgeContractFromFlowTests(t *testing.T) {
-	assertPanelLuaBridgeContract(t)
-}

@@ -28,9 +28,6 @@ for name in ([[
 
 -- Deliberate globals, per module, with the reason.
 local ALLOW = {
-  -- the selftest hook nginx's init_by_lua dofile()s and calls; installed
-  -- with rawset(_G, ...) so it doesn't trip the global-write warning.
-  ["cfm_panel.lua"] = { cfm_panel_selftest = true },
 }
 
 local function shell_quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end

@@ -50,7 +50,6 @@ end
 check(seen >= 2, "found Go's literal cookie names (cfm_ok, cfm_chal): " .. seen)
 check(go:find('return "cfm_clearance"', 1, true) and go:find('return "cfm_clearance_p" + port', 1, true),
   "clearanceCookieName still returns cfm_clearance / cfm_clearance_p<port>")
-check(read("configs/lua/cfm_panel.lua"):find('return "cfm_clearance_p" .. port', 1, true), "cfm_panel.lua's scoped name")
 check(removed.cfm_clearance and removed.cfm_clearance_p2083, "both are taken out")
 
 if fails > 0 then os.exit(1) end

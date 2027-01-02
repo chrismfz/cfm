@@ -85,67 +85,25 @@ ngx.var.cfm_ask_mode = "on"
 check(ask.tell("/nginx/observe", "{}") == false, "and tells nothing")
 check(ask.open() == false, "and leaves nobody alone")
 
--- ── the panel ports: cfm-edge asks nothing for them here, it is told what the Lua asked and heard ─────────────────────
-local f = assert(io.open("configs/lua/cfm_panel.lua")); local panel = f:read("*a"); f:close()
-local uses = { panel_said = 0, panel_away = 0, panel_compare = 0, panel_solved = 0, open = 0 }
-for name in panel:gmatch("ask%.(%a[%w_]*)") do
-  check(uses[name], "cfm_panel.lua has cfm_ask." .. name)
-  uses[name] = (uses[name] or 0) + 1
-end
-for name, n in pairs(uses) do check(n > 0, "cfm_panel.lua does not use cfm_ask." .. name) end
-check(panel:find("edge%s*=%s*panel_ask and { get = function%(%) end,"), "cfm_panel.lua's client asks by itself")
-
+-- ── the panel ports: cfm-edge asks by itself there, and is told that the challenge's page did not come ─────────────────────
 local ffi = require "ffi"
-local told = {}
+local told = 0
 package.loaded["resty.core.base"] = { get_request = function() return ffi.cast("void *", 7) end }
 package.loaded["ngx.semaphore"] = { new = function() end }
 package.loaded["cfm_ask"] = nil
-local real, mode, solved = ffi.C, nil, 1
+local real = ffi.C
 package.loaded["ffi"] = setmetatable({ C = setmetatable({
-  cfm_panel_said_v1 = function(_, ...) told[#told + 1] = "said " .. table.concat({ ... }, " ") end,
-  cfm_panel_away_v1 = function(_, n) told[#told + 1] = "away " .. n end,
-  cfm_panel_gone_v1 = function() told[#told + 1] = "gone" end,
-  cfm_panel_solved_v1 = function() told[#told + 1] = "solved?" return solved end,
-  cfm_ask_compare_v1 = function(_, t, _, b, _, k) told[#told + 1] = "compare " .. t .. " " .. b .. " " .. k return 0 end,
-  cfm_ask_start_v1 = 0, cfm_ask_take_v1 = 0, cfm_ask_open_v1 = 0,
+  cfm_panel_gone_v1 = function() told = told + 1 end,
+  cfm_ask_start_v1 = 0, cfm_ask_take_v1 = 0, cfm_ask_open_v1 = 0, cfm_ask_compare_v1 = 0,
 }, { __index = real }) }, { __index = ffi })
 local pa = require "cfm_ask"
-local function all()
-  told = {}
-  pa.panel_said({ ip_action = "block", vhost_action = "challenge", rule_action = "throttle", policy_deny = true })
-  pa.panel_said({ ip_action = "allow", vhost_action = "shed", rule_action = "observe" })
-  pa.panel_said({ ip_action = "allow", vhost_action = "allow", err = "http 500 x" })
-  pa.panel_said({ ip_action = "allow", vhost_action = "allow", err = "decode_failed" })
-  pa.panel_said({ ip_action = "allow", vhost_action = "allow", err = "timeout" })
-  pa.panel_away(true)
-  pa.panel_away(true, true)
-  pa.panel_away(false)
-  pa.panel_compare("/t", "{}", true)
-  return table.concat(told, "; ")
-end
-for _, other in ipairs({ "on", "off", "" }) do
-  ngx.var.cfm_panel_mode = other
-  check(all() == "", "$cfm_panel_mode " .. other .. ": nobody is told")
-end
-ngx.var.cfm_panel_mode = nil
-check(all() == "", "a configuration without it: nobody is told")
 pa.panel_gone()
-check(told[1] == "gone", "the page that did not come is told whoever decides")
-check(pa.panel_solved() == true, "and so is who solved a challenge asked for")
-solved = 0
-check(pa.panel_solved() == false, "who did not meets one")
--- an older cfm-edge has not that one: it is told the rest all the same
-local lib = package.loaded["ffi"].C
-local had = rawget(lib, "cfm_panel_solved_v1")
-rawset(lib, "cfm_panel_solved_v1", nil)
+pa.panel_gone()
+check(told == 2, "cfm-edge is told, each time")
+rawset(package.loaded["ffi"].C, "cfm_panel_gone_v1", nil)
 package.loaded["cfm_ask"] = nil
 local older = require "cfm_ask"
-told = {}
-older.panel_gone()
-check(older.panel_solved() == false and older.panel_solved() == false and told[1] == "gone", "an older cfm-edge remembers nobody, and is told the rest")
-rawset(lib, "cfm_panel_solved_v1", had)
-ngx.var.cfm_panel_mode = "compare"
-check(all() == "said 0 3 2 1 1; said 0 0 0 0 0; said 1 0 0 0 0; said 1 0 0 0 0; said 2 0 0 0 0; away 1; away 2; away 0; compare /t {} 1", "compared: " .. table.concat(told, "; "))
+check(pcall(older.panel_gone) and pcall(older.panel_gone) and told == 2, "an older one has it not, and that is no error")
 
 if fails > 0 then os.exit(1) end
 print("cfm_ask_test: all checks passed")

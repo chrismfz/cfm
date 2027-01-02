@@ -122,6 +122,8 @@ ans.ua = 0; check(T.ua("BadBot/1") == nil and T.ua(nil) == nil, "none")
 ans.ua = -1; check(T.ua("BadBot/1") == nil, "no list")
 
 -- ── cfm_edgeban.lua ──────────────────────────────────────────────────────────
+check(#logs == 1 and logs[1]:find("[cfm] native_missing what=tables", 1, true), "an edge without the functions is said once: " .. #logs)
+logs = {}
 local eb = require "cfm_edgeban"
 ngx.var.realip_remote_addr = "198.51.100.1"
 ans.ban = 2

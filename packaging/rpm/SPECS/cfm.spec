@@ -40,9 +40,9 @@ Requires(pre): shadow-utils
 # the one after 2027-01-01 12:23 UTC cfm_stats, and the one after 15:25 UTC that day $cfm_tls_stamp, which the edge config needs,
 # the one after 2027-01-02 00:20 UTC cfm_flow panel, and the one after 08:30 UTC that day cfm_flow solved, which the panel ports' listeners need,
 # the one after 10:22 UTC the WAF's settings in edge-node.policy, without which it leaves every request to the Lua,
-# and the one after 12:00 UTC the page native-stats, without which edge_health reads nothing of it. Only where
+# and the one after 12:45 UTC the page native-stats, without which edge_health reads nothing of it. Only where
 # cfm-edge is installed; dnf then upgrades both together.
-Conflicts: cfm-edge < 1.31.11-20270102.120000
+Conflicts: cfm-edge < 1.31.11-20270102.124500
 # In one transaction cfm-edge goes first: %%post's config deploy looks at the
 # installed binary, and nothing runs it again after a refusal.
 OrderWithRequires: cfm-edge
