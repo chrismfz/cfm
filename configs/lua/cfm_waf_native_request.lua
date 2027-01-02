@@ -170,6 +170,12 @@ local function start()
     of[6] = math.max(0, math.min(tonumber(CFG.body_scan_wide) or 0, util.BODY_CUT))
     pcall(tell_budgets, ffi.new("uint32_t[6]", of), 6)
   end
+  -- and, for the panel ports, what becomes of a request with more header lines than are read: 0 nothing, 1 it is logged, 2 refused
+  pcall(ffi.cdef, "void cfm_waf_headers_v1(int how);")
+  local tell_headers = symbol("cfm_waf_headers_v1")
+  if told and tell_headers then
+    pcall(tell_headers, not select(2, util.header_lines()) and 0 or CFG.max_header_lines_mode == "block" and 2 or 1)
+  end
   -- and do what follows from a hit (step 5.5): how often it may tell the daemon of one client, and whether rule 530 sends a crawler on. A window that
   -- is no whole number of seconds within a day it is not told, and then hits stay here
   pcall(ffi.cdef, [[
@@ -255,7 +261,8 @@ function _M.decide(ctx, line)
   if not started then start() end
   if not on then return nil, why end
   if untold(ctx) then line = nil end
-  how.flags = host_flags(ctx.host) + (ctx.critical_only == true and 1 or 0)
+  -- (what comes to a panel's own port is the panel's, whatever name it is asked by)
+  how.flags = (ctx.panel_port and 0 or host_flags(ctx.host)) + (ctx.critical_only == true and 1 or 0)
   how.skip, how.skips = skip_ids(ctx.skip_rule_ids)
   give(how.line, line)
   count_as = type(ctx.ip) == "string" and ctx.ip ~= "" and (client_key and client_key(ctx.ip) or ctx.ip) or nil

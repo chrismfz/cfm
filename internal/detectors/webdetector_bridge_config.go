@@ -82,5 +82,8 @@ func edgeNodeSwitches(c sslcollector.WebdetectorBridgeConfig) webdet.EdgeNodeSwi
 		SiteCache:     c.SiteCache,
 		MicroCache:    c.MicroCacheEnforce,
 		WAFTestIPs:    c.WAFTestIPs,
+		PanelWAF:      c.PanelWAFMode,
+		PanelPolicy:   c.PanelFPPolicyMode,
+		PanelDecision: c.PanelDecisionMode,
 	}
 }

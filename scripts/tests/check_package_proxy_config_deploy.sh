@@ -667,6 +667,18 @@ printf '%s\n' '# cfm_tls_stamp' >>"$bin_dir/fake-engine"
 run_or "$pkg" "$live" >/dev/null
 cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
 rg -q 'cfm_tls_stamp' "$live/nginx.conf" || { echo "FAIL: a cfm-edge with cfm_tls_stamp must get the config" >&2; exit 1; }
+# and for cPanel's ports, whose file is the listeners'
+pkg="$tmp/pkg-panel"; live="$tmp/live-panel"
+mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
+printf '%s\n' '    cfm_flow panel 2083 $cfm_panel_mode;' >>"$pkg/cfm-panel-listeners.conf.in"
+out=$(run_or "$pkg" "$live")
+assert_untouched "$live" "$before" "cfm-edge without cfm_flow panel"
+printf '%s\n' "$out" | rg -q 'no cfm_flow panel' \
+  || { echo "FAIL: a cfm-edge without cfm_flow panel must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' '# cfm_panel_said_v1' >>"$bin_dir/fake-engine"
+run_or "$pkg" "$live" >/dev/null
+cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
+rg -q 'cfm_flow panel' "$live/cfm-panel-listeners.conf" || { echo "FAIL: a cfm-edge with cfm_flow panel must get the listeners" >&2; exit 1; }
 # and the shipped config is one the helper recognises
 sh -c '. "$1"; wants_own_store "$2"' sh "$tmp/functions.sh" configs/cfm-edge.conf \
   || { echo "FAIL: wants_own_store does not see configs/cfm-edge.conf's directive" >&2; exit 1; }
