@@ -15,7 +15,7 @@ func TestPanelListenerConfig_HasLuaGuardAndNoDefaultBypass(t *testing.T) {
 	if strings.Count(s, "server {") < 3 {
 		t.Fatalf("expected server blocks")
 	}
-	for _, tok := range []string{"set $cfm_panel_challenge_mode", "access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua", "proxy_pass $cfm_pass", "set $cfm_pass \"\";"} {
+	for _, tok := range []string{"set $cfm_panel_challenge_mode", "access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua", "set $cfm_pass \"\";"} {
 		if !strings.Contains(s, tok) {
 			t.Fatalf("missing token %q", tok)
 		}
@@ -68,7 +68,7 @@ func TestPanelListenerConfig_HasExactDecideLocationAndDoesNotFallThroughToRootPr
 	s := string(b)
 
 	exact := "location = /__cfm_panel_decide"
-	root := "location / { proxy_pass $cfm_pass;"
+	root := "location / { proxy_pass http"
 	if !strings.Contains(s, exact) {
 		t.Fatalf("missing exact location block %q", exact)
 	}
@@ -86,9 +86,6 @@ func TestPanelListenerConfig_HasExactDecideLocationAndDoesNotFallThroughToRootPr
 		t.Fatalf("expected exact decide location for all panel listeners, got exact=%d want=%d", exactCount, expectedPanelListenerCount)
 	}
 
-	// Regression note: when /__cfm_panel_decide incorrectly falls through `location /`
-	// with proxy_pass $cfm_pass and $cfm_pass is empty, nginx errors include:
-	// invalid URL prefix in "".
 	searchFrom := 0
 	for i := 0; i < exactCount; i++ {
 		exactAt := strings.Index(s[searchFrom:], exact)
@@ -105,6 +102,54 @@ func TestPanelListenerConfig_HasExactDecideLocationAndDoesNotFallThroughToRootPr
 			t.Fatalf("exact decide location must appear before root proxy in each server block (occurrence %d)", i+1)
 		}
 		searchFrom = rootAt + len(root)
+	}
+}
+
+// Each listener names its own port, to cfm-edge (the clearance's scope) and to the proxy: with an address of the configuration's own no step that did not run keeps
+// anybody out of the panel. What an address changes next to a variable is set back: cPanel's `Location` and its TLS sessions stay as they were. And where the Lua of the
+// server does not run, cfm-edge does nothing either.
+func TestPanelListenerConfig_EachPortNamesItself(t *testing.T) {
+	b, err := os.ReadFile("../../configs/cfm-panel-listeners.conf.in")
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	blocks := strings.Split(string(b), "\nserver {")[1:]
+	if len(blocks) != 7 {
+		t.Fatalf("%d listeners", len(blocks))
+	}
+	if !strings.Contains(string(b), "map $server_port $cfm_panel_mode {\n    default compare;\n    include /etc/cfm-edge/cfm-panel.con[f];\n}") {
+		t.Error("who decides is not by the listener's port, compared where nothing says otherwise")
+	}
+	for _, s := range blocks {
+		listen := strings.Fields(s[strings.Index(s, "listen "):])[1]
+		port := strings.TrimPrefix(strings.TrimSuffix(listen, ";"), "1")
+		origin := "http"
+		if strings.Contains(s, "listen 1"+port+" ssl;") {
+			origin = "https"
+		}
+		origin += "://127.0.0.1:" + port
+		if strings.Count(s, "\n    cfm_flow panel "+port+" $cfm_panel_mode;\n") != 1 || strings.Count(s, "cfm_flow panel") != 1 {
+			t.Errorf("%s: no cfm_flow panel with its own port", port)
+		}
+		if !strings.Contains(s, `set $cfm_panel_origin "`+origin+`";`) {
+			t.Errorf("%s: the Lua has another address", port)
+		}
+		n := 0
+		for _, line := range strings.Split(s, "\n") {
+			if strings.Contains(line, "access_by_lua_block { return; }") && !strings.Contains(line, "cfm_flow off; access_by_lua_block") {
+				t.Errorf("%s: a location of the edge's own without `cfm_flow off;`: %.80s", port, line)
+			}
+			if !strings.Contains(line, "proxy_pass ") || strings.Contains(line, "proxy_pass http://cfm_challenge;") {
+				continue
+			}
+			n++
+			if !strings.Contains(line, "proxy_pass "+origin+";") || !strings.Contains(line, "proxy_redirect ") || strings.HasPrefix(origin, "https") != strings.Contains(line, "proxy_ssl_session_reuse off;") {
+				t.Errorf("%s: %.200s", port, line)
+			}
+		}
+		if want := map[bool]int{true: 1, false: 2}[port == "2222"]; n != want {
+			t.Errorf("%s: %d ways to the panel, want %d", port, n, want)
+		}
 	}
 }
 
@@ -162,12 +207,12 @@ func TestPanelListenerConfig_DecideRouteIsInternalOnlyWhileChallengeAndVerifySta
 
 	exactDecide := "location = /__cfm_panel_decide { internal;"
 	// where the page does not come, the panel's login does (docs/panel-dnat.md): one named location for each listener
-	exactChallenge := "location = /__cfm_challenge { access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge;"
-	if named, all := strings.Count(s, "location @cfm_panel_no_challenge { access_by_lua_block { return; } content_by_lua_block {"), strings.Count(s, exactChallenge); named != all {
+	exactChallenge := "location = /__cfm_challenge { cfm_flow off; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge;"
+	if named, all := strings.Count(s, "location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {"), strings.Count(s, exactChallenge); named != all {
 		t.Fatalf("%d listeners name @cfm_panel_no_challenge, %d have it", all, named)
 	}
 	// The verify location tells the daemon what the client's connection says of it (X-CFM-TLS, cfm-edge's $cfm_tls_stamp): docs/edge-unification-plan.md, Phase 2.
-	exactVerify := "location = /__cfm_verify { access_by_lua_block { return; } proxy_pass http://cfm_challenge;"
+	exactVerify := "location = /__cfm_verify { cfm_flow off; access_by_lua_block { return; } proxy_pass http://cfm_challenge;"
 
 	decideCount := strings.Count(s, exactDecide)
 	challengeCount := strings.Count(s, exactChallenge)
@@ -212,7 +257,7 @@ func TestPanelListenerConfig_VerifyStampsTLSFingerprint(t *testing.T) {
 	}
 
 	// Challenge location stays bare (web parity: no solve, no fingerprint).
-	if got := strings.Count(s, "location = /__cfm_challenge { access_by_lua_block { return; }"); got != expectedPanelListenerCount {
+	if got := strings.Count(s, "location = /__cfm_challenge { cfm_flow off; access_by_lua_block { return; }"); got != expectedPanelListenerCount {
 		t.Fatalf("expected %d bare challenge locations (verify-only stamping), got %d", expectedPanelListenerCount, got)
 	}
 }
@@ -264,7 +309,7 @@ func TestPanelListenerConfig_TunnelEndpointPrecedesStreamingLocation(t *testing.
 	}
 	s := string(b)
 
-	tunnel := "location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-"
+	tunnel := "location ~ ^/acctxfer(rsync|dsync)(/|$) { cfm_flow off; access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; include /etc/cfm-edge/cfm-tunnel-"
 	// cfm-edge's own tunnel takes the Lua's place where the operator puts one in, by port (docs/panel-dnat.md):
 	// behind the Lua's line, for the last of the two is the location's, and with its own listener's port.
 	for _, port := range []string{"2082", "2083", "2086", "2087", "2095", "2096"} {

@@ -36,6 +36,8 @@ type EdgeNodeSwitches struct {
 	SiteCache     bool
 	MicroCache    bool
 	WAFTestIPs    []string
+	// The panel ports' modes, off | logonly | enforce (PANEL_WAF_MODE, PANEL_FP_POLICY_MODE, PANEL_DECISION_MODE), for where cfm-edge decides there itself.
+	PanelWAF, PanelPolicy, PanelDecision string
 }
 
 var publishedEdgeNode atomic.Pointer[EdgeNodeSwitches]
@@ -76,6 +78,13 @@ func edgeNodeRows(s EdgeNodeSwitches) []byte {
 	yes("policies", s.Policies)
 	yes("site_cache", s.SiteCache)
 	yes("micro_cache", s.MicroCache)
+	// Only what is not the usual: a cfm-edge that does not know these lines leaves every site's requests to cfm.lua while they are there.
+	for _, m := range []struct{ name, mode string }{{"waf", s.PanelWAF}, {"policy", s.PanelPolicy}, {"decision", s.PanelDecision}} {
+		if mode := edgePanelMode(m.mode); mode != "enforce" {
+			fmt.Fprintf(&b, "p %s %s\n", m.name, mode)
+			n++
+		}
+	}
 	seen := map[string]bool{}
 	for _, a := range s.WAFTestIPs {
 		if ip, err := netip.ParseAddr(strings.TrimSpace(a)); err == nil && ip.Zone() == "" {
@@ -93,6 +102,17 @@ func edgeNodeRows(s EdgeNodeSwitches) []byte {
 	}
 	fmt.Fprintf(&b, "end %d\n", n)
 	return b.Bytes()
+}
+
+// edgePanelMode reads a mode as cfm_panel.lua does: a number is one too, and what is none of them is enforce.
+func edgePanelMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "0", "off":
+		return "off"
+	case "1", "logonly":
+		return "logonly"
+	}
+	return "enforce"
 }
 
 // runEdgeNode keeps the file current while this bridge serves.

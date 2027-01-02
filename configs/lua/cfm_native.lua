@@ -33,7 +33,7 @@ local _M = {}
 local cjson = require "cjson.safe"
 local shd   = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
 
-local BUF     = 8192   -- the status is about 700 bytes
+local BUF     = 32768  -- the status is some 5 KB, and grows with what cfm-edge does
 local LOOK    = 1      -- seconds a worker keeps what the status said
 local BATCH   = 16     -- native answers of a worker per count
 local PREFIX  = "ngeo:"
