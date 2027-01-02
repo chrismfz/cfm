@@ -4,6 +4,7 @@ import (
 	"cfm/internal/detconf"
 	"cfm/internal/detectors/meta"
 	"cfm/internal/detectorstatus"
+	"cfm/internal/webdetector"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -328,11 +329,21 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 		if isCustomSection(sec.Name) {
 			validateCustomSectionRules(push, sec)
 		}
+		isWAF := strings.EqualFold(strings.TrimSpace(sec.Name), "waf")
+		if isWAF {
+			_, refused := webdetector.ReadWAFSettings(sec.Keys)
+			for _, r := range refused {
+				push(sec.Name+"."+r.Key, "this line of [waf] would change nothing", "invalid_waf_setting", r.Why)
+			}
+		}
 		for k, v := range sec.Keys {
 			// Empty as the daemon reads it: only quotes or only a comment is empty too.
 			if detconf.CleanScalar(v) == "" && (strings.EqualFold(k, "ENABLED") || strings.EqualFold(k, "BLOCK")) {
 				push(sec.Name+"."+k, "empty required key", "required", "non-empty value")
 				continue
+			}
+			if isWAF {
+				continue // its own reader has said what is wrong
 			}
 			checkTyped(sec.Name+"."+k, k, v)
 			validateKnownEnum(sec.Name+"."+k, k, v)

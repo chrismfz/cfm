@@ -119,7 +119,7 @@ func CanonicalType(typ string) (string, bool) {
 // detectors.conf section and therefore must not be reported as config drift.
 func ConfigSectionOptional(typ string) bool {
 	canonical, ok := CanonicalType(typ)
-	return ok && (canonical == cfmEndpointsType || canonical == accountTakeoverType)
+	return ok && (canonical == cfmEndpointsType || canonical == accountTakeoverType || canonical == wafType)
 }
 
 // RegisteredTypes returns a stable sorted list of registered detector section types.

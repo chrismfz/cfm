@@ -14,6 +14,7 @@ func TestEdgeNodeFixture(t *testing.T) {
 	const path = "../../scripts/tests/fixtures/edge_node.policy"
 	rows := edgeNodeRows(EdgeNodeSwitches{CookieRefresh: true, CookieLifeSec: 3600, Policies: true, SiteCache: true,
 		PanelWAF: "logonly", PanelPolicy: "Enforce", PanelDecision: "0",
+		WAF:        []WAFSetting{{"402", "logonly"}, {"block_ttl_sec", "60"}},
 		WAFTestIPs: []string{"203.0.113.7", " ::ffff:203.0.113.7", "2001:DB8::7", "nobody", "fe80::1%eth0"}})
 	got := edgePolicyEncode(edgeNodeMagic, 7, 1700000000, rows)
 	if os.Getenv("UPDATE_EDGE_NODE") == "1" {
@@ -46,7 +47,7 @@ func TestEdgeNodePanelModes(t *testing.T) {
 		}
 	}
 	for mode, want := range map[string]string{"off": "off", "0": "off", "LogOnly": "logonly", "1": "logonly"} {
-		if got := string(edgeNodeRows(EdgeNodeSwitches{PanelPolicy: mode})); !strings.Contains(got, "\np policy "+want+"\nend 7\n") {
+		if got := string(edgeNodeRows(EdgeNodeSwitches{PanelPolicy: mode})); !strings.Contains(got, "\np policy "+want+"\nw on\nend 8\n") {
 			t.Errorf("%q: %s", mode, got)
 		}
 	}

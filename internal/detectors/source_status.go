@@ -41,6 +41,7 @@ var sourcelessTypes = map[string]string{
 	"waf_security":             "no log source: in-process WAF hit events",
 	accountTakeoverType:        "no log source of its own: ssh, FTP and mail logins from their readers, and cPanel's access_log where there is one",
 	"health":                   "no log source: host checks (services, ports, disks, backups)",
+	wafType:                    "no log source: settings of the edge's WAF",
 	"mysql_governor":           "no log source: config-only section (the governor runs on its own)",
 	"exim_queues":              "no log source: queue commands (exim -bpc / exim -bp)",
 	"postfix_queues":           "no log source: queue commands (mailq)",

@@ -12,12 +12,13 @@
 --                                              q.wide: how far a second look would read
 --   engine.decides(function(how, out, q) … return 0 end)   the call itself, by its structs
 --   engine.told                                what the Lua told it of the last request
---   engine.node                                what cfm_waf_node_v1 was told, by name; engine.refuses[<name>] = true
+--   engine.settings = { wide = 0 }             what the node sets for its WAF, by the struct's names (the rest as it ships); nil:
+--                                              cfm-edge does not say
 --   engine.version = 22; engine.back()         an older one, in a worker that starts anew
 --   engine.gone()                              this cfm-edge has no engine
 -- A login (501, 502, 512) is a hit from the engine.logins-th of a client on (3); engine.forget() starts anew.
 local ffi = require("ffi")
-local M = { node = {}, refuses = {}, logins = 3, version = 23 }
+local M = { logins = 3, version = 23 }
 package.preload["resty.core.base"] = package.preload["resty.core.base"] or function() return { get_request = function() return nil end } end
 local req = require("cfm_waf_native_request")
 local MODES = require("cfm_waf_modes")
@@ -26,6 +27,7 @@ local KEPT = { WAF_CVE = true, WAF_WEBSHELL = true, WAF_UNREAD = true }
 local HIGH = { WAF_RCE = true, WAF_CVE = true, WAF_WEBSHELL = true, WAF_BACKDOOR = true, WAF_CMD_PAYLOAD = true, WAF_B64_INJECT = true }
 local LOGIN = { [501] = true, [502] = true, [512] = true }
 local said, counts, own, keep = {}, {}, nil, nil
+local given, contents = nil, 0
 
 local function str(s) return s.data ~= nil and ffi.string(s.data, s.len) or nil end
 
@@ -73,11 +75,12 @@ end
 local C = {
   cfm_waf_v1 = function() return M.version end,
   cfm_waf_loaded_v1 = function(_, _, id) return MODES[id] and 1 or 0 end,
-  cfm_waf_node_v1 = function(name, name_len, value, value_len)
-    name = name:sub(1, name_len)
-    if M.refuses[name] then return 0 end
-    M.node[name] = value:sub(1, value_len)
-    return 1
+  cfm_waf_settings_v1 = function(s)
+    if not M.settings then return 0 end
+    if M.settings ~= given then given, contents = M.settings, contents + 1 end
+    for k, v in pairs({ enabled = 1, max_headers = 1000, more_headers = 1, redirect = 1, push_secs = 60, login_secs = 20, other = 2048, form = 8192, json = 32768,
+      xml = 16384, multipart = 16384, wide = 32768 }) do s[k] = M.settings[k] or v end
+    return contents
   end,
   cfm_waf_decide_v1 = function(_, q, how, out)
     local skip = {}

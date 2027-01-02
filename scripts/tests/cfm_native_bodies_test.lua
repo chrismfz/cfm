@@ -1,5 +1,4 @@
--- What cfm-edge needs of a worker's Lua to do a request with a body itself (its NATIVE-FLOW.md, step 5.6): how far the WAF reads one of each type, told once
--- (cfm_waf_budgets_v1), and one count for both of the login that passes after its challenge (cfm_waf_spare_v1).
+-- What cfm-edge needs of a worker's Lua to do a request with a body itself (its NATIVE-FLOW.md, step 5.6): one count for both of the login that passes after its challenge (cfm_waf_spare_v1).
 
 _G.ngx = { now = function() return 1000 end, decode_base64 = function() end, log = function() end, ERR = 0, WARN = 1, INFO = 2 }
 package.path = "configs/lua/?.lua;" .. package.path
@@ -12,41 +11,22 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 
-local told, order, says, asked
-local warned
+local says, asked, warned
 local function none() return 0 end
 local engine = setmetatable({
-  cfm_waf_decide_v1 = none, cfm_waf_loaded_v1 = function() return 1 end, cfm_waf_v1 = function() return 25 end, cfm_waf_node_v1 = function() return 1 end,
-  cfm_waf_told_v1 = function() order = order .. "t" end,
-  cfm_waf_budgets_v1 = function(of, n)
-    order, told = order .. "b", {}
-    for i = 0, n - 1 do told[i + 1] = tonumber(of[i]) end
-  end,
-  cfm_hit_told_v1 = function() order = order .. "h" end, cfm_hit_hold_v1 = none, cfm_hit_said_v1 = none,
+  cfm_waf_decide_v1 = none, cfm_waf_loaded_v1 = function() return 1 end, cfm_waf_v1 = function() return 25 end, cfm_hit_hold_v1 = none, cfm_hit_said_v1 = none,
   cfm_waf_spare_v1 = function(c, n, secs) check(#c == n, "the length is the text's") asked[#asked + 1] = c .. " " .. secs return says end,
 }, { __index = function(_, k) error("missing declaration for symbol '" .. k .. "'") end })
 
-local function load_waf(own, functions)
-  for _, m in ipairs({ "cfm_waf", "cfm_waf_native_request", "cfm_waf_config", "cfm_waf_util" }) do package.loaded[m] = nil end
-  package.preload["cfm_waf_config"] = own and function() return own end or nil
+local function load_waf(functions)
+  for _, m in ipairs({ "cfm_waf", "cfm_waf_native_request", "cfm_waf_util" }) do package.loaded[m] = nil end
   local waf, native = require("cfm_waf"), require("cfm_waf_native_request")
   native._restart(functions or engine)
-  told, order, asked = nil, "", {}
+  asked = {}
   native.begin()
   return waf
 end
-local function list() return told and table.concat(told, ",") or "nothing" end
-
-load_waf()
-check(list() == "2048,8192,32768,16384,16384,32768", "any other, a form, JSON, XML, multipart, the second look: " .. list())
-check(order == "tbh", "once, and before it may do a hit: " .. order)
-load_waf({ body_scan_budget = { urlencoded = 9, other = 7 }, body_scan_wide = 0 })
-check(list() == "7,9,7,7,7,0", "a type the node does not name has the one of any other, and no second look: " .. list())
-load_waf({ body_scan_budget = { urlencoded = 1e12 }, body_scan_wide = 1e12 })
-check(list() == "2048,1000000000,2048,2048,2048,32768", "what fits a number there, and no more than is read: " .. list())
-local old = setmetatable({}, { __index = function(_, k) if k == "cfm_waf_budgets_v1" or k == "cfm_waf_spare_v1" then error("no symbol") end return engine[k] end })
-load_waf(nil, old)
-check(told == nil and order == "th", "an older cfm-edge: the rest is told all the same: " .. order)
+local old = setmetatable({}, { __index = function(_, k) if k == "cfm_waf_spare_v1" then error("no symbol") end return engine[k] end })
 
 local waf = load_waf()
 says = 1
@@ -56,7 +36,7 @@ check(waf.spare("192.0.2.1", 20) == false, "the next does not")
 says = -3
 check(waf.spare("192.0.2.1", 20) == nil, "not counted: not known, and the dict has it")
 check(waf.spare("192.0.2.1", 1.5) == nil and #asked == 3, "a window that cfm-edge does not take is not asked about")
-check(load_waf(nil, old).spare("192.0.2.1", 20) == nil, "an older cfm-edge: not known")
+check(load_waf(old).spare("192.0.2.1", 20) == nil, "an older cfm-edge: not known")
 
 -- cfm.lua goes by it, and by the dict only where it does not know
 local src = assert(io.open("configs/lua/cfm.lua")):read("*a")

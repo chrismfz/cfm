@@ -1,0 +1,20 @@
+package detectors
+
+import (
+	core "cfm/internal/detectors/core"
+	"cfm/internal/detectors/meta"
+)
+
+// wafType is `[waf]`: what this node sets for the edge's WAF. No detector: webdetector.ReadWAFSettings reads it, and the manager hands it to cfm-edge with
+// the node's other switches. What the hits of the WAF lead to is [waf_security].
+const wafType = "waf"
+
+func init() {
+	meta.Register(meta.DetectorMeta{
+		TypeKey:          wafType,
+		Title:            "WAF settings",
+		Description:      "What this node sets for the edge's WAF: a rule's mode, times and limits. What is not here is as it ships.",
+		DefaultsTemplate: map[string]string{"ENABLED": "1"},
+	})
+	Register(wafType, func(string, KV, KV) (core.PeriodicDetector, error) { return nil, nil })
+}

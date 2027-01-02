@@ -473,7 +473,12 @@ func (m *manager) maybeReload(parent context.Context) {
 			const bridgeConfigPath = "/var/lib/cfm/lua/cfm_bridge_config.lua"
 			bridgeCfg := webdetectorBridgeConfig(secs.Global, wdKV)
 			// the same for cfm-edge itself, whatever becomes of the Lua's file
-			webdet.PublishEdgeNodeSwitches(edgeNodeSwitches(bridgeCfg))
+			wafOwn, wafRefused := webdet.ReadWAFSettings(secs.ByName[wafType])
+			for _, r := range wafRefused {
+				logging.Logf("[detectors] [waf] %s ignored: %s", r.Key, r.Why)
+			}
+			webdet.PublishWAFSettingsRefused(wafRefused)
+			webdet.PublishEdgeNodeSwitches(edgeNodeSwitches(bridgeCfg, wafOwn))
 			if err := sslcollector.WriteWebdetectorBridgeConfig(bridgeConfigPath, bridgeCfg, cfmGID); err != nil {
 				logging.Logf("[detectors] cfm_bridge_config.lua write failed path=%s err=%v", bridgeConfigPath, err)
 			} else {

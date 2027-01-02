@@ -77,6 +77,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | AB | `edge-lua` | the edge's `/__ssl_debug`, its error log |
 | AA | `panel-front-door` | the daemon's own question to the panel ports, `/var/log/cfm-edge/access-panel.log` |
 | AC | `native-panel` | the edge's `/cfm-admin/native-stats` |
+| AD | `waf-settings` | `[waf]` of `detectors.conf`, `/var/lib/cfm/edge-node.policy`, the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -880,6 +881,15 @@ a port may only be handed over (`12087 on;` in `/etc/cfm-edge/cfm-panel.conf`, a
 - `warn`: 5 different browsers or more solved the challenge and came back without a good cookie, and nobody had one since the first of them (`row`, counted to 8; `let_in` counts all such visits): the edge has an old secret of this daemon's, or the daemon has none. They were let in to cPanel's login. A cookie from before the secret changed is good at such an edge until it runs out, and holds the warning back as long.
 - Where cfm-edge decides itself: it left a check out for more than 20 requests, the last within ten minutes, for a list, a switch or the WAF's settings was not there (`lacked`); or it had no connection
   left to ask this daemon (`unasked`; a browser meets the challenge all the same).
+
+### AD. What this node sets for its WAF (`waf-settings`)
+
+`[waf]` in `detectors.conf` (`docs/waf.md` "A node's own settings"). The summary lists what the node has otherwise than it ships.
+
+- `warn`: the WAF is off on the whole node (`ENABLED = 0`).
+- `warn`: a line of the section changes nothing: no such key, no such rule, or no value for it.
+- `warn`: cfm-edge does not go by it: it is older, does not know one of the settings, or has had the daemon's file for more than 30 s with another number of them.
+- `warn`: `/etc/cfm/cfm_waf_config.lua` is there, which nothing reads since 2027-01-02.
 
 ## Output
 

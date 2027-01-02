@@ -105,17 +105,15 @@ do
   check(allow_at and at < allow_at, "before the logonly fall-through to Steps 2b-4")
 end
 
--- The operator's switch, as cfm_waf_config.lua sets it: a fresh load, last
--- (re-loading cfm_waf re-initialises the shared detectors module).
+-- The operator's switch ([waf] WC_CART_CRAWL_REDIRECT), as cfm-edge hands it on
 do
-  package.loaded["cfm_waf"] = nil
-  package.loaded["cfm_waf_config"] = { wc_cart_crawl_redirect = false }
-  local w2 = require("cfm_waf")
-  check(w2.cart_crawl_redirect(META_HITS) == false, "wc_cart_crawl_redirect = false: off")
-  package.loaded["cfm_waf"] = nil
-  package.loaded["cfm_waf_config"] = { wc_cart_crawl_redirect = true }
-  local w3 = require("cfm_waf")
-  check(w3.cart_crawl_redirect(META_HITS) == true, "control: the same hits redirect with the switch on")
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  engine.settings = { redirect = 0 }
+  waf.enabled()
+  check(waf.cart_crawl_redirect(META_HITS) == false, "WC_CART_CRAWL_REDIRECT = 0: off")
+  engine.settings = {}
+  waf.enabled()
+  check(waf.cart_crawl_redirect(META_HITS) == true, "control: the same hits redirect with the switch on")
 end
 
 if fails > 0 then

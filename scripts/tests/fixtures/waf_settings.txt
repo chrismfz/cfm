@@ -1,0 +1,77 @@
+# What a node may set for its WAF: the line of [waf] in detectors.conf, its value, and what cfm-edge is given for it (- : refused). Tabs between them.
+# CFM's scripts/tests/fixtures/waf_settings.txt and cfm-edge's modules/cfm_flow/tests/waf_settings.txt are the same file.
+ENABLED	0	enabled 0
+ENABLED	yes	enabled 1
+ENABLED	2	-
+WC_CART_CRAWL_REDIRECT	off	wc_cart_crawl_redirect 0
+PUSH_COOLDOWN_SEC	5	push_cooldown_sec 5
+PUSH_COOLDOWN_SEC	0	-
+PUSH_COOLDOWN_SEC	86401	-
+PUSH_COOLDOWN_SEC	60s	-
+MAX_HEADER_LINES	0	max_header_lines 0
+MAX_HEADER_LINES	200	max_header_lines 200
+MAX_HEADER_LINES	100001	-
+MAX_HEADER_LINES_MODE	Block	max_header_lines_mode block
+MAX_HEADER_LINES_MODE	challenge	-
+BODY_SCAN_BUDGET_OTHER	32768	body_scan_budget_other 32768
+BODY_SCAN_BUDGET_OTHER	0	-
+BODY_SCAN_BUDGET_OTHER	32769	-
+BODY_SCAN_BUDGET_URLENCODED	32768	body_scan_budget_urlencoded 32768
+BODY_SCAN_BUDGET_URLENCODED	0	-
+BODY_SCAN_BUDGET_URLENCODED	32769	-
+BODY_SCAN_BUDGET_JSON	32768	body_scan_budget_json 32768
+BODY_SCAN_BUDGET_JSON	0	-
+BODY_SCAN_BUDGET_JSON	32769	-
+BODY_SCAN_BUDGET_XML	32768	body_scan_budget_xml 32768
+BODY_SCAN_BUDGET_XML	0	-
+BODY_SCAN_BUDGET_XML	32769	-
+BODY_SCAN_BUDGET_MULTIPART	32768	body_scan_budget_multipart 32768
+BODY_SCAN_BUDGET_MULTIPART	0	-
+BODY_SCAN_BUDGET_MULTIPART	32769	-
+BODY_SCAN_WIDE	0	body_scan_wide 0
+BODY_SCAN_WIDE	32769	-
+DEFAULT_TTL_SEC	2592000	default_ttl_sec 2592000
+BLOCK_TTL_SEC	2592000	block_ttl_sec 2592000
+AUTH_TTL_SEC	2592000	auth_ttl_sec 2592000
+AUTH_WP_LOGIN_HEAD_TTL_SEC	2592000	auth_wp_login_head_ttl_sec 2592000
+AUTH_WP_LOGIN_NOUA_TTL_SEC	2592000	auth_wp_login_noua_ttl_sec 2592000
+AUTH_XMLRPC_MULTICALL_TTL_SEC	2592000	auth_xmlrpc_multicall_ttl_sec 2592000
+AUTH_XMLRPC_PINGBACK_TTL_SEC	2592000	auth_xmlrpc_pingback_ttl_sec 2592000
+XMLRPC_POST_TTL_SEC	2592000	xmlrpc_post_ttl_sec 2592000
+BLOCK_TTL_SEC	0	-
+BLOCK_TTL_SEC	-1	-
+BLOCK_TTL_SEC	007	block_ttl_sec 7
+BAD_UA_MIN_SCORE	0	bad_ua_min_score 0
+AUTH_BURST_DIRECT_MODE	logonly	auth_burst_direct_mode logonly
+AUTH_BURST_DIRECT_MODE	true	-
+PHP_FILE_BODY_MULTIPART_MODE	logonly	php_file_body_multipart_mode logonly
+PHP_FILE_BODY_MULTIPART_MODE	true	-
+AUTH_WINDOW_SEC	86400	auth_window_sec 86400
+AUTH_WINDOW_SEC	0	-
+AUTH_WP_LOGIN_HEAD_WINDOW_SEC	86400	auth_wp_login_head_window_sec 86400
+AUTH_WP_LOGIN_HEAD_WINDOW_SEC	0	-
+XMLRPC_POST_WINDOW_SEC	86400	xmlrpc_post_window_sec 86400
+XMLRPC_POST_WINDOW_SEC	0	-
+AUTH_BURST_THRESHOLD	1	auth_burst_threshold 1
+AUTH_BURST_THRESHOLD	0	-
+AUTH_WP_LOGIN_HEAD_THRESHOLD	1	auth_wp_login_head_threshold 1
+AUTH_WP_LOGIN_HEAD_THRESHOLD	0	-
+XMLRPC_POST_THRESHOLD	1	xmlrpc_post_threshold 1
+XMLRPC_POST_THRESHOLD	0	-
+XMLRPC_JETPACK_NETS	192.0.64.0/18, 10.0.0.0/8	xmlrpc_jetpack_nets 192.0.64.0/18,10.0.0.0/8
+XMLRPC_JETPACK_NETS	none	xmlrpc_jetpack_nets ,
+XMLRPC_JETPACK_NETS	192.0.64.1	-
+XMLRPC_JETPACK_NETS	2001:db8::/32	-
+RULE_402	disabled	402 disabled
+RULE_402	off	402 disabled
+RULE_402	logonly	402 logonly
+RULE_402	challenge	402 challenge
+RULE_402	challenge_v2	402 challenge_v2
+RULE_402	block	402 block
+RULE_402	1	-
+RULE_0402	block	-
+RULE_9999	block	-
+RULE_SQLI	block	-
+RULE_	block	-
+MAX_SCAN_LEN	2048	-
+NO_SUCH	1	-

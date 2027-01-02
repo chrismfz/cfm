@@ -38,6 +38,8 @@ type EdgeNodeSwitches struct {
 	WAFTestIPs    []string
 	// The panel ports' modes, off | logonly | enforce (PANEL_WAF_MODE, PANEL_FP_POLICY_MODE, PANEL_DECISION_MODE), for where cfm-edge decides there itself.
 	PanelWAF, PanelPolicy, PanelDecision string
+	// What the node sets for its WAF (ReadWAFSettings); cfm-edge has the rest as it ships.
+	WAF []WAFSetting
 }
 
 var publishedEdgeNode atomic.Pointer[EdgeNodeSwitches]
@@ -45,6 +47,7 @@ var publishedEdgeNode atomic.Pointer[EdgeNodeSwitches]
 // PublishEdgeNodeSwitches is called with every configuration that takes effect.
 func PublishEdgeNodeSwitches(s EdgeNodeSwitches) {
 	s.WAFTestIPs = append([]string(nil), s.WAFTestIPs...)
+	s.WAF = append([]WAFSetting(nil), s.WAF...)
 	publishedEdgeNode.Store(&s)
 }
 
@@ -84,6 +87,13 @@ func edgeNodeRows(s EdgeNodeSwitches) []byte {
 			fmt.Fprintf(&b, "p %s %s\n", m.name, mode)
 			n++
 		}
+	}
+	// The first says that the others are all there are: without it cfm-edge waits for the Lua of an older CFM to tell it.
+	b.WriteString("w on\n")
+	n++
+	for _, x := range s.WAF {
+		fmt.Fprintf(&b, "w %s %s\n", x.Name, x.Value)
+		n++
 	}
 	seen := map[string]bool{}
 	for _, a := range s.WAFTestIPs {
