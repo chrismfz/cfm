@@ -17,7 +17,7 @@ A worker that had no request through the Lua yet knew no settings, and a request
 cfm-edge has the defaults (`modules/cfm_flow/src/settings.rs`, `modules/cfm_waf/src/judge.rs`), and a node's own come from `[waf]` in `detectors.conf`: the daemon reads them (`internal/webdetector/waf_settings.go`) and writes them into `edge-node.policy` (its `w`
 lines), and `modules/ngx_cfm/src/waf_settings.rs` goes by them. The Lua that is left asks it (`cfm_waf_settings_v1`) and puts what it acts on into `cfm_waf.lua`'s `CFG`, whose own values count only where the edge has no such file.
 
-No comparison on the nodes: on 2027-01-02 none of the eight had the file, so what they were told were the same numbers on every one, and a test holds cfm-edge's to them.
+No comparison on the nodes: on 2027-01-02 none of the eight had the file, so what they were told were the same numbers on every one. cfm-edge's `make test-rust` holds its own to those of `cfm_waf.lua`'s `CFG`.
 
 ## Behaviour kept and changed
 

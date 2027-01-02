@@ -215,6 +215,7 @@ end
 function _M.decide(ctx, line)
   if not started then start() end
   if not on then return nil, why end
+  settings() -- (the body may have taken long: cfm-edge asks the same by what the node sets now)
   if untold(ctx) then line = nil end
   -- (what comes to a panel's own port is the panel's, whatever name it is asked by)
   how.flags = (ctx.panel_port and 0 or host_flags(ctx.host)) + (ctx.critical_only == true and 1 or 0)

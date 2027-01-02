@@ -6,7 +6,7 @@
 --   * Content-Type parameters after ";" (charset, boundary) are handled
 --   * table-form header values (duplicates) are collapsed to first non-empty
 --   * lower-cased and Mixed-Case header keys both resolve
---   * fallback to CFG.max_scan_len when body_scan_budget is missing
+--   * 2048 when body_scan_budget is missing
 --   * cfm-edge's engine is told the picked budget, with the whole query and the whole body
 
 _G.ngx = {

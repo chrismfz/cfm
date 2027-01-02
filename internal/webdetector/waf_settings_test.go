@@ -79,3 +79,18 @@ func TestEdgeNodeWAFRows(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A name that somebody means for [waf] and that nothing reads is said, and is no setting.
+func TestReadWAFSectionMisnamed(t *testing.T) {
+	own, refused := ReadWAFSection(map[string]map[string]string{"waf": {"RULE_402": "block"}, "WAF": {"RULE_301": "logonly"}, "waf:x": {}, "waf.leniency": {}, "waf_security": {}, "webdetector": {}})
+	if got := fmt.Sprint(own); got != "[{402 block}]" {
+		t.Error(got)
+	}
+	var keys []string
+	for _, r := range refused {
+		keys = append(keys, r.Key)
+	}
+	if got := strings.Join(keys, " "); got != "[WAF] [waf.leniency] [waf:x]" {
+		t.Error(got)
+	}
+}

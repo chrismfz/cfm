@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -42,22 +43,51 @@ type EdgeNodeSwitches struct {
 	WAF []WAFSetting
 }
 
-var publishedEdgeNode atomic.Pointer[EdgeNodeSwitches]
+var (
+	publishedEdgeNode   atomic.Pointer[EdgeNodeSwitches]
+	publishedEdgeNodeAt atomic.Int64 // Unix seconds
+)
 
 // PublishEdgeNodeSwitches is called with every configuration that takes effect.
 func PublishEdgeNodeSwitches(s EdgeNodeSwitches) {
 	s.WAFTestIPs = append([]string(nil), s.WAFTestIPs...)
 	s.WAF = append([]WAFSetting(nil), s.WAF...)
 	publishedEdgeNode.Store(&s)
+	publishedEdgeNodeAt.Store(time.Now().Unix())
 }
 
 func edgeNodeKind() edgePolicyKind {
 	return edgePolicyKind{magic: edgeNodeMagic, spare: edgeNodeSpare, tag: "[edge-node]", what: "the node's switches"}
 }
 
-// EdgeNodePolicyFile: the content number of the file cfm-edge should have, and when it was written.
-func EdgeNodePolicyFile() (seq uint64, written int64, err error) {
-	return edgeNodeKind().newest(defaultStatePath(edgeNodeFile))
+// edgeNodeSlow is how long the file may be behind the configuration: it is looked at once a second, and a write that failed is tried again after 10.
+const edgeNodeSlow = 15
+
+// EdgeNodePolicyFile: the content number of the file cfm-edge should have, when it was written, and whether it is behind the configuration that runs.
+func EdgeNodePolicyFile(now time.Time) (seq uint64, written int64, behind bool, err error) {
+	k := edgeNodeKind()
+	var rows []byte
+	for _, p := range []string{defaultStatePath(edgeNodeFile), k.spare} {
+		file, ferr := os.ReadFile(p)
+		if ferr == nil {
+			var s uint64
+			var w int64
+			var r []byte
+			if s, w, r, ferr = edgePolicyDecode(k.magic, file); ferr == nil && w > written {
+				seq, written, rows = s, w, r
+			}
+		}
+		if err == nil {
+			err = ferr
+		}
+	}
+	if written > 0 {
+		err = nil
+	}
+	if s := publishedEdgeNode.Load(); s != nil && now.Unix()-publishedEdgeNodeAt.Load() > edgeNodeSlow {
+		behind = !bytes.Equal(rows, edgeNodeRows(*s))
+	}
+	return seq, written, behind, err
 }
 
 // edgeNodeRows is the file but for its first line.

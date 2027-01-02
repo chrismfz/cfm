@@ -83,9 +83,14 @@ func wafSettingsFinding(ctx context.Context, engine string, now time.Time, sev *
 		return sev.add(check, "warn", "cfm-edge does not know some of what this node sets for its WAF ("+strings.Join(n.Refused, ", ")+"), and the WAF does there as it ships; "+line, ev,
 			"is cfm-edge older than this daemon?")
 	}
-	if _, written, err := edgeHealthNodeFile(); n.Own != len(own) && (err != nil || now.Unix()-written > 30) {
-		return sev.add(check, "warn", fmt.Sprintf("cfm-edge goes by %d settings of this node's for its WAF, and there are %d; ", n.Own, len(own))+line, ev,
-			"/var/lib/cfm/edge-node.policy; \"[edge-node]\" in the daemon's log, \"cfm_node\" in the edge's error log")
+	seq, written, behind, err := edgeHealthNodeFile(now)
+	switch node := st.Native.Node; {
+	case err != nil || behind:
+		ev["behind"] = true
+		return sev.add(check, "warn", "the daemon could not hand this node's settings to cfm-edge, whose WAF goes by older ones; "+line, ev, "\"[edge-node]\" in the daemon's log; is the disk full?")
+	case node == nil || node.Loaded == nil || node.Loaded.Seq != seq && now.Unix()-written > 15:
+		return sev.add(check, "warn", "cfm-edge does not have the daemon's last file of this node's settings, and its WAF goes by older ones; "+line, ev,
+			"/var/lib/cfm/edge-node.policy; \"cfm_node\" in the edge's error log")
 	}
 	return sev.add(check, "ok", line, ev, "")
 }

@@ -335,6 +335,8 @@ type Stats struct {
 		// Uploads counts what was not handed over for its scan; nil: a cfm-edge that does not say.
 		Uploads *Uploads `json:"uploads"`
 		Flow    *Flow    `json:"flow"` // nil: a cfm-edge without it
+		// Node is the daemon's file of switches (edge-node.policy); nil: a cfm-edge without it.
+		Node *Tables `json:"node"`
 		// WAFSettings is what the edge goes by of what the node sets for its WAF; nil: a cfm-edge without it, or the daemon's file does not say.
 		WAFSettings *WAFSettings `json:"waf_settings"`
 		Ask         *Ask         `json:"ask"`  // nil: a cfm-edge without it

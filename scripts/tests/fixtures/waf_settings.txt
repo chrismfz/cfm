@@ -67,6 +67,7 @@ RULE_402	off	402 disabled
 RULE_402	logonly	402 logonly
 RULE_402	challenge	402 challenge
 RULE_402	challenge_v2	402 challenge_v2
+RULE_402	challenge_click	402 challenge_click
 RULE_402	block	402 block
 RULE_402	1	-
 RULE_0402	block	-

@@ -5,6 +5,7 @@ import { coverageBadge, coverageSummaryItems, unitStateText } from './detector-c
 import {
   enabledOn, countChanges, sectionId, parseSectionId, sectionState, headerCounts,
   matchesQuery, matchingKeys, splitDuration, joinDuration, DURATION_UNITS, compactDiff,
+  newSectionKeys,
 } from './detectors-model.js';
 
 // The Detectors page: a section list on the left, one section's form on the
@@ -229,9 +230,7 @@ function uniqueCoreSectionName(base){
 
 function addCoreFromTemplate(typeKey, template){
   const name = uniqueCoreSectionName(typeKey);
-  const keys = clone(template||{});
-  if(!Object.prototype.hasOwnProperty.call(keys,'ENABLED')) keys.ENABLED = '0';
-  if(!Object.prototype.hasOwnProperty.call(keys,'BLOCK')) keys.BLOCK = 'dryrun';
+  const keys = newSectionKeys(typeKey, template);
   state.draft.core = state.draft.core || [];
   state.draft.core.push({ name, kind: 'core', enabled: enabledOn(cleanScalar(keys.ENABLED)), keys });
   selectView(sectionId('core', name));
@@ -993,7 +992,7 @@ function renderAll(){
 }
 
 function buildCatalogDefaultsConfig(){
-  const core = (state.catalog||[]).map((m)=>({ name: m.type_key, kind: 'core', enabled: false, keys: { ENABLED: '0', BLOCK: 'dryrun', ...(m.defaults_template||{}) } }));
+  const core = (state.catalog||[]).map((m)=>({ name: m.type_key, kind: 'core', enabled: false, keys: newSectionKeys(m.type_key, m.defaults_template) }));
   return { global: { DEFAULT_EVERY: '30s', DEFAULT_WINDOW: '10m', DEFAULT_COOLDOWN: '20m' }, core, leniency: [], advanced: [], examples: [] };
 }
 

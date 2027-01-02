@@ -100,3 +100,31 @@ func fileThere(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+// Behind: what the configuration says is not in the file, and has had its time to get there.
+func TestEdgeNodePolicyFileBehind(t *testing.T) {
+	oldSpare, state, was, at := edgeNodeSpare, defaultStateDir, publishedEdgeNode.Load(), publishedEdgeNodeAt.Load()
+	defaultStateDir = t.TempDir()
+	edgeNodeSpare = filepath.Join(defaultStateDir, "spare")
+	t.Cleanup(func() {
+		edgeNodeSpare, defaultStateDir = oldSpare, state
+		publishedEdgeNode.Store(was)
+		publishedEdgeNodeAt.Store(at)
+	})
+	has := EdgeNodeSwitches{CookieLifeSec: 60}
+	if err := os.WriteFile(defaultStatePath(edgeNodeFile), edgePolicyEncode(edgeNodeMagic, 3, 1700000000, edgeNodeRows(has)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	PublishEdgeNodeSwitches(has)
+	later := time.Now().Add(time.Minute)
+	if seq, written, behind, err := EdgeNodePolicyFile(later); seq != 3 || written != 1700000000 || behind || err != nil {
+		t.Error(seq, written, behind, err)
+	}
+	PublishEdgeNodeSwitches(EdgeNodeSwitches{CookieLifeSec: 60, WAF: []WAFSetting{{"402", "block"}}})
+	if _, _, behind, err := EdgeNodePolicyFile(time.Now()); behind || err != nil {
+		t.Error("it had no time yet", err)
+	}
+	if _, _, behind, err := EdgeNodePolicyFile(later); !behind || err != nil {
+		t.Error("not behind", err)
+	}
+}

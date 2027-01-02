@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,8 @@ func TestWAFSettingsFinding(t *testing.T) {
 		unknown                        bool
 		age                            int64
 		askErr                         error
-		old                            bool
+		old, behind                    bool
+		seq                            string
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
 		{name: "no configuration", unknown: true, sev: "ok", text: "no [webdetector]"},
@@ -40,8 +42,9 @@ func TestWAFSettingsFinding(t *testing.T) {
 		{name: "off", own: own{{Name: "enabled", Value: "0"}}, stats: `{"enabled":false,"own":1,"refused":[]}`, sev: "warn", text: "the WAF is OFF"},
 		{name: "a line that is none", refused: []webdetector.WAFSettingRefused{{Key: "RULE_X", Why: "no"}}, stats: `{"enabled":true,"own":0,"refused":[]}`, sev: "warn", text: "1 lines of [waf] in detectors.conf change nothing: RULE_X (no)"},
 		{name: "one the edge does not know", own: own{{Name: "402", Value: "logonly"}}, stats: `{"enabled":true,"own":0,"refused":["402"]}`, sev: "warn", text: "does not know some"},
-		{name: "not there yet", own: own{{Name: "402", Value: "logonly"}}, stats: `{"enabled":true,"own":0,"refused":[]}`, age: 5, sev: "ok", text: "RULE_402"},
-		{name: "not there", own: own{{Name: "402", Value: "logonly"}}, stats: `{"enabled":true,"own":0,"refused":[]}`, age: 60, sev: "warn", text: "goes by 0 settings"},
+		{name: "not there yet", own: own{{Name: "402", Value: "block"}}, stats: `{"enabled":true,"own":1,"refused":[]}`, seq: "1", age: 5, sev: "ok", text: "RULE_402"},
+		{name: "not there: as many, and another value", own: own{{Name: "402", Value: "block"}}, stats: `{"enabled":true,"own":1,"refused":[]}`, seq: "1", age: 60, sev: "warn", text: "last file"},
+		{name: "not written", behind: true, stats: `{"enabled":true,"own":0,"refused":[]}`, sev: "warn", text: "could not hand"},
 		{name: "the old file", old: true, stats: `{"enabled":true,"own":0,"refused":[]}`, sev: "warn", text: "nothing reads it any more"},
 		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
 	} {
@@ -54,10 +57,10 @@ func TestWAFSettingsFinding(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		edgeHealthNodeFile = func() (uint64, int64, error) { return 1, now.Unix() - x.age, nil }
+		edgeHealthNodeFile = func(time.Time) (uint64, int64, bool, error) { return 2, now.Unix() - x.age, x.behind, nil }
 		edgeHealthGeoAsk = func(context.Context, int) (st edgenative.Stats, err error) {
 			if x.stats != "" {
-				if err := json.Unmarshal([]byte(`{"native":{"waf_settings":`+x.stats+`}}`), &st); err != nil {
+				if err := json.Unmarshal([]byte(`{"native":{"waf_settings":`+x.stats+`,"node":{"state":"on","loaded":{"seq":`+cmp.Or(x.seq, "2")+`}}}}`), &st); err != nil {
 					t.Fatal(err)
 				}
 			}

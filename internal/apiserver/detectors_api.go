@@ -329,7 +329,10 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 		if isCustomSection(sec.Name) {
 			validateCustomSectionRules(push, sec)
 		}
-		isWAF := strings.EqualFold(strings.TrimSpace(sec.Name), "waf")
+		if webdetector.WAFSectionMisnamed(sec.Name) {
+			push(sec.Name, "nothing reads this section", "invalid_waf_section", "[waf], in small letters and alone")
+		}
+		isWAF := strings.TrimSpace(sec.Name) == "waf"
 		if isWAF {
 			_, refused := webdetector.ReadWAFSettings(sec.Keys)
 			for _, r := range refused {
@@ -337,13 +340,13 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 			}
 		}
 		for k, v := range sec.Keys {
+			if isWAF {
+				break // its own reader has said what is wrong; an empty value is no setting there
+			}
 			// Empty as the daemon reads it: only quotes or only a comment is empty too.
 			if detconf.CleanScalar(v) == "" && (strings.EqualFold(k, "ENABLED") || strings.EqualFold(k, "BLOCK")) {
 				push(sec.Name+"."+k, "empty required key", "required", "non-empty value")
 				continue
-			}
-			if isWAF {
-				continue // its own reader has said what is wrong
 			}
 			checkTyped(sec.Name+"."+k, k, v)
 			validateKnownEnum(sec.Name+"."+k, k, v)

@@ -211,3 +211,10 @@ export function compactDiff(diff, context = 2) {
   });
   return hunks.map(({ section: s, line, lines }) => ({ section: s, line, lines }));
 }
+
+// newSectionKeys: what a new section of this type starts with. It is off, and a detector that would block says so only, unless its template has it
+// otherwise. [waf] is no detector: a BLOCK there is no setting, and the daemon refuses the whole file for it.
+export function newSectionKeys(typeKey, template) {
+  const keys = { ENABLED: '0', ...(typeKey === 'waf' ? {} : { BLOCK: 'dryrun' }), ...(template || {}) };
+  return keys;
+}

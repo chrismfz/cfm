@@ -39,7 +39,7 @@ by a WAF rule (`confirmArm`, `challenge_v2.go`). For a rule that people hit too,
 and where a script should have more to do than wait: between `challenge_v2` and `block`.
 
 - **Set it** as `"mode": "challenge_click"` (or by tag in `modes`) in `configs/cfm-waf.rules`,
-  with `engine_min` 17, or per node as `rule_<name> = "challenge_click"`.
+  with `engine_min` 17, or per node as `RULE_<id> = challenge_click` in `[waf]`.
 - The mark is per IP and lives 15 minutes, like the v2 mark beside it: in that time **every**
   challenge the IP solves asks for the click, on any site of the node. A verified good bot is
   not spared, as under any mark.
@@ -188,13 +188,14 @@ What one node does otherwise stands in `[waf]` of its `detectors.conf` (or of a 
 
 ```ini
 [waf]
-RULE_402 = challenge      ; disabled (or off) | logonly | challenge | challenge_v2 | block
+; disabled (or off) | logonly | challenge | challenge_v2 | challenge_click | block
+RULE_402 = challenge
 BLOCK_TTL_SEC = 60
 ```
 
 It applies within seconds of the save, without a reload of the edge. What is not there is as it ships, and as it ships with every later version: cfm-edge has the defaults itself,
 and the daemon hands it only the lines that the node has (`/var/lib/cfm/edge-node.policy`, its `w` lines). A line that is none of these, or has no value for it, changes nothing:
-cfm-admin does not save it, the daemon's log says `[waf] … ignored`, and `cfm edge check` warns (`waf-settings`, which also lists what the node sets).
+cfm-admin does not save it, nor a section such as `[WAF]` or `[waf:x]`, which nothing reads; the daemon's log says `[waf] … ignored`, and `cfm edge check` warns (`waf-settings`, which also lists what the node sets).
 
 | Key | As it ships | What it is |
 |---|---|---|
@@ -1556,7 +1557,7 @@ on every GET, so they are not asked as the rules above:
   `NATIVE-WAF-REQUEST.md`), and never a word in `$cfm_waf_hits`. The answer is nearly always "none of
   them hit". `waf.check` records a hit where the rule stands in its order, in the words of
   the log (`RULES` in that file); modes, `modes` by tag, excludes and held bans are its own.
-- **How far they read is the engine's**, whatever `max_scan_len` says: mostly 8 KB of a
+- **How far they read is the engine's**: mostly 8 KB of a
   path or a query, 2 KB for the rules on single parameters, and of a body as far as `body_scan_budget`
   says for its type. Some read a query or a body to 2 KB, some all of it whatever the budget (304, 326,
   338, 440, 601, and the CVE rules but for 10011's and 10030's marks): "Behaviour kept and changed"
@@ -4075,10 +4076,8 @@ panel-side watch).
 **Decision:** 101 promoted `challenge` → `block`. The `WAF_TRAVERSAL`
 autoblock family is **held at 0** (`TRAVERSAL = 0`, in code and
 `detectors.conf`): at threshold 1 this volume is ~330 six-hour bans and alerts
-a day; arming is the operator's `TRAVERSAL = 1` (`DRY_RUN = 1` to preview). A
-string-mode pin of `rule_traversal` in `/etc/cfm/*` is kept; a legacy boolean
-`rule_traversal = true` follows the new default (blocks). With
-`rule_traversal = "challenge"`, a request that also trips an earlier
+a day; arming is the operator's `TRAVERSAL = 1` (`DRY_RUN = 1` to preview). With
+`RULE_101 = challenge` in `[waf]`, a request that also trips an earlier
 challenge-tier rule is logged under that rule (first hit wins among equals).
 
 ### FP review — SQLi families, 2026-07

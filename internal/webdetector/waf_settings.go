@@ -82,7 +82,7 @@ var (
 		if strings.EqualFold(v, "off") {
 			v = "disabled"
 		}
-		return wafOneOf("disabled", "logonly", "challenge", "challenge_v2", "block")(v)
+		return wafOneOf("disabled", "logonly", "challenge", "challenge_v2", "challenge_click", "block")(v)
 	}
 	wafSetTTL    = wafWhole(1, wafLongest)
 	wafSetWindow = wafWhole(1, 86400)
@@ -171,6 +171,24 @@ func ReadWAFSettings(kv map[string]string) (own []WAFSetting, refused []WAFSetti
 	if !counts {
 		return nil, refused
 	}
+	return own, refused
+}
+
+// WAFSectionMisnamed: a section that somebody means for `[waf]` and that nothing reads: [WAF], [waf:x], [waf.x].
+func WAFSectionMisnamed(name string) bool {
+	l := strings.ToLower(strings.TrimSpace(name))
+	return name != "waf" && (l == "waf" || strings.HasPrefix(l, "waf:") || strings.HasPrefix(l, "waf.") || strings.HasPrefix(l, "waf "))
+}
+
+// ReadWAFSection is ReadWAFSettings of a whole configuration, by section.
+func ReadWAFSection[KV ~map[string]string](sections map[string]KV) (own []WAFSetting, refused []WAFSettingRefused) {
+	own, refused = ReadWAFSettings(sections["waf"])
+	for name := range sections {
+		if WAFSectionMisnamed(name) {
+			refused = append(refused, WAFSettingRefused{"[" + name + "]", "nothing reads this section: its name is [waf]"})
+		}
+	}
+	sort.SliceStable(refused, func(i, j int) bool { return refused[i].Key < refused[j].Key })
 	return own, refused
 }
 

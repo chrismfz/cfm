@@ -216,6 +216,12 @@ do
   eq("nobody minds how many header lines", table.concat({ tostring(select(1, util.header_lines())), tostring(select(2, util.header_lines())) }, " "), "1000 false")
   engine.settings = { enabled = 0 }
   eq("off, from the next request on", waf.enabled(), false)
+  engine.settings = {}
+  waf.enabled()
+  engine.settings = { wide = 7 }
+  check(); eq("a change while a body was read counts for the question", told.wide, 7)
+  engine.settings = { enabled = 0 }
+  waf.enabled()
   engine.settings = nil
   eq("a file that says nothing any more changes nothing", waf.enabled(), false)
   engine.settings = {}
