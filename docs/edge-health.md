@@ -867,7 +867,7 @@ What cfm-edge does not answer itself goes through `cfm.lua`. It can fail in two 
   `[cfm] request_failure`, with the line in the Lua. `critical` from the first one in the last hour.
 - Only its question to the WAF stops (`[cfm] waf_error`): that request goes on without the WAF, and the rest still runs for it. `critical` too.
 
-`warn`: `cfm_panel.lua` failed on a request, which went to cPanel unchecked (`[cfm_panel] request_failure`); another Lua of the edge stopped (`lua entry thread aborted`); `/__ssl_debug` is neither its own answer nor an error.
+`warn`: `cfm_panel.lua` failed on a request, which went to cPanel unchecked (`[cfm_panel] request_failure`); another Lua of the edge stopped (`lua entry thread aborted`); the Lua does not find a function of cfm-edge's that it asks (`[cfm] native_missing`, each worker once, when it begins); `/__ssl_debug` is neither its own answer nor an error.
 It reads the newest 50,000 lines of the log, and no further back than its last rotation.
 
 ### AC. Who decides on cPanel's ports (`native-panel`)

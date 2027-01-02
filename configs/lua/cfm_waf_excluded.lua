@@ -4,7 +4,7 @@
 -- Lua that did it is in edge-native/0023-waf-excludes.
 --
 -- No answer (no file yet, a cfm-edge without the function) is not "nothing is excluded": it is not known, and every
--- rule runs. That is counted, logged, and critical in edge_health (`native-waf-excludes`).
+-- rule runs. That is logged (`waf_excludes_unknown`), and where cfm-edge was asked it is counted, and critical in edge_health (`native-waf-excludes`).
 
 local _M = {}
 

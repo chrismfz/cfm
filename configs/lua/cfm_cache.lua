@@ -55,7 +55,8 @@ local function native()
     return C.cfm_cache_page_v1, C.cfm_cache_asset_v1, C.cfm_cache_answer_v1, C.cfm_cache_keep_v1, C.cfm_cache_old_v1,
       C.cfm_cache_drop_v1
   end)
-  if found then _C, _ffi, _out, _request = ffi.C, ffi, ffi.new("cfm_cache_v1_t"), base.get_request end
+  if found then _C, _ffi, _out, _request = ffi.C, ffi, ffi.new("cfm_cache_v1_t"), base.get_request
+  else ngx.log(ngx.ERR, "[cfm] native_missing what=cache: cfm-edge's functions are not found, and the Lua keeps no page") end
   if found and pcall(function() return ffi.C.cfm_cache_marked_v1 end) then _mark = ffi.new("unsigned char[96]") end
   return _C
 end
@@ -331,7 +332,6 @@ function _M.observe()
   ngx.header["X-CFM-Cache"] = s
 end
 
--- native: this cfm-edge has the rules; none: requests it said nothing of, since the edge's start.
 function _M._reset(C, ffi, request) -- tests
   _C, _ffi, _request, _mark = C, ffi, request, nil
   if ffi and C and pcall(function() return C.cfm_cache_marked_v1 or error() end) then _mark = ffi.new("unsigned char[96]") end

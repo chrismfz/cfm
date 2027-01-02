@@ -77,7 +77,7 @@ local function find_native()
     end
   end
   if not native then
-    ngx.log(ngx.ERR, "[cfm_clearance] this cfm-edge cannot check the clearance cookie (no cfm_clear_check_v1): ",
+    ngx.log(ngx.ERR, "[cfm] native_missing what=clearance: this cfm-edge cannot check the clearance cookie (no cfm_clear_check_v1): ",
       "no visitor's clearance is good. Upgrade cfm-edge, or restart it if a newer one is installed")
   end
   return native

@@ -23,7 +23,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Changed
 - **What `cfm edge check` asks cfm-edge, and the edge's part of an unblock, need no Lua** (with the next cfm-edge; its `NATIVE-FLOW.md`, step 6). `/cfm-admin/native-stats` is cfm-edge's own page. The Lua that counted for it is gone (`edge-native/0028-native-stats`),
   and so is `native` in `/cfm-admin/lua-stats`, which the dashboard did not show. An unblock (`cfm unblock`, cfm-admin, cfm-web) is told to cfm-edge by the daemon itself, and then to `cfm.lua`'s memory as before; if either cannot be reached, the report says which.
-  **Upgrade cfm-edge first, or together**: until it is, the `native-*` lines of `cfm edge check` say `unknown`, and a Site Cache trial cannot be started. An unblock works in any order, and nothing changes for a visitor.
+  **The package asks for that cfm-edge**: upgrade it first, or both together. An unblock works in any order, and nothing changes for a visitor.
+- `edge-lua` warns when the edge's Lua does not find a function of cfm-edge's that it asks (`native_missing` in the edge's error log).
 - `native-fp` says `unknown` for a fingerprint that nobody reads by the questions that the daemon was asked; it went by the requests that `cfm.lua` had.
 
 ## 2027.01.02

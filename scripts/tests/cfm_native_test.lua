@@ -174,6 +174,15 @@ do
   package.preload["cfm_geo"] = nil
 end
 
+-- an edge config from before cfm-edge's own native-stats page asks here: it is told so, and no Lua stops
+do
+  local st = require("cfm_native").stats()
+  if type(st) ~= "table" or st.native ~= nil or not tostring(st.not_reported):find("older than its Lua", 1, true) then
+    fails = fails + 1
+    io.stderr:write("FAIL - stats() for an older config\n")
+  end
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " cfm_native test(s) failed\n")
   os.exit(1)

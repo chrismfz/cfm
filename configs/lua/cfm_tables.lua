@@ -67,7 +67,10 @@ local function native()
     _C, _ffi = ffi.C, ffi
     _id, _out, _len = ffi.new("unsigned char[8]"), ffi.new("unsigned char[1024]"), ffi.new("size_t[1]")
   end
-  if not found then return _C end
+  if not found then
+    ngx.log(ngx.ERR, "[cfm] native_missing what=tables: cfm-edge's functions are not found, and the Lua goes without its lists")
+    return _C
+  end
   pcall(ffi.cdef, [[
     int cfm_tables_addr_v1(const unsigned char *ip, size_t len);
     int cfm_tables_client_v1(const unsigned char *ip, size_t len, int count, unsigned char *out);

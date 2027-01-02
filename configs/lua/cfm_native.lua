@@ -214,4 +214,10 @@ function _M.asn(ip)
   return asn and asn:match("^%d+$")
 end
 
+-- /cfm-admin/native-stats is cfm-edge's own page. Only an edge config from before that asks here: the package puts the Lua in its
+-- place always, its config only where that passes the edge's test. So edge_health says what is the matter, and no Lua stops.
+function _M.stats()
+  return { ts = ngx.time(), not_reported = "the edge's config is older than its Lua: see why the package did not deploy it, then reload the edge" }
+end
+
 return _M

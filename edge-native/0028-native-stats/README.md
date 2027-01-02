@@ -23,7 +23,7 @@ The goal is an edge without Lua (cfm-edge `NATIVE-FLOW.md`, step 6). And where a
 
 ## Where it lives now
 
-cfm-edge: `cfm_stats;` in the location (`modules/ngx_cfm/src/stats.rs`, `asked.rs`), first in the cfm-edge built after 1.31.11-20270102.102200. It counts where it is asked, in the functions that the Lua calls.
+cfm-edge: `cfm_stats;` in the location (`modules/ngx_cfm/src/stats.rs`, `asked.rs`), first in the cfm-edge built after 1.31.11-20270102.120000, which the package asks for. It counts where it is asked, in the functions that the Lua calls.
 
 ## Behaviour kept and changed
 
