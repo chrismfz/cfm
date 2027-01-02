@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -583,4 +584,41 @@ func TestChallengePage_RefreshesTheSharedChallengeCookie(t *testing.T) {
 		}
 	}
 	t.Fatal("the page did not refresh cfm_chal")
+}
+
+// What cfm-edge remembers of a solved challenge on a panel port (`cfm_flow solved`, its NATIVE-PANEL.md): an answer that sets this port's
+// clearance, also an empty one, which is what a daemon without its secret sends. A browser without the page's cookie solves nothing.
+func TestVerify_PanelSolveAlwaysNamesItsClearance(t *testing.T) {
+	base, _ := startVerifyServer(t)
+	useClearanceBridgeToken(t, unitTestBridgeSecret)
+	post := func(ip, without string) (int, string) {
+		req := solvedVerifyRequest(t, base, ip, "server.example.gr", linuxChromeUA, "chal-"+ip, "/login/")
+		req.Header.Set("X-CFM-Panel-Port", "2087")
+		req.Header.Set("X-Forwarded-Port", "2087")
+		if without != "" {
+			req.Header.Del(without)
+		}
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		for _, c := range resp.Header.Values("Set-Cookie") {
+			if v, ok := strings.CutPrefix(c, "cfm_clearance_p2087="); ok {
+				v, _, _ = strings.Cut(v, ";")
+				return resp.StatusCode, "cookie " + v[:min(len(v), 1)]
+			}
+		}
+		return resp.StatusCode, "no cookie"
+	}
+	if code, got := post("198.51.100.41", ""); code != http.StatusSeeOther || got != "cookie e" {
+		t.Errorf("a solve: %d %s", code, got)
+	}
+	if code, got := post("198.51.100.42", "Cookie"); code != http.StatusForbidden || got != "no cookie" {
+		t.Errorf("without the page's cookie: %d %s", code, got)
+	}
+	clearanceBridgeTokenPath = filepath.Join(t.TempDir(), "none.lua")
+	if code, got := post("198.51.100.43", ""); code != http.StatusSeeOther || got != "cookie " {
+		t.Errorf("a daemon without its secret: %d %s", code, got)
+	}
 }
