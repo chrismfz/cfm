@@ -1,12 +1,11 @@
--- Tests for cfm_panel_hosts.lua: the proxy-host set and the shared
--- is_panel_api_or_sso matcher that both edges use (cfm_panel.lua step 1 on the
--- panel listeners, cfm.lua Step 0d for cpanel./whm./webmail. on 80/443).
+-- Tests for cfm_panel_hosts.lua: the proxy-host set and the
+-- matcher of cfm.lua's Step 0d, for cpanel./whm./webmail. on 80/443. What the panel
+-- listeners pass is cfm-edge's (modules/cfm_flow/src/panel.rs).
 --
 -- Also pins:
 --   * proxy_hosts_reach_panel: only an explicit `proxysubdomains=1` AND
 --     `proxysubdomainsoverride=0` in cpanel.config arm the web-edge
 --     passthrough (fail closed otherwise);
---   * cfm_panel.lua keeps NO inline copy of the matcher (CLAUDE.md §5);
 --   * cfm.lua Step 0d runs after Steps 0b/0c (UA emergency, fingerprint deny)
 --     and before the WAF, and requires all three gates.
 
@@ -44,34 +43,6 @@ check(ph.is_proxy_panel_host(nil) == false, "nil host is not a proxy host")
 for _, p in ipairs(ph.PROXY_PREFIXES) do
   check(ph.is_panel_prefix(p), "proxy prefix is also a panel prefix: " .. p)
 end
-
--- ── is_panel_api_or_sso ──────────────────────────────────────────────────────
-local YES = {
-  "/cpsess4305700936/json-api/cpanel",                      -- File Manager save
-  "/cpsess4305700936/execute/Fileman/upload_files",         -- File Manager upload
-  "/cpsess4305700936/execute/Fileman/save_file_content",
-  "/cpsess1/xml-api/listaccts",
-  "/cpsess1/login/",
-  "/cpsess1/websocket/Shell",
-  "/json-api/cpanel", "/json-api/listaccts", "/execute/Email/list_pops",
-  "/xml-api/version", "/cpanelwebcall/abc", "/openid_connect/cpanelid",
-  "/session", "/session/x", "/xfercpanel", "/xfercpsess", "/api", "/api/v1/x",
-  "/acctxfer/x", "/cgi/transfer/x", "/cgi/live_tail_log",
-}
-local NO = {
-  "/", "/login", "/login/", "/cpanel", "/whm", "/webmail",
-  "/cpsess4305700936/frontend/jupiter/filemanager/index.html",
-  "/cpsess4305700936/frontend/jupiter/filemanager/editit.html",
-  "/cpsess4305700936/download",
-  "/cpsessX/json-api/cpanel",            -- the token is digits only
-  "/cpsess/json-api/cpanel",
-  "/x/cpsess1/json-api/cpanel",          -- anchored at the start
-  "/wp-json/wp/v2/posts", "/apix", "/sessions", "/json-apix",
-  "/.well-known/acme-challenge/t", "",
-}
-for _, u in ipairs(YES) do check(ph.is_panel_api_or_sso(u) == true, "api/sso: " .. u) end
-for _, u in ipairs(NO)  do check(ph.is_panel_api_or_sso(u) == false, "not api/sso: " .. u) end
-check(ph.is_panel_api_or_sso(nil) == false, "nil uri is not api/sso")
 
 -- ── proxy_hosts_reach_panel ──────────────────────────────────────────────────
 do
@@ -156,22 +127,6 @@ do
     end
   end
   check(n >= 20, "shared vectors read (" .. n .. ")")
-  -- is_session_api is a subset of the panel ports' list.
-  for _, k in ipairs(ph.SESSION_KINDS) do
-    local u = "/cpsess1/" .. k .. "/x"
-    check(ph.is_session_api(u) and ph.is_panel_api_or_sso(u), "session kind is on the ports' list: " .. k)
-  end
-end
-
--- ── cfm_panel.lua uses the module, with no inline copy ───────────────────────
-do
-  local src = read("configs/lua/cfm_panel.lua")
-  check(src:find("is_panel_api_or_sso = panel_hosts_mod.is_panel_api_or_sso", 1, true) ~= nil,
-        "cfm_panel.lua takes the matcher from cfm_panel_hosts")
-  for _, marker in ipairs({ '"/cgi/live_tail_log"', '"/xfercpsess"', '"/openid_connect/"', "json%-api/" }) do
-    check(src:find(marker, 1, true) == nil,
-          "cfm_panel.lua carries no inline copy of the api/sso list (" .. marker .. ")")
-  end
 end
 
 -- ── cfm.lua Step 0d: placement and gates ─────────────────────────────────────
@@ -200,7 +155,7 @@ do
       check(body:find(gate, 1, true) ~= nil, "Step 0d requires " .. gate)
     end
     -- The web edge passes the /cpsess<N>/ subset only, never the ports' full list.
-    check(body:find("is_panel_api_or_sso(uri)", 1, true) == nil,
+    check(body:find("panel_hosts%.is_panel_") == nil,
           "Step 0d must not pass the ports' full api/sso list on the web edge")
     -- The action: origin upstream, origin pass, and an immediate return.
     local cond_end = body:find(" then\n", 1, true)

@@ -12,8 +12,6 @@
 --   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field): only where
 --                                              cfm-edge does not count it: an older one, one without its store or with no room in
 --                                              it, or a push_cooldown_sec that is no whole number of seconds from 1 to a day
---   panel_ok|<ip>|<host>                       panel challenge passed (nothing writes it any more)
---   panel_loop|<ip>|<host>                     panel challenge loop counter
 -- A throttle's count is cfm-edge's, and ends by itself within 10 s.
 --
 -- NATIVE: what the daemon was told of a client's WAF hits is cfm-edge's to count (its cfm_waf_push_v1), and it is told of the
@@ -103,7 +101,7 @@ end
 
 -- purge_ip deletes all per-IP keys for `ip` and returns per-plane counts.
 function _M.purge_ip(ip)
-  local deleted = { decision_cache = 0, ok_touch = 0, wafpush = 0, panel = 0 }
+  local deleted = { decision_cache = 0, ok_touch = 0, wafpush = 0 }
   local sh = ngx.shared[SHNAME]
   if not sh then
     return { ip = ip or "", deleted = deleted, scanned = 0, error = "shdict unavailable" }
@@ -142,10 +140,6 @@ function _M.purge_ip(ip)
       if parts[2] == ip then plane = "decision_cache" end
     elseif prefix == "ok_touch" then
       if parts[2] == ip then plane = "ok_touch" end
-    elseif prefix == "panel_ok" or prefix == "panel_loop" then
-      -- cfm_panel.lua: panel_*|<ip>|<host>. panel_loop is active
-      -- "stuck behind a challenge" state, so it must be cleared on unblock.
-      if parts[2] == ip then plane = "panel" end
     elseif prefix == "wafpush" then
       -- cfm_waf.lua writes wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>
       -- (the tag for PUSH_KEY_KEEPS_TAG families, the rule id on the block

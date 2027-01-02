@@ -31,7 +31,6 @@ func (b *panelRouteStub) PanelDNATAcceptState() map[int]string { return nil }
 // runPanelCLI's status path (proven by the backend's PanelDNATStatus being hit).
 func TestPanelAliasRoutesToPanelCLI(t *testing.T) {
 	stubNoEdgeDetected(t)
-	stubNoExternalTools(t)
 	be := &panelRouteStub{}
 	if code := RunCLI([]string{"panel", "status"}, be); code != 0 {
 		t.Fatalf("`dnat panel status` expected code 0, got %d", code)
@@ -46,7 +45,6 @@ func TestPanelAliasRoutesToPanelCLI(t *testing.T) {
 // reach the same runPanelCLI status path identically.
 func TestPanelAndCpanelRouteEquivalently(t *testing.T) {
 	stubNoEdgeDetected(t)
-	stubNoExternalTools(t)
 	pb := &panelRouteStub{}
 	if code := RunCLI([]string{"panel", "status"}, pb); code != 0 {
 		t.Fatalf("`dnat panel status` expected code 0, got %d", code)

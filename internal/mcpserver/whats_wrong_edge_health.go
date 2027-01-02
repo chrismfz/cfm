@@ -94,7 +94,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-flow":            "a request's first steps, where cfm-edge's answer is not cfm.lua's, or it failed",
 	"native-post":            "the POSTs that wait for a challenge to be solved: cfm-edge would put back something else than its Lua, or failed",
 	"native-ask":             "how the edge asks the daemon: cfm-edge would ask something else than its Lua, failed, or has no token",
-	"native-panel":           "the edge at cPanel's ports, where cfm-edge's answer is not cfm_panel.lua's, or it failed",
+	"native-panel":           "cfm-edge at cPanel's ports: it failed there, lacked something, or is taken out of the way",
 	"waf-settings":           "what this node sets for its WAF: a line of [waf] that changes nothing, a WAF that is off, or an edge that does not go by it",
 	"edge-lua":               "cfm.lua does not run on the edge, or fails on visitors' requests, which then pass without WAF and challenge",
 	"panel-front-door":       "cPanel, WHM or webmail does not answer through the edge, or the edge turns many visitors away there",

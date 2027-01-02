@@ -1,7 +1,6 @@
 package apiserver
 
-// Check AC: a request to cPanel's ports (`native-panel`; cfm-edge's NATIVE-PANEL.md, P2): cfm_panel.lua decides with cfm-edge's answer
-// compared, or cfm-edge does, by listener ($cfm_panel_mode in cfm-panel-listeners.conf).
+// Check AC: what becomes of a request to cPanel's ports (`native-panel`; cfm-edge's NATIVE-PANEL.md). cfm-edge says it; CFM's Lua did until 2027-01-02.
 
 import (
 	"context"
@@ -10,8 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"cfm/internal/dnat"
 	"cfm/internal/edgenative"
 )
+
+var edgeHealthPanelGuard = dnat.PanelGuardWarnings
 
 // nativePanelWords is what a person calls each way to end, in the order the summary has them.
 var nativePanelWords = []struct{ why, words string }{
@@ -64,37 +66,28 @@ func nativePanelFinding(ctx context.Context, engine string, now time.Time, sev *
 		p = st.Native.Flow.Panel
 	}
 	if p == nil {
-		return sev.add(check, "ok", "cPanel's ports do not go through cfm-edge here, or cfm_panel.lua decides there and nothing is compared: this cfm-edge or its config does not have cfm_flow panel",
-			map[string]any{"measured": false}, "")
+		return sev.add(check, "ok", "cPanel's ports do not go through cfm-edge here: no listener of its configuration has cfm_flow panel", map[string]any{"measured": false}, "")
 	}
-	ev := map[string]any{"measured": true, "panel": p}
-	same, how := nativePanelCounts(p.Same)
-	did, itself := nativePanelCounts(p.Did)
-	line := fmt.Sprintf("since the edge's start cfm-edge would have done the same as cfm_panel.lua with %d requests to cPanel's ports", same)
+	guard := edgeHealthPanelGuard()
+	ev := map[string]any{"measured": true, "panel": p, "guard": guard}
+	did, how := nativePanelCounts(p.Did)
+	line := fmt.Sprintf("since its start cfm-edge decided on %d requests to cPanel's ports", did)
 	if how != "" {
 		line += " (" + how + ")"
-	}
-	line += fmt.Sprintf(", and something else with %d", p.Differ+p.Short)
-	if did > 0 {
-		line += fmt.Sprintf("; it did %d itself (%s)", did, itself)
 	}
 	day, hour := now.Unix()-86400, now.Unix()-3600
 	switch {
 	case p.Failed > 0 && p.FailedAt > hour:
-		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests to cPanel's ports: where it decides they went to cPanel without the WAF or the challenge, where it is compared nobody was sent anywhere by it; ", p.Failed)+line, ev,
-			"\"cfm-edge failed on a request\" in the edge's error log; take the port out of /etc/cfm-edge/cfm-panel.conf and reload the edge: cfm_panel.lua decides again")
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests to cPanel's ports: they went to cPanel without the WAF or the challenge; ", p.Failed)+line, ev,
+			"\"cfm-edge failed on a request\" in the edge's error log")
+	// (`off` is for when something is wrong, and for as long as it is)
+	case len(guard) > 0:
+		return sev.add(check, "warn", strings.Join(guard, "; ")+"; "+line, ev,
+			"/etc/cfm-edge/cfm-panel.conf: take the line out and reload the edge once it is not needed any more; `cfm dnat cpanel status` says who decides at which port")
 	// (one now and then is the browser's own doing; an edge with an old secret is every one of them)
 	case p.Row >= 5 && p.LetInAt > day:
 		return sev.add(check, "warn", fmt.Sprintf("%d different browsers or more solved the challenge on cPanel's ports and came back without a good cookie, and since the first of them nobody had one: they were let in to its login; ", p.Row)+line, ev,
 			"does the edge have this daemon's secret? /var/lib/cfm/lua/cfm_bridge_token.lua, and \"ngx_cfm: cfm_ask: ... not loaded\" in the edge's error log; \"came back without a good cookie\" there names each")
-	// they are few a day, and one is one too many
-	case p.Differ+p.Short > 0 && max(p.DifferAt, p.ShortAt) > day:
-		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm_panel.lua with %d requests to cPanel's ports; ", p.Differ+p.Short)+line, ev,
-			"\"native_differ\" in the edge's error log names what differs; turn no port on in /etc/cfm-edge/cfm-panel.conf. Nobody is sent anywhere by it")
-	// a worker's first requests and the seconds after a change of settings are always among them
-	case p.Skipped > 50 && p.SkippedAt > now.Unix()-600 && p.Skipped > same-p.Same["own"]:
-		return sev.add(check, "warn", fmt.Sprintf("cfm-edge could not compare %d requests to cPanel's ports, more than it did compare: it does not know what this node sets for its WAF; ", p.Skipped)+line, ev,
-			"/var/lib/cfm/edge-node.policy and the `waf-settings` check; turn no port on in /etc/cfm-edge/cfm-panel.conf: it would have no WAF")
 	case p.Lacked > 20 && p.LackedAt > now.Unix()-600:
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge left out a check for %d requests to cPanel's ports, for it does not have what it needs; ", p.Lacked)+line, ev,
 			"cfm edge tables; /var/lib/cfm/edge-node.policy; the `waf-settings` check")

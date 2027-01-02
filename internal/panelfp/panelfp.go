@@ -116,7 +116,7 @@ func Parse(line string) (Kind, Fields) {
 }
 
 // wafActionOf normalises a parsed `[cfm_panel_waf]` line into (action, isBlock).
-// The panel WAF marker is mode-dependent (cfm_panel.lua panel_waf_probe):
+// The panel WAF marker is mode-dependent (cfm-edge's cfm_flow/src/panel.rs, waf_line):
 //   - LOGONLY (and any non-enforced tier, even on an enforcing node): the token
 //     is `logonly=would_<action>` → field "logonly" = "would_block"/"would_challenge"/…
 //   - ENFORCE, block tier: the token is `enforce=block` → field "enforce" = "block".

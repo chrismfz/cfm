@@ -7,6 +7,7 @@
 package edgenative
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -78,9 +79,22 @@ type TablesCount struct {
 
 // WAFSettings: Own, how many of the node's own it goes by; Refused, the names of those that it does not know.
 type WAFSettings struct {
-	Enabled bool     `json:"enabled"`
-	Own     int      `json:"own"`
-	Refused []string `json:"refused"`
+	Enabled bool  `json:"enabled"`
+	Own     int   `json:"own"`
+	Refused Names `json:"refused"`
+}
+
+// Names is a list that may be empty. The edge's Lua reads cfm-edge's status and writes it anew, and there an empty list is {}: without this one
+// such list makes the whole of Stats unreadable, and every check that asks the edge says "unknown" (all nodes, 2027-01-02).
+type Names []string
+
+// UnmarshalJSON reads a list, or {} for none.
+func (n *Names) UnmarshalJSON(b []byte) error {
+	if string(bytes.TrimSpace(b)) == "{}" {
+		*n = nil
+		return nil
+	}
+	return json.Unmarshal(b, (*[]string)(n))
 }
 
 // GeoOn reports whether conf holds the directive outside a comment.
@@ -501,27 +515,18 @@ type Flow struct {
 	Panel *Panel `json:"panel"` // nil: no listener of cPanel's ports has cfm_flow panel
 }
 
-// Panel is what became of requests to cPanel's ports (cfm-edge's NATIVE-PANEL.md, P2), by what ended them: where cfm_panel.lua decides and cfm-edge
-// would have done the same, and where cfm-edge decides itself.
+// Panel is what became of requests to cPanel's ports (cfm-edge's NATIVE-PANEL.md), by what ended them.
 type Panel struct {
-	Same map[string]int64 `json:"same"`
-	Did  map[string]int64 `json:"did"`
-	Own  int64            `json:"own"` // the same, for the node's own addresses: the daemon's question, once a minute on every port
+	Did map[string]int64 `json:"did"`
 
 	PageGoneAt int64 `json:"page_gone_at"` // when the challenge's page last did not come
-	Differ     int64 `json:"differ"`       // another end, or another question to the WAF
-	DifferAt   int64 `json:"differ_at"`
-	Short      int64 `json:"short"` // it would have asked something that cfm_panel.lua never learnt
-	ShortAt    int64 `json:"short_at"`
-	Skipped    int64 `json:"skipped"` // not compared: a worker that does not know the WAF's settings yet, or the node's settings changed just now
-	SkippedAt  int64 `json:"skipped_at"`
-	Failed     int64 `json:"failed"` // a fault of its own: where it decides, the request went to cPanel
+	Failed     int64 `json:"failed"`       // a fault of its own: the request went to cPanel
 	FailedAt   int64 `json:"failed_at"`
 	Lacked     int64 `json:"lacked"` // a list, a rule or a switch was not there, and its check was left out
 	LackedAt   int64 `json:"lacked_at"`
 	Unasked    int64 `json:"unasked"` // no connection was left to ask this daemon
 	UnaskedAt  int64 `json:"unasked_at"`
-	LetIn      int64 `json:"let_in"` // solved the challenge, came back without a good cookie, and was let in, whoever decided
+	LetIn      int64 `json:"let_in"` // solved the challenge, came back without a good cookie, and was let in
 	LetInAt    int64 `json:"let_in_at"`
 	Row        int64 `json:"row"` // so many different browsers of those since a good cookie came last (counted to 8)
 }

@@ -43,4 +43,4 @@ Use this checklist for challenge or WAF Lua/config updates before reloading the 
      request to an edge panel listener, e.g.
      `curl -sk -o /dev/null https://<server-ip>:12083/`.
    - A request to :2083 from the box itself goes straight to cPanel: the panel
-     DNAT skips loopback, so `cfm_panel.lua` never runs for it.
+     DNAT skips loopback, so the edge never sees it.

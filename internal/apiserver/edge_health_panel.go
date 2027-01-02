@@ -46,7 +46,7 @@ var (
 	panelStatusRe = regexp.MustCompile(` status=(\d+)`)
 	panelUpRe     = regexp.MustCompile(` up=(\S*)`)
 	panelClientRe = regexp.MustCompile(` client=(\S+)`)
-	// what $cfm_upstream says when cfm_panel.lua ended the request itself, or nobody set it
+	// what $cfm_upstream says when cfm-edge ended the request itself, or nobody set it
 	// (not cfm_block_policy: an operator armed that)
 	panelEdgesOwnRe = regexp.MustCompile(`^(cfm_panel_\d+|-|)$`)
 )

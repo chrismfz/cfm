@@ -4,8 +4,8 @@
 -- WHY THIS MODULE EXISTS
 --
 -- Extracted VERBATIM from cfm.lua (edge-unification Phase 2, commit 1 of the
--- panel-decision PR) so cfm_panel.lua can make the SAME bridge decision on the
--- panel ports (commit 2) instead of the web path being the only caller. This is
+-- panel-decision PR) so that the panel ports could make the SAME bridge decision
+-- (cfm-edge does since 2027-01-02, by itself). This is
 -- a pure move: the web path constructs one client bound to its live CFG table
 -- and calls it exactly where it previously called the inline locals, so web
 -- behaviour is unchanged. See docs/edge-unification-plan.md §6 Phase 2.

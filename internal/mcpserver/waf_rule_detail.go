@@ -2,7 +2,7 @@ package mcpserver
 
 // waf_rule_detail gives a per-rule view of ONE WAF rule/reason-family across
 // BOTH enforcement surfaces at once: the in-path WEB edge (cfm.lua, from the
-// webdetector WAF-event history) and the PANEL edge (cfm_panel.lua, from the
+// webdetector WAF-event history) and the PANEL edge (cfm_flow panel, from the
 // edge error-log LOGONLY/enforce lines that waf_fp_hunt aggregates). Since the
 // panel now runs the SAME cfm_waf ruleset as the web edge, a rule that is clean
 // on the web but fires on the panel from real browsers is exactly the

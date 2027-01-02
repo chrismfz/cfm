@@ -12,7 +12,8 @@ handler still called the firewall backend's DNAT-mode `RemoveChallenge` in
 edge mode; a wedged nftlib netlink connection turned that no-op into a hang,
 and the clearance cookie was never set. The bug class was two enforcement
 paths (edge Lua vs nft DNAT redirect) and two panel policies (`cfm.lua` vs
-`cfm_panel.lua`) drifting apart.
+`cfm_panel.lua`) drifting apart. cfm-edge decides on the panel ports since
+2027-01-02 (`edge-native/0029-panel-ports`); the decisions below hold for it.
 
 ---
 
@@ -55,20 +56,18 @@ the only clearance model.
    - The `$cfm_bypass_ip` geo bypass would become an unauthenticated panel
      bypass.
 
-   The shared modules are `cfm_panel_hosts` (the one panel-prefix list and
-   the `is_panel_api_or_sso` matcher), `cfm_decision` (the bridge decision
+   The shared modules are `cfm_panel_hosts` (the one panel-prefix list), `cfm_decision` (the bridge decision
    client), `cfm_tables` (the daemon's lists, self-IP / `IGNORE_NETS` / loopback among them), `cfm_tlsfp`
    and `cfm_bridge_cfg`. Per-surface policy (origins, skip lists, timeouts)
    stays in each entrypoint.
 3. **Clearance cookies are per scope**: `cfm_clearance` for web,
    `cfm_clearance_p<port>` for a panel port (`internal/webdetector/challenge_server.go:2397-2415`,
-   mirrored in `configs/lua/cfm_panel.lua:849-858`). Browsers do not isolate
+   and cfm-edge's `cfm_flow panel <port>`). Browsers do not isolate
    cookies by port, so one shared name made web and panel tokens overwrite
    each other.
 4. **The panel's blanket front-door challenge is kept (operator decision
    2026-08-12).** Every un-cleared browser on a panel human-entry URI is
-   challenged once, then rides its per-scope cookie
-   (`configs/lua/cfm_panel.lua:1332-1438`). It is an edge bot shield kept for
+   challenged once, then rides its per-scope cookie. It is an edge bot shield kept for
    defence in depth, not a leftover. The bridge decision adds the per-IP
    **block** tier on top. It does not replace the challenge. While the daemon is
    away, whose page the challenge is, a browser goes to the panel's login (2027-01-01;
@@ -82,18 +81,16 @@ the only clearance model.
    - **A `block` verdict:** a plain 403 with no redirect, so it cannot loop.
      The decision's deny comes before the clearance short-circuit, so an IP
      blocked mid-session is denied even with a valid cookie. This matches the
-     web edge, where `cfm.lua`'s block ignores clearance
-     (`configs/lua/cfm_panel.lua:1364-1386`).
+     web edge, where `cfm.lua`'s block ignores clearance.
 
    Challenge-tier enforcement driven by the bridge verdict is not planned:
    decision 4 already covers un-cleared browsers.
 6. **The panel WAF has a reduced profile.** It reads header, URI, args and
    cookies, never the request body, so upload, rsync and websocket streams are
-   never buffered. It runs no POST-resume. The `is_panel_api_or_sso` paths
+   never buffered. It runs no POST-resume. cPanel's own paths
    (`/acctxfer*`, `/cgi/transfer`, `/cgi/live_tail_log`, the websocket and
    JSON API paths) are hard-skipped before it, and so is every page inside a
-   session (`/cpsess<digits>/…`, operator decision 2027-01-01)
-   (`configs/lua/cfm_panel.lua:1223-1227, 1240-1265, 352-358`).
+   session (`/cpsess<digits>/…`, operator decision 2027-01-01).
 7. **Panel enforcement is on by default, reversible per node.** The default is
    enforce because the fleet should get panel enforcement without editing
    every node's config. Fail-open keeps that safe: any WAF or bridge error
@@ -103,11 +100,11 @@ the only clearance model.
    1. the env override, `CFM_PANEL_WAF` / `CFM_PANEL_DECISION` (emergency kill
       switch, wins);
    2. `detectors.conf [webdetector] PANEL_WAF_MODE` / `PANEL_DECISION_MODE`
-      (`off | logonly | enforce`), published through `cfm_bridge_config.lua`
-      so a change reaches the edge in about 10 s with no proxy reload;
+      (`off | logonly | enforce`), published in `edge-node.policy`
+      so a change reaches the edge within seconds with no proxy reload;
    3. the default, `enforce`.
 
-   Code: `configs/lua/cfm_panel.lua:97-128`,
+   Code: cfm-edge's `modules/cfm_flow/src/panel.rs`, `internal/webdetector/edge_node.go`,
    `internal/detectors/webdetector_bridge_config.go:38-39`,
    `configs/detectors.conf:1603-1604`. To silence one node, set it to
    `logonly` or `off` there.
@@ -131,8 +128,7 @@ Drift fixes:
   `configs/lua/cfm_panel_hosts.lua:27`;
 - the authoritative clearance-cookie TTL (`CHALLENGE_COOKIE_LIFE` chain)
   published to the edge as `cookie_life_sec` (`configs/lua/cfm_bridge_cfg.lua:77`,
-  used by `cfm.lua:185` and `cfm_panel.lua:964-971`);
-- `lua_shared_dict cfm_panel_state` declared (`configs/cfm-edge.conf:151`);
+  used by `cfm.lua:185`);
 - the dead `$cfm_panel_fail_mode` removed.
 
 ### Phase 1
@@ -154,11 +150,9 @@ verified across ports under the per-scope scheme.
 
 ### Phase 3 — cookie-net cleanup
 After burn-in, the legacy shared-cookie-name fallback and the panel
-loop-breaker (`prior_attempts >= 3`) were dropped
-(`configs/lua/cfm_panel.lua:860-870, 1429-1435`). A stale legacy-name cookie
+loop-breaker (`prior_attempts >= 3`) were dropped. A stale legacy-name cookie
 now costs at most one re-challenge, never a lockout. The `validator_degraded`
-fail-open, for a broken validator module, is a different net and stays
-(`configs/lua/cfm_panel.lua:1388-1400`).
+fail-open, for a broken validator module, is a different net and stays.
 
 ### Phase 4 — panel enforcement
 The panel WAF (**Phase 4a**) and panel bridge decision (**Phase 4b**) enforce
@@ -170,20 +164,18 @@ the block tier, by default, under the mode ladder in decisions 5 and 7.
 
 - **Watch default-enforce on authenticated panel traffic.** The burn-in that
   justified it was scanner-dominated: authenticated panel operations are
-  hostname-based or hard-skipped by `is_panel_api_or_sso`. Tracked in
+  hostname-based or hard-skipped as cPanel's own. Tracked in
   `docs/ROADMAP.md` §2.
 - **Panel body inspection.** Decide whether to add bounded per-Content-Type
   body reads, mirroring the web `get_req_body_for_waf` gate, or stay
   header/URI/args-only. Panel streams must never be buffered. Tracked in
   `docs/ROADMAP.md` §2.
 - **Self-origin skip on the panel decision path.** The panel WAF and
-  fingerprint policy skip self / `IGNORE_NETS` sources with
-  `cfm_tables.addr` (`panel_is_self` in `configs/lua/cfm_panel.lua`).
-  `panel_decision_probe` does not (`configs/lua/cfm_panel.lua:211-237`). It
-  relies on the bridge's own `IGNORE_IPS` bypass
+  fingerprint policy skip self / `IGNORE_NETS` sources. The decision does not:
+  it relies on the bridge's own `IGNORE_IPS` bypass
   (`internal/webdetector/nginx_bridge.go:2283-2291`).
 - **Decision enforcement beyond human entry.** The bridge decision is
-  consulted only on human-entry URIs (section 3 of `cfm_panel.lua`), so an
+  consulted only on human-entry URIs (the front door), so an
   IP the bridge blocked still reaches generic passthrough paths. Full
   per-request parity needs its own burn-in.
 

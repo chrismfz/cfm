@@ -2,6 +2,7 @@ package edgenative
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -153,5 +154,20 @@ func TestASNShadowUnsure(t *testing.T) {
 	s.See("192.0.2.1", "1", "5", own(5)) // differs, so compared
 	if r := s.Read(); r.Unsure != 0 {
 		t.Fatalf("compared again: %+v", r)
+	}
+}
+
+// As the edge's Lua writes it: cjson makes {} of an empty list. All of Stats hangs on it.
+func TestStatsWithAnEmptyList(t *testing.T) {
+	for in, want := range map[string]int{`{}`: 0, `[]`: 0, ` {} `: 0, `null`: 0, `["a","b"]`: 2} {
+		var st Stats
+		err := json.Unmarshal([]byte(`{"native":{"waf_settings":{"enabled":true,"own":1,"refused":`+in+`},"flow":{"front":true}}}`), &st)
+		if err != nil || st.Native == nil || st.Native.Flow == nil || !st.Native.Flow.Front || st.Native.WAFSettings.Own != 1 || len(st.Native.WAFSettings.Refused) != want {
+			t.Errorf("%s: %v %+v", in, err, st.Native)
+		}
+	}
+	var st Stats
+	if err := json.Unmarshal([]byte(`{"native":{"waf_settings":{"refused":{"a":1}}}}`), &st); err == nil {
+		t.Error("that is no list")
 	}
 }

@@ -993,7 +993,7 @@ carries it, then removed with its `edge-native/` record:
 The glue (`cfm_cfg`, `cfm_bridge_cfg`,
 `cfm_purge`, `cfm_filecache`, `cfm_hostmatch`) goes with the
 last job that needs it. Policy that stays: `cfm.lua`'s steps, `cfm_waf*`,
-`cfm_panel*`, and `cfm_cache` (its C form is "Site Cache in the edge"
+`cfm_panel_tunnel`, and `cfm_cache` (its C form is "Site Cache in the edge"
 above).
 
 Notes on entries above: the response side (`cfm_body`'s scanner on the
@@ -1008,7 +1008,7 @@ What every job needs and none has yet:
   rule, "this drop-in needs cfm-edge ≥ X", instead of one guard per job;
 - **one status for the native jobs** (generation, loads, errors), read by
   `edge_health`, instead of a summary line format per job;
-- **the panel listeners** (`cfm_panel.lua`, 2083 / 2087 / 2096) named in
+- **the panel listeners** (2083 / 2087 / 2096) named in
   each job, covered or not (a client deny already applies there);
 - **the Lua each job replaces**, named, and its `edge-native/` record when
   it goes.

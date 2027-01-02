@@ -469,8 +469,8 @@ func (m *manager) maybeReload(parent context.Context) {
 				logging.Logf("[detectors] cfm_bridge_token.lua written path=%s", bridgeTokenPath)
 			}
 
-			// Webdetector → Lua runtime config (knobs that cfm.lua /
-			// cfm_panel.lua need at request time). Sibling to the bridge
+			// Webdetector → Lua runtime config (knobs that cfm.lua
+			// needs at request time). Sibling to the bridge
 			// token so it inherits the same parent dir + permissions.
 			const bridgeConfigPath = "/var/lib/cfm/lua/cfm_bridge_config.lua"
 			bridgeCfg := webdetectorBridgeConfig(secs.Global, wdKV)
@@ -490,8 +490,8 @@ func (m *manager) maybeReload(parent context.Context) {
 					SiteCache:         bridgeCfg.SiteCache,
 					MicroCacheEnforce: bridgeCfg.MicroCacheEnforce,
 				})
-				logging.Logf("[detectors] cfm_bridge_config.lua written path=%s clearance_refresh=%v panel_waf_mode=%s panel_decision_mode=%s panel_fp_policy_mode=%s post_clearance_cadence=%v fp_policy=%v site_cache=%v micro_cache_enforce=%v waf_test_ips=%d",
-					bridgeConfigPath, bridgeCfg.ClearanceRefresh, bridgeCfg.PanelWAFMode, bridgeCfg.PanelDecisionMode, bridgeCfg.PanelFPPolicyMode, bridgeCfg.PostClearanceCadence, bridgeCfg.FPPolicy, bridgeCfg.SiteCache, bridgeCfg.MicroCacheEnforce, len(bridgeCfg.WAFTestIPs))
+				logging.Logf("[detectors] cfm_bridge_config.lua written path=%s clearance_refresh=%v post_clearance_cadence=%v fp_policy=%v site_cache=%v micro_cache_enforce=%v waf_test_ips=%d",
+					bridgeConfigPath, bridgeCfg.ClearanceRefresh, bridgeCfg.PostClearanceCadence, bridgeCfg.FPPolicy, bridgeCfg.SiteCache, bridgeCfg.MicroCacheEnforce, len(bridgeCfg.WAFTestIPs))
 			}
 		}
 	} else {
