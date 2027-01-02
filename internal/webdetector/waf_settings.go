@@ -89,7 +89,7 @@ var (
 	wafSetCount  = wafWhole(1, 1000000)
 	wafSetBudget = wafWhole(1, 32768)
 	wafSetting   = map[string]wafSettingKind{
-		"ENABLED":                       wafYes,
+		"WAF":                           wafYes,
 		"WC_CART_CRAWL_REDIRECT":        wafYes,
 		"PUSH_COOLDOWN_SEC":             wafSetWindow,
 		"MAX_HEADER_LINES":              wafWhole(0, 100000),
@@ -125,7 +125,11 @@ var (
 type WAFSettingRefused struct{ Key, Why string }
 
 // ReadWAFSettings reads `[waf]`: what the node has otherwise than it ships, and the lines that are none of it. An empty value is no setting.
+//
+// ENABLED = 0 is what it is in every section: its lines do not count, and the WAF runs as it ships. cfm-admin has a switch for it on every section, and none
+// of those may turn a node's WAF off: that is WAF = off.
 func ReadWAFSettings(kv map[string]string) (own []WAFSetting, refused []WAFSettingRefused) {
+	counts := true
 	keys := make([]string, 0, len(kv))
 	for k := range kv {
 		keys = append(keys, k)
@@ -136,7 +140,18 @@ func ReadWAFSettings(kv map[string]string) (own []WAFSetting, refused []WAFSetti
 		if v == "" {
 			continue
 		}
+		if key == "ENABLED" {
+			if yes, err := wafYes(v); err != nil {
+				refused = append(refused, WAFSettingRefused{k, "expected " + err.Error()})
+			} else if yes == "0" {
+				counts = false
+			}
+			continue
+		}
 		name, kind := strings.ToLower(key), wafSetting[key]
+		if key == "WAF" {
+			name = "enabled"
+		}
 		if kind == nil {
 			id, isRule := strings.CutPrefix(key, "RULE_")
 			n, err := strconv.Atoi(id)
@@ -152,6 +167,9 @@ func ReadWAFSettings(kv map[string]string) (own []WAFSetting, refused []WAFSetti
 			continue
 		}
 		own = append(own, WAFSetting{name, said})
+	}
+	if !counts {
+		return nil, refused
 	}
 	return own, refused
 }

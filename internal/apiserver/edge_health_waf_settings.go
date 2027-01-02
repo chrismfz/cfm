@@ -36,8 +36,12 @@ func wafSettingsFinding(ctx context.Context, engine string, now time.Time, sev *
 		if strings.Trim(s.Name, "0123456789") == "" {
 			name = "RULE_" + name
 		}
-		l = append(l, name+" = "+strings.Trim(s.Value, ","))
-		off = off || s.Name == "enabled" && s.Value == "0"
+		value := strings.Trim(s.Value, ",")
+		if s.Name == "enabled" {
+			off = s.Value == "0"
+			name, value = "WAF", map[bool]string{true: "off", false: "on"}[off]
+		}
+		l = append(l, name+" = "+value)
 	}
 	if len(l) > 0 {
 		line = "this node sets for its WAF: " + strings.Join(l, ", ")
@@ -58,7 +62,7 @@ func wafSettingsFinding(ctx context.Context, engine string, now time.Time, sev *
 		return sev.add(check, "unknown", "cannot ask the edge what it goes by for its WAF: "+err.Error()+"; "+line, ev, "")
 	}
 	if off {
-		return sev.add(check, "warn", "the WAF is OFF on every site of this node ([waf] ENABLED = 0); "+line, ev, "ENABLED = 1 in [waf], or take the line out")
+		return sev.add(check, "warn", "the WAF is OFF on every site of this node ([waf] WAF = off); "+line, ev, "WAF = on in [waf], or take the line out")
 	}
 	if len(refused) > 0 {
 		return sev.add(check, "warn", line, ev, "docs/waf.md \"A node's own settings\" has the names and the values")

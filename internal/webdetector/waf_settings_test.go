@@ -44,8 +44,8 @@ func TestWAFSettingsFixture(t *testing.T) {
 }
 
 func TestReadWAFSettings(t *testing.T) {
-	own, refused := ReadWAFSettings(map[string]string{"RULE_402": `"Block" ; note`, "ENABLED": "1", "BLOCK_TTL_SEC": "", "RULE_9999": "block", "NO_SUCH": "1", "XMLRPC_JETPACK_NETS": "None"})
-	if got := fmt.Sprint(own); got != "[{enabled 1} {402 block} {xmlrpc_jetpack_nets ,}]" {
+	own, refused := ReadWAFSettings(map[string]string{"RULE_402": `"Block" ; note`, "ENABLED": "1", "WAF": "on", "BLOCK_TTL_SEC": "", "RULE_9999": "block", "NO_SUCH": "1", "XMLRPC_JETPACK_NETS": "None"})
+	if got := fmt.Sprint(own); got != "[{402 block} {enabled 1} {xmlrpc_jetpack_nets ,}]" {
 		t.Error(got)
 	}
 	var keys []string
@@ -55,6 +55,15 @@ func TestReadWAFSettings(t *testing.T) {
 	sort.Strings(keys)
 	if got := strings.Join(keys, " "); got != "NO_SUCH RULE_9999" {
 		t.Error(got)
+	}
+	// the section's own switch is no switch of the WAF's
+	for _, off := range []string{"0", "no", `"off" ; for now`} {
+		if own, refused := ReadWAFSettings(map[string]string{"ENABLED": off, "WAF": "off", "RULE_402": "block"}); own != nil || refused != nil {
+			t.Error(off, own, refused)
+		}
+	}
+	if own, refused := ReadWAFSettings(map[string]string{"ENABLED": "maybe", "RULE_402": "block"}); len(own) != 1 || len(refused) != 1 {
+		t.Error(own, refused)
 	}
 	if own, refused := ReadWAFSettings(nil); own != nil || refused != nil {
 		t.Error("no section is not nothing", own, refused)

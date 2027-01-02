@@ -199,7 +199,8 @@ cfm-admin does not save it, the daemon's log says `[waf] … ignored`, and `cfm 
 | Key | As it ships | What it is |
 |---|---|---|
 | `RULE_<id>` | `configs/cfm-waf.rules` | the rule's mode on this node. `RULE_<id>` in `[waf_security]` is another thing: whether its block bans |
-| `ENABLED` | 1 | 0: no WAF on any site of the node |
+| `WAF` | on | `off`: no WAF on any site of the node |
+| `ENABLED` | 1 | 0: no line of the section counts, and the WAF runs as it ships. It does not turn the WAF off |
 | `DEFAULT_TTL_SEC`, `BLOCK_TTL_SEC` | 600, 10 | how long a hit's decision holds |
 | `AUTH_TTL_SEC`, `AUTH_WP_LOGIN_HEAD_TTL_SEC`, `AUTH_WP_LOGIN_NOUA_TTL_SEC` | 600 | the same for 501 and 502 |
 | `AUTH_XMLRPC_MULTICALL_TTL_SEC`, `AUTH_XMLRPC_PINGBACK_TTL_SEC`, `XMLRPC_POST_TTL_SEC` | 1800 | for 510, 511, 512 |

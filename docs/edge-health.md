@@ -886,7 +886,7 @@ a port may only be handed over (`12087 on;` in `/etc/cfm-edge/cfm-panel.conf`, a
 
 `[waf]` in `detectors.conf` (`docs/waf.md` "A node's own settings"). The summary lists what the node has otherwise than it ships.
 
-- `warn`: the WAF is off on the whole node (`ENABLED = 0`).
+- `warn`: the WAF is off on the whole node (`WAF = off`).
 - `warn`: a line of the section changes nothing: no such key, no such rule, or no value for it.
 - `warn`: cfm-edge does not go by it: it is older, does not know one of the settings, or has had the daemon's file for more than 30 s with another number of them.
 - `warn`: `/etc/cfm/cfm_waf_config.lua` is there, which nothing reads since 2027-01-02.

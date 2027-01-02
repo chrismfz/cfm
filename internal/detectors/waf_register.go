@@ -13,7 +13,7 @@ func init() {
 	meta.Register(meta.DetectorMeta{
 		TypeKey:          wafType,
 		Title:            "WAF settings",
-		Description:      "What this node sets for the edge's WAF: a rule's mode, times and limits. What is not here is as it ships.",
+		Description:      "What this node sets for the edge's WAF: a rule's mode, times and limits. What is not here, and all of it while the section is off, is as it ships; the WAF itself is turned off with WAF = off.",
 		DefaultsTemplate: map[string]string{"ENABLED": "1"},
 	})
 	Register(wafType, func(string, KV, KV) (core.PeriodicDetector, error) { return nil, nil })

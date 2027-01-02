@@ -1,8 +1,8 @@
 # What a node may set for its WAF: the line of [waf] in detectors.conf, its value, and what cfm-edge is given for it (- : refused). Tabs between them.
 # CFM's scripts/tests/fixtures/waf_settings.txt and cfm-edge's modules/cfm_flow/tests/waf_settings.txt are the same file.
-ENABLED	0	enabled 0
-ENABLED	yes	enabled 1
-ENABLED	2	-
+WAF	off	enabled 0
+WAF	yes	enabled 1
+WAF	2	-
 WC_CART_CRAWL_REDIRECT	off	wc_cart_crawl_redirect 0
 PUSH_COOLDOWN_SEC	5	push_cooldown_sec 5
 PUSH_COOLDOWN_SEC	0	-
