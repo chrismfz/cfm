@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2027.01.02
+
 ### Added
 - **What the edge does with an answer of a site with the page cache on is compared with what cfm-edge would do itself** (with the next cfm-edge; its `NATIVE-FLOW.md`, step 6): may it be stored, which cookies leave it, for how long is it
   good, and the `X-CFM-Cache` header. `edge_health` `native-cache` counts them (`answers`) and warns of a difference. Nothing changes for a visitor. Afterwards a site, or all, can have it done by cfm-edge with `on` in
@@ -35,8 +39,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The panel listeners have cPanel's address in the configuration** (`proxy_pass https://127.0.0.1:2083;`), where `cfm_panel.lua` had to set it in a variable first. What cPanel gets and sends is the same. (A `cfm_panel.lua` that does not load still keeps everybody out; that ends for a port that cfm-edge decides.)
 - A path in the lines `[cfm_panel_waf]`, `[cfm_panel_decision]` and `[cfm_panel_fppolicy]` has its blanks as `\x20` and ends after 512 characters, so that it makes no fields of its own for `waf_fp_hunt`, and the rule behind it is there. What nginx adds to such a line (the request, its Referer) is not taken for CFM's own any more.
 - On cPanel's ports the WAF does not go by the host's name any more (whether it is a `cpanel.`, `whm.`, `webmail.` or `webdisk.` one): what comes there is the panel's in any case.
-
-## 2027.01.02
 
 ### Added
 - **Requests with a body are compared with what cfm-edge would do with them** (with the cfm-edge released with this version; its `NATIVE-FLOW.md`, step 5.6): whether the body is read, all that the WAF is asked, what an upload is handed to
