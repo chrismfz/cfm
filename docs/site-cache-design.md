@@ -27,7 +27,9 @@ the CLI (`cfm webtop site-cache …`); read through MCP.
 **Who does what (2026-12-29).** The rules of §4 and §4.1 are cfm-edge's (its `cfm_cache` crate and
 `NATIVE-CACHE.md`), and so are the policies at the edge: the daemon writes them to a file
 (`internal/webdetector/edge_cache.go`) and cfm-edge reads it within a second. `cfm_cache.lua` asks and does what it says:
-which location, the gate variables, the marks of §5, the stamp. **A changed rule is a change of
+which location, the gate variables, the marks of §5, the stamp. What follows for an answer (the header filter: §4, §5.5.1, the lifetime, the old copy, the stamp) cfm-edge can do itself,
+for a host that is `on` in `/etc/cfm-edge/cfm-answers.conf` ($cfm_cache_answers; its `NATIVE-FLOW.md`, step 6); for the others, all by default, `cfm_cache.lua` does it and cfm-edge compares
+(`edge_health` `native-cache`). **A changed rule is a change of
 cfm-edge**, with its cases in `scripts/tests/fixtures/site_cache_cases.txt`, which both repositories hold alike. The Lua that
 had the rules, polled the policies and counted: `edge-native/0015-site-cache-rules`. Names such as `MICRO_AUTH_*` below are
 that Lua's; the crate has the same lists.
@@ -383,7 +385,8 @@ on the hot path. The daemon writes `/var/lib/cfm/site-cache.policy` when a polic
 the disk is full); `cfm_cache_policy` in the conf has each worker of cfm-edge look at it once a second. A file it cannot read
 leaves the last one in place (`edge_health` `native-cache`). `cfm_cache.lua` asks through the
 `cfm_cache_*_v1` functions; its entry points are `micro_gate`, `note_skip`, `micro_setcookie_filter`,
-`micro_note`, `observe` and `stats`. No answer is "do not cache".
+`micro_note`, `observe` and `stats`. No answer is "do not cache". The second, the third and `observe` stand back where cfm-edge did their work
+(`$cfm_cache_answers` is `done`).
 
 ### 5.3 Insertion points in `cfm.lua`
 

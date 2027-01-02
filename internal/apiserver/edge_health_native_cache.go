@@ -1,7 +1,8 @@
 package apiserver
 
 // Check S: the Site Cache's rules (`native-cache`; cfm-edge NATIVE-CACHE.md): does cfm-edge
-// have them and the daemon's policies? They are its alone: without them nothing is cached.
+// have them and the daemon's policies? They are its alone: without them nothing is cached. And what follows for an answer by them
+// (cfm-edge NATIVE-FLOW.md, step 6): does cfm-edge do the same as cfm_cache.lua, by host ($cfm_cache_answers in cfm-edge.conf)?
 
 import (
 	"context"
@@ -69,5 +70,27 @@ func nativeCacheFinding(ctx context.Context, engine string, now time.Time, sev *
 	if s.None > noneAtStart && now.Unix()-s.NoneAt < 3600 {
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge said nothing of %d requests since the edge's start, some in the last hour: they were not cached", s.None), ev, "\"cfm_cache_policy\" in the edge's error log")
 	}
-	return sev.add(check, "ok", "cfm-edge decides, by the daemon's policies", ev, "")
+	line := "cfm-edge decides, by the daemon's policies"
+	a := st.Native.Answers
+	if a == nil || a.State != "on" {
+		return sev.add(check, "ok", line, ev, "")
+	}
+	ev["answers"] = a
+	if a.Same+a.Differ > 0 {
+		line += fmt.Sprintf("; of %d answers that cfm_cache.lua looked at it would have done the same with %d", a.Same+a.Differ, a.Same)
+	}
+	if a.Done() > 0 {
+		line += fmt.Sprintf("; it did %d answers itself (%d from a copy, %d that could be stored, %d that could not, %d of sites on trial)", a.Done(), a.Copies, a.Storable, a.KeptOut, a.Trials)
+	}
+	lately := func(at int64) bool { return now.Unix()-at < 3600 }
+	switch {
+	case a.Failed > 0 && lately(a.FailedAt):
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d answers of sites with the page cache on: their visitors had them, and none was stored; ", a.Failed)+line, ev, "\"cfm_cache_answers\" in the edge's error log")
+	case a.Differ > 0 && lately(a.DifferAt):
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge would have done something else than cfm_cache.lua with %d answers of sites with the page cache on; ", a.Differ)+line, ev,
+			"\"answer_differ\" in the edge's error log names what differs; turn no host on in /etc/cfm-edge/cfm-answers.conf")
+	case a.None > noneAtStart && lately(a.NoneAt):
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge had no policies for %d answers of sites with the page cache on: they were not stored; ", a.None)+line, ev, "\"cfm_cache_policy\" in the edge's error log")
+	}
+	return sev.add(check, "ok", line, ev, "")
 }

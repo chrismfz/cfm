@@ -83,6 +83,8 @@
 #       not in the key; the only log_by_lua is the
 #       http-level one and it still calls cfm_cache.micro_note (remember-
 #       uncacheable; a server- or location-level log_by_lua would override it).
+#     * $cfm_cache_answers (who does what follows for an answer) is written by
+#       one map by host, "compare" by default (section b6).
 #     * lua_shared_dict cfm_cache_uncacheable (remember-uncacheable) exists,
 #       and every micro zone's inactive is above its tier's longest lifetime and
 #       at most twice that (the bound of how old a copy is that a visitor may
@@ -634,7 +636,7 @@ for f in "$EDG"; do
   # its log_format / map / access_log only; the conf's comment above it).
   # cfm-waf.con[f]: `cfm edge waf on`'s drop-in (one cfm_waf_rules line,
   # http level; internal/edgecli/waf.go writes it, the conf's comment above).
-  want_incs="$idir/cfm-ask.con[f] $idir/cfm-body.con[f] $idir/cfm-flow.con[f] $idir/cfm-fp.con[f] $idir/cfm-geo.con[f] $idir/cfm-listen-v6-http.con[f] $idir/cfm-listen-v6-https.con[f] $idir/cfm-middle.con[f] $idir/cfm-panel-listeners.conf $idir/cfm-post.con[f] $idir/cfm-waf.con[f] $idir/challenge_waf_bypass.conf $idir/mime.types $idir/trusted_proxies.conf "
+  want_incs="$idir/cfm-answers.con[f] $idir/cfm-ask.con[f] $idir/cfm-body.con[f] $idir/cfm-flow.con[f] $idir/cfm-fp.con[f] $idir/cfm-geo.con[f] $idir/cfm-listen-v6-http.con[f] $idir/cfm-listen-v6-https.con[f] $idir/cfm-middle.con[f] $idir/cfm-panel-listeners.conf $idir/cfm-post.con[f] $idir/cfm-waf.con[f] $idir/challenge_waf_bypass.conf $idir/mime.types $idir/trusted_proxies.conf "
   [ "$incs" = "$want_incs" ] \
     || err "$f: the conf includes [$incs] — expected exactly [$want_incs]; an included file is not scanned by this guard."
   mzones_of["$f"]=$(sed -n 's/^MZONE //p' <<< "$parsed")
@@ -791,6 +793,16 @@ for f in "$EDG"; do
   n_esc_empty=$(grep -cE '^[[:space:]]*set[[:space:]]+\$cfm_edge_sc[[:space:]]+""[[:space:]]*;' "$f" || true)
   [ "$n_esc" = "$n_why" ] && [ "$n_esc" -ge 2 ] || err "$f: 'set \$cfm_edge_sc' appears $n_esc time(s), want one per main server ($n_why, next to \$cfm_micro_why)."
   [ "$n_esc" = "$n_esc_empty" ] || err "$f: \$cfm_edge_sc must be declared as \"\" only (a value would exempt that Set-Cookie line from the micro store rail)."
+
+  # (b6) $cfm_cache_answers says by host who does what follows for an answer
+  # (cfm-edge or cfm_cache.lua). cfm-edge writes "done" into it once it did, and
+  # cfm_cache.lua stands back at that word: one map by host, with "compare" for
+  # who is not named, and no other writer (a `set` to "done" would have neither
+  # of them take a visitor's cookies out of a copy).
+  ans=$(grep -vE '^[[:space:]]*#' "$f" | grep -F 'cfm_cache_answers' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g' || true)
+  [ "$(grep -v '^--' <<< "$ans")" = 'map $host $cfm_cache_answers {' ] || err "$f: \$cfm_cache_answers must be written by one 'map \$host \$cfm_cache_answers {' and named nowhere else, not [$ans]."
+  ans=$(awk '/^[[:space:]]*map \$host \$cfm_cache_answers [{]/ { on = 1; next } on && /[}]/ { exit } on { gsub(/^[[:space:]]+|[[:space:]]+$/, ""); printf "%s ", $0 }' "$f")
+  [ "$ans" = 'hostnames; default compare; include /etc/cfm-edge/cfm-answers.con[f]; ' ] || err "$f: the map of \$cfm_cache_answers has [$ans], want: hostnames; default compare; include /etc/cfm-edge/cfm-answers.con[f];"
 
   # ...and nothing beyond them (from the parsed statements, so a commented-out
   # or wrapped declaration reads as nginx reads it).

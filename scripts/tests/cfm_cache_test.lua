@@ -216,6 +216,21 @@ says.answer = { 1, 7, 60 }
 answer("MISS"); ngx.var.http_x_cfm_cache_debug = "1"; cache.observe()
 eq((ngx.header["X-CFM-Cache"]):match("store=%S+"), "store=yes", "or that it was")
 
+-- ---- where cfm-edge did it itself it says "done", and all of this stands back --------------------
+do
+  says.asset, says.page, says.answer = { 1, 9 }, { 1, 9, 60 }, { 0, 7, 60, "setcookie:x", site = 1 }
+  for mode, here in pairs({ done = false, on = true, compare = true, off = true, [""] = true }) do
+    done, asked.answer = {}, 0
+    answer("EXPIRED", "404", { cfm_cache_answers = mode, cfm_sc_unsafe = "", http_x_cfm_cache_debug = "1" })
+    cache.observe(); cache.micro_note()
+    eq(asked.answer, here and 1 or 0, mode .. ": asked"); eq(ngx.var.cfm_sc_unsafe, here and "1" or "", mode .. ": what cfm-edge said stays")
+    eq(done.drop, here or nil, mode .. ": the old copy"); eq(ngx.header["X-CFM-Cache"] ~= nil, here, mode .. ": the stamp")
+    eq(next(marks.data) ~= nil, here, mode .. ": the mark")
+  end
+  done, switch = {}, { site_cache = true, micro_cache_enforce = true }
+  eq(trial("200", { 0, 8, 3600, "vary" }, { cfm_cache_answers = "done" }), "trial", "a trial: cfm-edge wrote its word itself")
+end
+
 -- ---- a cfm-edge without the functions, and one that raises -------------------------------------
 metrics.data = {}
 switch = { site_cache = true, micro_cache_enforce = true }

@@ -1127,6 +1127,9 @@ cPanel — every rule here exists because of that. Design + as-built:
   new Lua with an old conf: `$cfm_micro_max` says its tiers, and with others no page is
   cached. Cookie list: runbook;
   details: design doc.
+- **What the header filter does is compared with cfm-edge** (`$cfm_cache_answers`, a map by host; cfm-edge's
+  `modules/ngx_cfm/src/answers.rs`): a change of `micro_setcookie_filter`, `trial_answer` or `observe` goes into both, or `edge_health`
+  `native-cache` warns. Nothing but the map writes the variable: cfm-edge puts `done` there, and the Lua stands back at that word.
 - **Incident:** `SITE_CACHE = 0`, purge, `SITE_CACHE = 1` (runbook §8); a purge reaches the edge in ~2 s, whatever the switch says.
 - **`detectors.conf` edits apply without a reload** (the manager polls it).
   SIGHUP ends the daemon (its only handler saves the TTL bans and the traffic

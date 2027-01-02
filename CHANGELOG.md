@@ -21,6 +21,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **What the edge does with an answer of a site with the page cache on is compared with what cfm-edge would do itself** (with the next cfm-edge; its `NATIVE-FLOW.md`, step 6): may it be stored, which cookies leave it, for how long is it
+  good, and the `X-CFM-Cache` header. `edge_health` `native-cache` counts them (`answers`) and warns of a difference. Nothing changes for a visitor. Afterwards a site, or all, can have it done by cfm-edge with `on` in
+  `/etc/cfm-edge/cfm-answers.conf`. An older cfm-edge takes no notice of the new line in the edge's config.
 - **Requests to cPanel's ports are compared with what cfm-edge would do with them** (needs the cfm-edge released with this version; its `NATIVE-PANEL.md`, P2). `cfm_panel.lua` goes on deciding, and nothing changes for a visitor. `cfm edge check` has a new line, `native-panel`:
   how many requests would have ended the same, by what ended them (the challenge, a solved one, a refusal by the WAF, a policy or the daemon, cPanel's API), and a warning for any that would not. Later a port can be given to cfm-edge with a line in `/etc/cfm-edge/cfm-panel.conf`; none is now.
 

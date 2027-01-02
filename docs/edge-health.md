@@ -737,6 +737,16 @@ stored) are cfm-edge's alone since 2026-12-29 (its `NATIVE-CACHE.md`), by the po
   on with the last;
 - it said nothing of requests in the last hour (`none`; a few at a reload are no fault).
 
+`answers` is what follows for an answer of a site with the page cache on: may it be stored, which cookies leave it, for how long is it
+good, does the old copy go, and the `X-CFM-Cache` header (cfm-edge's `NATIVE-FLOW.md`, step 6). `cfm_cache.lua` does it, and cfm-edge holds what it
+would have done against it (`same`, `differ`); for a host that is `on` in `/etc/cfm-edge/cfm-answers.conf` cfm-edge does it (`storable`,
+`kept_out`, `copies`, `trials`, `looks`; `cookies_out`, the lines it took out). No package writes that file; its lines are as
+`cfm-middle.conf`'s (`example.com on;`, `"~." on;` for every host, `off` for the Lua alone), and a reload applies it. `warn`, if in the last hour:
+- `differ`: cfm-edge would have done something else. `grep answer_differ /var/log/cfm-edge/error.log` names what (`store`, `cookies`,
+  `keep`, …). Nobody got anything by it; turn no host on;
+- `failed`: a fault of cfm-edge's. The visitor had the answer, and it was not stored;
+- `none`: it had no policies for over 1,000 of them. They were not stored.
+
 Never `critical`: the sites are served as without a cache.
 
 ### T. The line of a request (`native-log`)
