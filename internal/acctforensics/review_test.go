@@ -233,10 +233,12 @@ func TestScan_CPanelMapDecidesOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := f.scanner(os.Getuid())
-	s.OpenDB = func(context.Context) (*sql.DB, error) {
-		t.Fatal("a database cPanel does not list for the account must never be opened")
-		return nil, nil
-	}
+	// The session is opened for the account's own acme_other (the code stored
+	// in it); nothing of acme_wp, which is another's, may be read.
+	db := schemaDB(t)
+	addTrigger(t, db, "acme_wp", "theirs", "wp_comments", "INSERT", commentTrigger)
+	addTrigger(t, db, "acme_other", "own", "wp_comments", "INSERT", commentTrigger)
+	s.OpenDB = func(context.Context) (*sql.DB, error) { return db, nil }
 	r, err := s.Scan(context.Background(), Options{User: "acme"})
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +246,10 @@ func TestScan_CPanelMapDecidesOwnership(t *testing.T) {
 	if !strings.Contains(r.Installs[0].DB.Skipped, "not one of the account's databases") {
 		t.Fatalf("db = %+v", r.Installs[0].DB)
 	}
+	if len(r.DBCode) != 1 || r.DBCode[0].DB != "acme_other" {
+		t.Fatalf("stored code of a database cPanel does not list for the account: %+v", r.DBCode)
+	}
+
 }
 
 func TestScan_HugeDirectoryStopsWithinTheBudget(t *testing.T) {

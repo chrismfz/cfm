@@ -30,6 +30,7 @@ import (
 	"cfm/internal/notify"
 	"cfm/internal/persistaudit"
 	webdet "cfm/internal/webdetector"
+	"cfm/internal/wpsweep"
 )
 
 // webdetectorWrapped ensures that background servers (API + challenge)
@@ -1289,6 +1290,12 @@ func init() {
 		// Flagged persistence-audit changes (an SSH key or cron line) ride
 		// the same path (docs/persistence-audit.md "Events and alerts").
 		persistaudit.SetHistorySink(func(typ, severity, key, message string, when time.Time) bool {
+			host, _ := os.Hostname()
+			return engine.RecordNodeFaultEvent(health.NodeFaultEvent{Type: typ, Severity: severity, Host: host, Key: key, Message: message, When: when})
+		})
+		// The WordPress sweep's findings ride the same path
+		// (docs/wp-sweep.md).
+		wpsweep.SetHistorySink(func(typ, severity, key, message string, when time.Time) bool {
 			host, _ := os.Hostname()
 			return engine.RecordNodeFaultEvent(health.NodeFaultEvent{Type: typ, Severity: severity, Host: host, Key: key, Message: message, When: when})
 		})

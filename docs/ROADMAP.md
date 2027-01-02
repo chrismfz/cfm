@@ -498,6 +498,12 @@ Phase 1, the read-only triage, is built (`docs/account-forensics.md`, which
 also holds the phase plan). Order follows the fleet: 85–90 % of sites are
 WordPress, so WordPress depth comes before other stacks.
 
+- **The nightly sweep (`WP_SWEEP`, `docs/wp-sweep.md`)** — [next]. Built off by
+  default. In order: a canary node for a few nights (its time and load, what
+  it names), cfm-web's ingest of `wp_backdoor` / `wp_admin_suspect`, the
+  fleet, then default on. After that: `whats_wrong` names an open critical
+  finding and a sweep that stopped running; the WPCode / Code Snippets rule,
+  once its hits on the fleet are counted.
 - **Multisite** — [idea]. Read every site's `wp_N_` tables, not only the
   main site's.
 - **Phase 2: incidents in cfm-web** — [track]. Indicators, nodes and
@@ -1145,7 +1151,8 @@ Proposal: `docs/roadmaps/security_headers.md`.
   it cannot pick a `WAF_CVE` rule, and it exists only on Imunify nodes. A
   plugin / version inventory matched against a public vulnerability feed
   would, but it is a collector, a cfm-web endpoint and a feed import to keep
-  up for good. Read the table by hand when needed (`sqlite3 -readonly
+  up for good. (A plain list of plugins and versions, with no feed, is the
+  WordPress sweep's since 2027-01-02, operator: `docs/wp-sweep.md`.) Read the table by hand when needed (`sqlite3 -readonly
   /var/imunify360/imunify360.db`); `WAF_CVE` rules keep coming from PoCs,
   vendor patches and operator logs.
 

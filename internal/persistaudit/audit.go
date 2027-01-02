@@ -142,6 +142,11 @@ func (a *auditor) save(ch []Change) {
 // control characters escaped. whats_wrong names a change with it.
 func Describe(c Change) string { return describe(c) }
 
+// Printable and NoMentions make account-written text safe for a log line, a
+// terminal and an alert (the WordPress sweep's findings use them too).
+func Printable(s string) string  { return printable(s) }
+func NoMentions(s string) string { return noMentions(s) }
+
 // describe is a change's one log line. A cron line is never logged (it can
 // carry a password, and logs travel: cfm_log_tail); its hash names it, and
 // the line itself is in the admin-only API.

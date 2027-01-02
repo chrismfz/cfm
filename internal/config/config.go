@@ -43,6 +43,11 @@ type Config struct {
 	// crontab inventory + change log; PERSIST_AUDIT = 0; on by default —
 	// docs/persistence-audit.md).
 	PersistAuditOff bool
+	// WPSweep turns the nightly WordPress sweep on (WP_SWEEP = 1; off by
+	// default); WPSweepHour is the local hour it starts in (WP_SWEEP_HOUR,
+	// nil: wpsweep.DefaultHour) — docs/wp-sweep.md.
+	WPSweep     bool
+	WPSweepHour *int
 	// MailRBLSpamhausDQSKey: a Spamhaus Data Query Service key. With it the
 	// RBL check asks <key>.zen.dq.spamhaus.net, which answers whatever the
 	// node's resolver (public resolvers are refused by zen.spamhaus.org). A
@@ -930,6 +935,13 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 			cfg.MailAbuseAlertOff = !parseBool(val)
 		case "PERSIST_AUDIT":
 			cfg.PersistAuditOff = !parseBool(val)
+		case "WP_SWEEP":
+			cfg.WPSweep = parseBool(val)
+		case "WP_SWEEP_HOUR":
+			cfg.WPSweepHour = nil
+			if h, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && h >= 0 && h <= 23 {
+				cfg.WPSweepHour = &h
+			}
 		case "MAIL_RBL_SPAMHAUS_DQS_KEY":
 			cfg.MailRBLSpamhausDQSKey = strings.TrimSpace(val)
 		case "MAIL_REP_BLOCK_MIN":
@@ -1302,7 +1314,7 @@ func IsKnownKey(key string) bool {
 		"SMTP_LOG", "SMTP_LOG_LIMIT", "SMTP_LOG_BURST", "SMTP_LOG_NFLOG", "SMTP_LOG_ENRICH",
 		"MAIL_ABUSE_ALERT", "MAIL_RBL_SPAMHAUS_DQS_KEY",
 		"MAIL_REP_BLOCK_MIN", "MAIL_REP_THROTTLE_PER_HOUR", "MAIL_REP_THROTTLE_MSGS_24H",
-		"MAIL_REP_BACKSCATTER_STUCK", "PERSIST_AUDIT",
+		"MAIL_REP_BACKSCATTER_STUCK", "PERSIST_AUDIT", "WP_SWEEP", "WP_SWEEP_HOUR",
 		"OUTBOUND_ENABLED", "OUTBOUND_NFLOG", "OUTBOUND_WINDOW_SECONDS", "OUTBOUND_SMTP_CONN_PER_MIN", "OUTBOUND_SCAN_UNIQUE_DST_PER_MIN", "OUTBOUND_HTTP_RATE_PER_MIN", "OUTBOUND_SMTP_PORTS", "OUTBOUND_SCAN_PORTS", "OUTBOUND_HTTP_PORTS", "OUTBOUND_LOG_DEDUP_SECONDS", "OUTBOUND_NOTIFY_SEVERITY", "OUTBOUND_QUEUE_SAMPLES", "OUTBOUND_ALLOW_USERS", "OUTBOUND_ALLOW_GROUPS", "OUTBOUND_ALLOW_UIDS", "OUTBOUND_ALLOW_GIDS", "OUTBOUND_LOG_ENRICH", "OUTBOUND_HTTP_ATTRIBUTION_ENABLED", "OUTBOUND_DNS_PER_MIN", "OUTBOUND_DNS_DEBUG_ENABLED", "OUTBOUND_DNS_DEBUG_SAMPLE_COUNT", "OUTBOUND_DNS_DEBUG_DURATION_SEC", "OUTBOUND_DNS_DEBUG_DIR",
 		"LISTEN_ADDRESS", "PORT", "TLS_PORT", "TLS_LISTEN_ADDRESS",
 		"AUTH_DB_PATH", "AUTH_SESSION_DB_PATH", "AUTH_MFA_ENCRYPTION_KEY", "AUTH_MFA_LOGIN_VERIFY_ENABLED", "AUTH_MFA_TOTP_ENROLL_ENABLED", "AUTH_MFA_TOTP_PILOT_USERS", "AUTH_SESSION_TTL", "AUTH_SECURE_COOKIE", "AUTH_COOKIE_NAME",

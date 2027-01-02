@@ -20,7 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **A nightly WordPress sweep (`WP_SWEEP`, off by default; `cfm wp`)**: what a break-in leaves behind, on every site of the node. It reports a database trigger or event that writes to WordPress's users (24
+  databases of the fleet had one in December; it brings a deleted administrator back and survives every password change), an administrator with no e-mail address, and files with a known implant's name.
+  It reports only: nothing is removed, changed or blocked. Each finding is an alert (`WP/SWEEP`) and a `detection_history` event, once. `WP_SWEEP_HOUR` sets the hour. `docs/wp-sweep.md`.
+- **Which sites run a plugin, and in which version**: `cfm wp plugin wp-rocket --below 3.24.2`, and the MCP tool `wp_sweep` for the whole fleet. From the same sweep, so it needs `WP_SWEEP = 1`.
+- `account_forensics` reads the triggers, events and routines of the account's databases too (`db_code`).
 
 ## 2027.01.02
 

@@ -98,6 +98,11 @@ type Scanner struct {
 	// Persistence reads the daemon's persistence audit (the endpoint sets
 	// persistaudit.Current); nil leaves the report's persistence out.
 	Persistence func() persistaudit.View
+	// DBBudget bounds one account's database reads (default dbBudget).
+	DBBudget time.Duration
+	// sweep: the caller is SweepAccount (sweep.go): no snippet reads, and
+	// no per-account read of the code stored in the databases.
+	sweep bool
 }
 
 // Options is one scan request.
@@ -129,7 +134,12 @@ type Report struct {
 	// IOCHits are incident file names found outside any WordPress install
 	// (an install's own hits are on the install).
 	IOCHits []IOCHit `json:"ioc_hits_outside_installs"`
-	Crontab *Crontab `json:"crontab"`
+	// DBCode: triggers, events and routines in the account's databases that
+	// touch WordPress users, or sit on a WordPress table (dbcode.go).
+	// DBCodeError: they could not be read; unknown, not clean.
+	DBCode      []DBCode `json:"db_code"`
+	DBCodeError string   `json:"db_code_error,omitempty"`
+	Crontab     *Crontab `json:"crontab"`
 	// Persistence is the account in the persistence audit: its SSH keys
 	// and the key / cron changes of the window (null when not wired).
 	Persistence *Persistence `json:"persistence"`
@@ -283,6 +293,7 @@ func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
 		HtaccessChanged: []FileInfo{},
 		SymlinksOut:     []Symlink{},
 		IOCHits:         []IOCHit{},
+		DBCode:          []DBCode{},
 	}
 
 	budget := s.Budget
@@ -321,9 +332,7 @@ func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
 	rep.Crontab = s.readCrontab(name, rep)
 	rep.Persistence = s.readPersistence(name, home, rep)
 
-	if len(rep.Installs) > 0 {
-		s.scanDatabases(ctx, rep)
-	}
+	s.scanDatabases(ctx, rep)
 
 	addFileFindings(rep)
 	addPersistenceFindings(rep)

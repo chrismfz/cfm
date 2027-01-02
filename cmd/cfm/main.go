@@ -27,6 +27,7 @@ import (
 	"cfm/internal/srcreportcli"
 	status "cfm/internal/status"
 	"cfm/internal/sysctl"
+	"cfm/internal/wpsweep"
 	"context"
 	"fmt"
 	"net"
@@ -478,6 +479,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "audit error:", err)
 			os.Exit(1)
 		}
+
+	case "wp", "wp-sweep", "wordpress":
+		addr := apiBaseURL()
+		clihttp.SetToken(apiAuthToken())
+		if err := wpsweep.RunCLI(addr, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+
 	case "detectors-srcresolve", "detectors-resolve", "srcresolve":
 		addr := apiBaseURL()
 		clihttp.SetToken(apiAuthToken())
@@ -595,6 +605,9 @@ Usage:
   cfm audit                       -- persistence audit: SSH key / crontab inventory and changes (summary + newest changes)
   cfm audit changes [N]           -- the newest N changes (who added a key or a cron line, and when)
   cfm audit keys|cron             -- every authorized_keys key / crontab line (--account <user>, --flagged, --json)
+  cfm wp                          -- nightly WordPress sweep: planted administrators and database triggers (open findings)
+  cfm wp plugin <slug> [--below V] -- which sites hold a plugin, and in which version
+  cfm wp plugins | sites | sweep  -- every plugin | every site (--account <user>) | start a sweep now
 
   cfm detectors-srcresolve        -- per detector: does the daemon exist here, did resolution find its log source, and are we following it (alias: detectors-resolve)
   cfm detectors-srcresolve --wide -- + configured source keys; --json for combined JSON (source resolution + daemon coverage)
@@ -852,6 +865,21 @@ func runDaemon(args []string) {
 		})
 	})
 	defer persistaudit.Shutdown()
+
+	// The nightly WordPress sweep (docs/wp-sweep.md): started and stopped by
+	// applySystemConfig (WP_SWEEP); daemon only.
+	wpsweep.SetNotifySink(func(a wpsweep.Alert) {
+		notify.Enqueue(notify.Event{
+			Kind:     wpsweep.AlertKind,
+			Section:  wpsweep.AlertSection,
+			When:     a.When,
+			Reason:   a.Reason,
+			Severity: a.Severity,
+			Samples:  a.Samples,
+			Extra:    a.Extra,
+		})
+	})
+	defer wpsweep.Shutdown()
 
 	// Account takeover (shadow, docs/account-takeover.md): a finding is
 	// a notifier alert; its detection_history row is wired with the
@@ -1432,6 +1460,16 @@ func runDaemon(args []string) {
 			persistaudit.Shutdown()
 		} else {
 			persistaudit.Enable()
+		}
+		// The WordPress sweep follows WP_SWEEP and WP_SWEEP_HOUR the same way.
+		if cfg.WPSweep {
+			hour := wpsweep.DefaultHour
+			if cfg.WPSweepHour != nil {
+				hour = *cfg.WPSweepHour
+			}
+			wpsweep.Enable(hour)
+		} else {
+			wpsweep.Shutdown()
 		}
 
 		clam.SetLogger(logging.LogfCLAM)

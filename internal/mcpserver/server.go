@@ -287,7 +287,9 @@ Orientation:
   journal_tail, dmesg_tail, cpu_throttle, lve_cpu, backup_status,
   account_forensics (one cPanel account's WordPress compromise triage),
   wp_checksums (its core and plugin files against wordpress.org),
-  persistence_audit (SSH keys and crontab lines, and the changes to them).
+  persistence_audit (SSH keys and crontab lines, and the changes to them),
+  wp_sweep (planted administrators and database triggers on every WordPress;
+  which sites run a plugin below a version).
 - MySQL: mysql_pressure, db_web_pressure, mysql_log_tail, mysql_slow_queries.
 - Mail: mail_queue_summary, mail_traffic, mail_runtime, mail_log_tail,
   mail_dns_check.

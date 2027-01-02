@@ -102,6 +102,16 @@ func addFileFindings(rep *Report) {
 	for _, h := range rep.IOCHits {
 		add("high", "ioc_name", "", "%s: %s", h.Path, h.Why)
 	}
+	for _, c := range rep.DBCode {
+		sev := "medium"
+		if c.Severity == SeverityCritical {
+			sev = "high"
+		}
+		add(sev, "db_code", "", "%s", c.Describe())
+	}
+	if rep.DBCodeError != "" {
+		add("info", "db_code_unread", "", "triggers, events and routines not read: %s", rep.DBCodeError)
+	}
 	for _, sl := range rep.SymlinksOut {
 		add("high", "symlink_out_of_home", "", "%s -> %s", sl.Path, sl.Target)
 	}

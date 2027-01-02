@@ -239,6 +239,8 @@ func RegisterSystemStatus(m *http.ServeMux, backend firewall.Backend) {
 	m.HandleFunc("/api/v1/system/ip-forensics", handleSystemIPForensics)
 	m.HandleFunc("/api/v1/system/account-forensics", handleSystemAccountForensics)
 	m.HandleFunc("/api/v1/system/wp-checksums", handleSystemWPChecksums)
+	m.HandleFunc("/api/v1/system/wp-sweep", handleSystemWPSweep)
+	m.HandleFunc("/api/v1/system/wp-sweep/run", handleSystemWPSweepRun)
 	m.HandleFunc("/api/v1/system/edge-error-log", handleSystemEdgeErrorLog)
 	m.HandleFunc("/api/v1/system/waf-fp-hunt", handleSystemWAFFPHunt)
 	m.HandleFunc("/api/v1/system/abuse-shadow", handleSystemAbuseShadow)

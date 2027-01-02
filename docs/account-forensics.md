@@ -127,6 +127,9 @@ skipped):
 | Incident file/dir names (table below) | `ioc_name` | high |
 | PHP under `wp-content/uploads/` (not a tiny `index.php`) | `php_in_uploads` | high |
 | PHP in `wp-content/cache/background-css` or `fonts` (WP Rocket CVE-2026-125812) | `php_in_cache` | high |
+| A trigger or event in any of the account's databases that writes to WordPress's users (the 2026-12 backdoor; `docs/wp-sweep.md`) | `db_code` | high |
+| A routine that does, or any other trigger on a WordPress table | `db_code` | medium |
+| The databases' triggers, events and routines could not be read | `db_code_unread` | info |
 | A mu-plugin changed in the window (all mu-plugins are listed) | `mu_plugin_changed` | medium |
 | Empty PHP files (a webshell Imunify emptied) | `zero_byte_php` | medium |
 | PHP in `wp-admin/`, `wp-includes/` or the install root changed in the window (a core update too) | `core_changed` | medium |

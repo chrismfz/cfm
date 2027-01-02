@@ -283,6 +283,7 @@ edge health checks ([`docs/edge-health.md`](docs/edge-health.md)), and the
 | `cfm visitors …` | visitors grouped by what they share (network, TLS, GPU, canvas …), people and farm side by side | [`docs/cli.md`](docs/cli.md) |
 | `cfm mysqltop …`, `cfm mailtop`, `cfm lve` | MySQL, mail queue, CloudLinux per-tenant CPU | |
 | `cfm health`, `cfm edge realip`, `cfm debug` | node health, origin real-IP check, diagnostic bundle | [`docs/cli.md`](docs/cli.md) |
+| `cfm wp …` | nightly WordPress sweep: planted administrators and database triggers; which sites run a plugin below a version | [`docs/wp-sweep.md`](docs/wp-sweep.md) |
 | `cfm audit …` | persistence audit: SSH keys and crontabs, what changed and when | [`docs/persistence-audit.md`](docs/persistence-audit.md) |
 | `cfm clam …`, `cfm ssl …` | ClamAV, SSLCollector | |
 | `cfm kernsec …`, `cfm lsm …` | kernel hardening, BPF LSM | |

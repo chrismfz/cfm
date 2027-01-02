@@ -527,6 +527,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the edge tables (`/var/lib/cfm/edge-tables.bin`, `internal/edgetables`):
     written by a serving bridge under `defaultStateDir`, so `SetDefaultDirsForTest`
     moves it.
+  - the `wpsweep` `DefaultDir` (`/var/lib/cfm/wpsweep`, `SetDirForTest`; the
+    sweeper is started only by the daemon);
   - the `takeover` `HistoryPath` (`/var/lib/cfm/account_takeover.json`, set by
     its own and the detectors `TestMain`: the section is built in, so a
     manager test runs it).
@@ -1183,6 +1185,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Backup check (JetBackup / Virtualmin / Proxmox → detection_history) | `docs/backup-check.md` |
 | Account forensics (one cPanel account's WordPress compromise triage, MCP `account_forensics`; core/plugin files against wordpress.org's checksums, MCP `wp_checksums`; read-only phase of the account IR plan) | `docs/account-forensics.md` |
 | Persistence audit (SSH keys in every authorized_keys, every crontab line: inventory + change log, `cfm audit`, record only; cfm-admin Audit; a flagged change is a `persist_*` detection_history event + a PERSIST/CHANGE alert; MCP `persistence_audit`) | `docs/persistence-audit.md` |
+| WordPress sweep (nightly, `WP_SWEEP`, off by default: triggers that make an administrator, planted administrators, every site's plugins with versions; `cfm wp`, MCP `wp_sweep`; report only) | `docs/wp-sweep.md` |
 | Account takeover (shadow: a cPanel, ssh, FTP or WordPress login from a country that login was never used from, with what it did; one login history fed by `internal/logins`; an `account_takeover` detection_history event + an ACCOUNT/TAKEOVER alert, never a block; replaying a node's logs) | `docs/account-takeover.md` |
 | Mail abuse findings (hacked site / contact form, mailbox spike, hijacked mailbox → detection_history) | `docs/mail-abuse.md` |
 | Mail deliverability findings (a provider blocking / throttling this server, per forwarder / sender; backscatter in the queue; monitoring only) | `docs/mail-deliverability.md` |

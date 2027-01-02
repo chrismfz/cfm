@@ -164,38 +164,45 @@ func (s *Scanner) scanDatabases(ctx context.Context, rep *Report) {
 			todo = append(todo, in)
 		}
 	}
-	if len(todo) == 0 {
+	// The code stored in the account's databases is read whatever its sites
+	// look like: a trigger stays when a site's files are gone. The node
+	// sweep reads every database's in one go (ScanDBCode).
+	schemas := map[string]bool{}
+	if !s.sweep {
+		for _, in := range todo {
+			schemas[in.Config.DBName] = true
+		}
+		for db := range owned {
+			schemas[db] = true
+		}
+		switch {
+		case s.OpenDB == nil:
+			rep.DBCodeError = "no database access on this node"
+			return
+		case len(schemas) == 0 && !haveMap && len(rep.Installs) > 0:
+			rep.DBCodeError = "the account's databases are not known"
+		}
+	}
+	if len(todo) == 0 && len(schemas) == 0 {
 		return
 	}
-	dctx, cancel := context.WithTimeout(ctx, dbBudget)
+	budget := s.DBBudget
+	if budget <= 0 {
+		budget = dbBudget
+	}
+	dctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	db, err := s.OpenDB(dctx)
+	conn, closeDB, err := s.openSession(dctx, s.SessionLimits)
 	if err != nil {
 		for _, in := range todo {
-			in.DB = &DBReport{Skipped: "database connection failed: " + err.Error()}
+			in.DB = &DBReport{Skipped: err.Error()}
+		}
+		if !s.sweep {
+			rep.DBCodeError = err.Error()
 		}
 		return
 	}
-	defer db.Close()
-	conn, err := db.Conn(dctx)
-	if err == nil && s.SessionInit != "" {
-		if _, err = conn.ExecContext(dctx, s.SessionInit); err != nil {
-			conn.Close()
-		}
-	}
-	if err != nil {
-		for _, in := range todo {
-			in.DB = &DBReport{Skipped: "database session failed: " + err.Error()}
-		}
-		return
-	}
-	defer conn.Close()
-	// Best effort: a server-side statement limit, so a query the client gave
-	// up on does not keep running (the driver does not KILL it). Each
-	// server knows one of these; the other's error is expected.
-	for _, q := range s.SessionLimits {
-		_, _ = conn.ExecContext(dctx, q)
-	}
+	defer closeDB()
 	for _, in := range todo {
 		if dctx.Err() != nil {
 			in.DB = &DBReport{Skipped: "database time budget spent"}
@@ -205,8 +212,44 @@ func (s *Scanner) scanDatabases(ctx context.Context, rep *Report) {
 			}
 			continue
 		}
-		in.DB = readInstallDB(dctx, conn, in.Config.DBName, in.Config.TablePrefix, rep.Since)
+		in.DB = readInstallDB(dctx, conn, in.Config.DBName, in.Config.TablePrefix, rep.Since, !s.sweep)
 	}
+	if len(schemas) == 0 {
+		return
+	}
+	code, err := readDBCode(dctx, conn, sortedSet(schemas), codeTimeout)
+	if err != nil {
+		rep.DBCodeError = err.Error()
+	}
+	rep.DBCode = code
+}
+
+// openSession opens the scan's one database connection and sets its session
+// up (read-only, the statement limits). Every query runs on it: a dropped
+// connection fails the rest, it is never silently replaced by a fresh,
+// writable session.
+func (s *Scanner) openSession(ctx context.Context, limits []string) (*sql.Conn, func(), error) {
+	db, err := s.OpenDB(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("database connection failed: %w", err)
+	}
+	conn, err := db.Conn(ctx)
+	if err == nil && s.SessionInit != "" {
+		if _, err = conn.ExecContext(ctx, s.SessionInit); err != nil {
+			conn.Close()
+		}
+	}
+	if err != nil {
+		db.Close()
+		return nil, nil, fmt.Errorf("database session failed: %w", err)
+	}
+	// Best effort: a server-side statement limit, so a query the client gave
+	// up on does not keep running (the driver does not KILL it). Each
+	// server knows one of these; the other's error is expected.
+	for _, q := range limits {
+		_, _ = conn.ExecContext(ctx, q)
+	}
+	return conn, func() { conn.Close(); db.Close() }, nil
 }
 
 // querier is a *sql.Conn in the scan (one session) and a *sql.DB in tests.
@@ -220,7 +263,7 @@ func (t tbl) name(suffix string) string {
 	return fmt.Sprintf("`%s`.`%s%s`", t.db, t.prefix, suffix)
 }
 
-func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since time.Time) *DBReport {
+func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since time.Time, snippets bool) *DBReport {
 	r := &DBReport{Admins: []Admin{}, DuplicateLogins: []string{}, ActivePlugins: []string{}}
 	t := tbl{dbName, prefix}
 	fail := func(what string, err error) {
@@ -321,6 +364,9 @@ func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since
 		fail("administrators", err)
 	}
 
+	if !snippets {
+		return r
+	}
 	// WPCode snippets are posts of type wpcode.
 	r.WPCode = readSnippets(ctx, db, "SELECT ID, post_title, post_status, post_modified, SUBSTR(post_content, 1, 65536) FROM "+
 		t.name("posts")+fmt.Sprintf(" WHERE post_type = 'wpcode' ORDER BY ID LIMIT %d", maxSnippets))
@@ -335,7 +381,11 @@ func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since
 const adminCapKey = `s:13:"administrator";`
 
 func query(ctx context.Context, db querier, each func(*sql.Rows) error, q string, args ...any) error {
-	qctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	return queryFor(ctx, db, queryTimeout, each, q, args...)
+}
+
+func queryFor(ctx context.Context, db querier, timeout time.Duration, each func(*sql.Rows) error, q string, args ...any) error {
+	qctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	rows, err := db.QueryContext(qctx, q, args...)
 	if err != nil {
