@@ -27,19 +27,15 @@
 --                            one more request of `who` ("": one budget for all) for `what`, of
 --                            which `limit` may come in `window` seconds: false, it may pass; the seconds to
 --                            wait; nil, not counted
---   stats()                  for cfm_native.stats() (edge_health `native-tables`)
 --
 -- FAIL-OPEN, as nft's own absence would be: a cfm-edge without these functions, no file yet or
--- no such list answers "nothing", never raises, and is counted ("none"), which edge_health
--- reports. A daemon that stopped leaves the last file: its bans go on until each one's end.
+-- no such list answers "nothing" and never raises; cfm-edge counts it, and edge_health `native-tables`
+-- reports it. A daemon that stopped leaves the last file: its bans go on until each one's end.
 
-local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
-local hm  = require "cfm_hostmatch"
+local hm = require "cfm_hostmatch"
 
 local _M = {}
 
-local PREFIX = "ntab:"
-local KINDS  = { "ban", "deny", "lockdown", "revoked", "fp", "ua", "throttle" }
 local MODE   = { [0] = false, "log", "enforce" }
 local FP     = { [0] = "", "challenge", "challenge_v2", "deny" }
 local UA     = { "throttle", "block" }
@@ -84,38 +80,19 @@ local function native()
   return _C
 end
 
-local _none = {} -- kind -> the second it was last counted: a list that is off costs no more than that
-
-local function count(kind, what)
-  local d = ngx.shared.cfm_metrics
-  if not d then return end
-  if what == "none" then
-    if _none[kind] == ngx.time() then return end
-    _none[kind] = ngx.time()
-  end
-  d:add(PREFIX .. "since", ngx.time())
-  shd.incr(d, PREFIX .. kind .. ":" .. what, 1)
-  if what == "none" then
-    d:set(PREFIX .. "none_at", ngx.time())
-    d:set(PREFIX .. kind .. ":none_at", ngx.time())
-  end
-end
-
 -- One question: the answer's word (false, "log", "enforce"), then whether it is by the /64.
 -- nil: none.
-local function ask(kind, f, key, ...)
+local function ask(f, key, ...)
   local C = native()
   if not C or type(key) ~= "string" or key == "" then return nil end
   local v = f(C, key, ...)
-  if v == 4 then count(kind, "unsure"); return nil end
   local word = MODE[v % 8]
-  if v < 0 or word == nil then count(kind, "none"); return nil end
-  if word then count(kind, "yes") end
+  if v < 0 or word == nil then return nil end -- (4: a deny that needs a country or an ASN that is not known)
   return word, v >= 8
 end
 
-local function get(kind, f, ...)
-  local ok, word, wide = pcall(ask, kind, f, ...)
+local function get(f, ...)
+  local ok, word, wide = pcall(ask, f, ...)
   if ok then return word, wide end
 end
 
@@ -129,21 +106,21 @@ local function c_deny(C, ip, country, asn)
 end
 
 function _M.ban(ip)
-  local word, wide = get("ban", c_ban, ip)
+  local word, wide = get(c_ban, ip)
   return word or false, wide
 end
 
 function _M.lockdown(host)
   local ok, h = pcall(hm.normalize_host, host)
-  return ok and get("lockdown", c_lockdown, h) == "enforce"
+  return ok and get(c_lockdown, h) == "enforce"
 end
 
 function _M.deny(ip, country, asn)
-  return get("deny", c_deny, ip, country, asn) == "enforce" or nil
+  return get(c_deny, ip, country, asn) == "enforce" or nil
 end
 
 function _M.revoked(d, ip)
-  if get("revoked", c_revoked, ip) ~= "enforce" then return false end
+  if get(c_revoked, ip) ~= "enforce" then return false end
   -- the daemon's file says so a second or two longer than the daemon (revoke_over)
   return not (d and d:get(OVER .. ip))
 end
@@ -153,9 +130,7 @@ function _M.revoke_over(d, ip) d:set(OVER .. ip, 1, OVER_SEC) end
 local function fp(tuple)
   local C = native()
   if not C or type(tuple) ~= "string" or tuple == "" then return "" end
-  local act = FP[C.cfm_tables_fp_v1(tuple, #tuple, ngx.time(), _id)]
-  if act == nil then count("fp", "none"); act = "" end
-  if act ~= "" then count("fp", "yes") end
+  local act = FP[C.cfm_tables_fp_v1(tuple, #tuple, ngx.time(), _id)] or ""
   return act, _id[0] ~= 0 and _ffi.string(_id, 8) or nil
 end
 
@@ -169,9 +144,7 @@ local function ua(raw)
   local C = native()
   if not C or type(raw) ~= "string" then return nil end
   local v = C.cfm_tables_ua_v1(raw, #raw, ngx.time(), _out, 1024, _len)
-  if v == 0 then return nil end
-  if not UA[v] then return count("ua", "none") end
-  count("ua", "yes")
+  if not UA[v] then return nil end
   return { ua = _ffi.string(_out, _len[0]), action = UA[v] }
 end
 
@@ -219,10 +192,8 @@ local function throttle(what, who, limit, window)
   local C = native()
   if not C or not _T then return nil end
   local v = C.cfm_throttle_v1(what, #what, who, #who, limit, window * 1000)
-  if v < 0 then count("throttle", "none") return nil end
-  if v == 0 then return false end
-  count("throttle", "yes")
-  return v
+  if v < 0 then return nil end
+  return v > 0 and v
 end
 
 function _M.throttle(...)
@@ -230,26 +201,8 @@ function _M.throttle(...)
   if ok then return v end
 end
 
--- native: this cfm-edge has the functions. yes: an entry applied; none: cfm-edge had no such
--- list, counted once a second by each worker; unsure: a deny that needs a country or an ASN that was not known.
-function _M.stats()
-  local d = ngx.shared.cfm_metrics
-  local out = { native = native() and true or false }
-  out.addr = _A and true or false
-  if not d then return out end
-  out.since, out.none_at = tonumber(d:get(PREFIX .. "since")), tonumber(d:get(PREFIX .. "none_at"))
-  for _, k in ipairs(KINDS) do
-    out[k] = {}
-    for _, what in ipairs({ "yes", "none", "unsure" }) do
-      out[k][what] = tonumber(d:get(PREFIX .. k .. ":" .. what)) or 0
-    end
-    out[k].none_at = tonumber(d:get(PREFIX .. k .. ":none_at"))
-  end
-  return out
-end
-
 function _M._reset(C, ffi) -- tests
-  _C, _ffi, _none = C, ffi, {}
+  _C, _ffi = C, ffi
   _A, _T = C and true, C and true
   if ffi then _key = ffi.new("unsigned char[48]") end
   if ffi then _id, _out, _len = ffi.new("unsigned char[8]"), ffi.new("unsigned char[1024]"), ffi.new("size_t[1]") end

@@ -118,6 +118,11 @@ func TestFetch(t *testing.T) {
 	if st, err = Fetch(context.Background(), port); err != nil || st.Native != nil || st.NotReported == "" {
 		t.Errorf("not reported: %+v %v", st, err)
 	}
+	// an older cfm-edge under this config: its cfm_stats gives the other page. Nothing of it may read as "none" or 0
+	reply = native(200, `{"v":1,"now":1,"since":1,"conn":{"active":1},"workers":[],"doing":null,"flow":{"static":true},"ask":{"state":"on"},"zones":[]}`)
+	if _, err = Fetch(context.Background(), port); !errors.Is(err, ErrOldBinary) {
+		t.Errorf("an older cfm-edge: %v", err)
+	}
 	reply = native(403, `{"error":"forbidden"}`)
 	if _, err = Fetch(context.Background(), port); err == nil || errors.Is(err, ErrOldEdge) {
 		t.Errorf("403: %v", err)

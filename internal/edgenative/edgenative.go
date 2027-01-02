@@ -2,7 +2,7 @@
 // fingerprints of the ClientHello (cfm-edge NATIVE-FP.md) and its country and
 // ASN table (cfm-edge NATIVE-GEO.md): the drop-in that turns it on, in shadow
 // (phase G2) or deciding (G3), what the edge says of it
-// (/cfm-admin/native-stats, cfm_native.lua), and how often its ASN is the
+// (/cfm-admin/native-stats, cfm-edge's own page), and how often its ASN is the
 // daemon's own.
 package edgenative
 
@@ -49,8 +49,8 @@ type Tables struct {
 	HideConsent *bool `json:"hide_consent"`
 }
 
-// TablesSeen counts cfm-edge's answers by list since the edge's start
-// (cfm_tables.lua). Native: this cfm-edge has the functions (nil: a Lua from
+// TablesSeen counts what cfm-edge told the edge's Lua of each list since the edge's start
+// (its asked.rs; what it does itself is in Flow). Native: it has the functions (nil: a Lua from
 // before 2026-12-29).
 type TablesSeen struct {
 	Native   *bool       `json:"native"`
@@ -259,11 +259,9 @@ type Geo struct {
 	} `json:"trouble"`
 }
 
-// Decides is who answers the country in the worker that was asked: By is
-// "native", or "daemon" where the table does not decide ("lua" from the older
-// Lua, which had a lookup of its own). Since the edge's start: the native
-// answers (counted by 16) and the times the table said nothing, the last at
-// NoneAt (Unix time).
+// Decides is who answers the country: By is "native", or "daemon" where the table
+// does not decide. Since the edge's start: how often $cfm_geo_cc had an answer, and
+// how often the table said nothing, the last at NoneAt (Unix time).
 type Decides struct {
 	By     string `json:"by"`
 	Native int64  `json:"native"`
@@ -292,11 +290,9 @@ type FP struct {
 	Tuple *Tuple `json:"tuple"`
 }
 
-// Tuple counts the TLS requests that needed the edge's `tls_fp` tuple
-// ($cfm_tls_tuple) and had it, or not (cfm_native.lua tuple_count), never behind a
-// trusted proxy. Seen and PanelSeen are counted by 16 per worker. NoneAt: the last
-// time there was none. Seen is nil from the Lua before it, whose `tuple` compared
-// two.
+// Tuple counts how often the edge's `tls_fp` tuple ($cfm_tls_tuple) was read on a TLS
+// connection, by cfm-edge itself or its Lua, and was there, or not. NoneAt: the last
+// time there was none.
 type Tuple struct {
 	Seen      *int64 `json:"seen"`
 	None      int64  `json:"none"`
@@ -305,8 +301,8 @@ type Tuple struct {
 	PanelNone int64  `json:"panel_none"`
 }
 
-// Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge
-// does not report (NotReported says why).
+// Stats is /cfm-admin/native-stats: cfm-edge's own page (its asked.rs), or, until the edge is reloaded after an upgrade, CFM's Lua's with the
+// same names. Native is nil when the running cfm-edge does not report (NotReported says why; the Lua's only).
 type Stats struct {
 	Native *struct {
 		V   int  `json:"v"`
@@ -380,7 +376,7 @@ type HTTP3 struct {
 	Trouble *string `json:"trouble"` // why the last file was not taken
 }
 
-// ExcludesSeen is what the edge's Lua was told of its requests (cfm_waf_excluded.lua), since the edge's start. Neither:
+// ExcludesSeen is what cfm-edge told the edge's Lua of its requests, since the edge's start. Neither:
 // nothing was excluded.
 type ExcludesSeen struct {
 	By       string `json:"by"` // "native": cfm-edge decides; "": a Lua from before 2026-12-31, by a list of its own
@@ -390,7 +386,7 @@ type ExcludesSeen struct {
 	Rules    int64  `json:"rules"`
 	None     int64  `json:"none"` // cfm-edge said nothing: every rule ran
 	NoneAt   int64  `json:"none_at"`
-	Failed   int64  `json:"failed"` // asking it raised: every rule ran
+	Failed   int64  `json:"failed"` // the Lua's page only: asking it raised, and every rule ran
 }
 
 // Flow is what cfm-edge does with a request by itself (its NATIVE-FLOW.md), counted since the edge's start.
@@ -579,8 +575,7 @@ type Log struct {
 	AwayAt    int64  `json:"away_at"` // the last time the daemon was not there
 }
 
-// CacheSeen is what the edge's Lua had of cfm-edge's Site Cache rules since the edge's
-// start (cfm_cache.lua).
+// CacheSeen is what the edge's Lua had of cfm-edge's Site Cache rules since the edge's start.
 type CacheSeen struct {
 	Native bool  `json:"native"` // this cfm-edge has them
 	None   int64 `json:"none"`   // requests it said nothing of
@@ -615,8 +610,7 @@ type CacheAnswers struct {
 // Done is how many answers cfm-edge did itself.
 func (a CacheAnswers) Done() int64 { return a.Storable + a.KeptOut + a.Copies + a.Trials }
 
-// Clearance is the edge's count of the clearance cookies cfm-edge checked and made
-// (cfm_clearance.lua).
+// Clearance counts the clearance cookies that cfm-edge checked for its Lua, and those it made for whomever.
 type Clearance struct {
 	// Available: this cfm-edge has the functions. Nil: the edge still runs a Lua
 	// from before 2026-12-28, which counts otherwise.
@@ -644,6 +638,10 @@ func SetToken(t string) { token.Store(&t) }
 // ErrOldEdge: the edge has no /cfm-admin/native-stats (its config or Lua
 // predates it).
 var ErrOldEdge = fmt.Errorf("the edge's config or Lua has no /cfm-admin/native-stats")
+
+// ErrOldBinary: the config is newer than the running cfm-edge, whose cfm_stats does not know this page and gives the other one.
+// What it does is not known then.
+var ErrOldBinary = fmt.Errorf("the running cfm-edge is older than its config and does not report: upgrade it, or restart it when a newer one is installed")
 
 // Fetch asks the edge on loopback, port the web listener's.
 func Fetch(ctx context.Context, port int) (Stats, error) {
@@ -680,6 +678,9 @@ func Fetch(ctx context.Context, port int) (Stats, error) {
 	}
 	if err := json.Unmarshal(body, &st); err != nil {
 		return st, fmt.Errorf("/cfm-admin/native-stats: %w", err)
+	}
+	if st.Native == nil && st.NotReported == "" {
+		return st, ErrOldBinary
 	}
 	return st, nil
 }

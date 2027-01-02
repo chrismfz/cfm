@@ -1,5 +1,5 @@
 -- cfm_waf_excluded: cfm-edge's answer to what is excluded from the WAF, as skip_for() hands it on; that no answer
--- excludes nothing, and is counted and said; and what cfm.lua does with each.
+-- excludes nothing, and is said; and what cfm.lua does with each.
 package.path = "configs/lua/?.lua;" .. package.path
 local fails = 0
 local function eq(name, got, want)
@@ -37,7 +37,6 @@ local function got(all, skip, critical) return tostring(all) .. " " .. (skip and
 -- an older cfm-edge: nothing is known, so every rule runs, and it is said
 x._restart({})
 eq("an older cfm-edge", got(x.skip_for("a.gr", "/")), "false - false")
-eq("it is counted", x.stats().none .. "/" .. x.stats().none_at, "1/1000")
 eq("and logged", logged[1], "[cfm_waf] kind=waf_excludes_unknown cfm-edge does not say what is excluded from the WAF: every rule runs (one line per 300 s; `cfm edge check`)")
 
 x._restart(fake)
@@ -46,7 +45,7 @@ eq("no file", got(x.skip_for("a.gr", "/")), "false - false")
 say = "raise"
 eq("one that raises", got(x.skip_for("a.gr", "/")), "false - false")
 eq("a call that is none", got(x.skip_for(nil, "/")), "false - false")
-eq("all of them", x.stats().none .. "/" .. x.stats().failed .. "/" .. #logged, "3/1/1")
+eq("said once in a while", #logged, 1)
 
 say = { 402, 415, critical = true }
 local all, skip, critical = x.skip_for("a.gr", "/x", true)
@@ -64,9 +63,6 @@ say = 1
 eq("the whole WAF", got(x.skip_for("a.gr", "/")), "true - false")
 say = {}
 eq("nothing", got(x.skip_for("a.gr", "/")), "false - false")
-for _ = 1, 129 do x.skip_for("a.gr", "/") end
-local s = x.stats()
-eq("the counts", ("%s %d %d %d %d"):format(s.by, s.all, s.critical, s.rules, s.neither), "native 1 2 2 128")
 
 -- ── the real cfm.lua ─────────────────────────────────────────────────────────
 do

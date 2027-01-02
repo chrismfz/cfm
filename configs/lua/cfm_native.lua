@@ -14,9 +14,7 @@
 --   asn_first()    asn_arg, only where it decides, for the clearance path's
 --                  policy question (cfm_fppolicy.lookup_ip).
 --   asn()          the ASN itself, only where it decides (cfm_tables.lua deny).
---   tuple_count()  whether a TLS request had cfm-edge's `tls_fp` tuple (NATIVE-FP.md).
 --   flow_compared()  whether the Lua's word on a request's first steps is cfm-edge's ($cfm_flow, its NATIVE-FLOW.md).
---   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
 --
 -- Whether the native ones decide is $cfm_geo_native, a constant of the drop-in
 -- (a map: "on"): absent, as in the shadow's drop-in, it is the daemon.
@@ -25,19 +23,15 @@
 -- cfm-edge has no function, one without the drop-in says "off", and an empty
 -- variable is not an answer.
 --
--- State lives here (package.loaded), one per worker; the counters in the
--- shared dict cfm_metrics, one per node, zero after an edge restart.
+-- State lives here (package.loaded), one per worker. What was asked and how often there was no answer, cfm-edge counts:
+-- /cfm-admin/native-stats is its own page (edge-native/0028-native-stats has the Lua that was behind it).
 
 local _M = {}
 
 local cjson = require "cjson.safe"
-local shd   = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
 
 local BUF     = 32768  -- the status is some 5 KB, and grows with what cfm-edge does
 local LOOK    = 1      -- seconds a worker keeps what the status said
-local BATCH   = 16     -- native answers of a worker per count
-local PREFIX  = "ngeo:"
-local FP      = "nfps:"
 
 -- ── the native status ────────────────────────────────────────────────────────
 
@@ -175,32 +169,18 @@ local function first()
   return _first
 end
 
-local _answered = 0
-
 -- The country of this request's client as cfm-edge has it, "" for "looked up,
 -- no record" (its "--" never leaves this module: every reader's unknown is
--- ""). nil: the table does not decide, or said nothing, which is counted.
+-- ""). nil: the table does not decide, or said nothing.
 function _M.country(ip)
   if not first() then return nil end
   if type(ip) ~= "string" or ip ~= ngx.var.remote_addr or ip:sub(1, 5) == "unix:" then return nil end
-  local d = ngx.shared.cfm_metrics
   local v = native_var("cfm_geo_cc", ip)
-  if v ~= "--" and not (v and v:find("^%a%a$")) then
-    if d then
-      shd.incr(d, PREFIX .. "by:none", 1)
-      d:set(PREFIX .. "by:none_at", ngx.time())
-    end
-    return nil
-  end
-  _answered = _answered + 1
-  if _answered >= BATCH then
-    if d then shd.incr(d, PREFIX .. "by:native", _answered) end
-    _answered = 0
-  end
+  if v ~= "--" and not (v and v:find("^%a%a$")) then return nil end
   return v == "--" and "" or v
 end
 
--- ── the ASN, and what is reported ────────────────────────────────────────────
+-- ── the ASN ──────────────────────────────────────────────────────────────────
 
 -- "&asn=6799&asnb=1766620800" for the decision RPC; asn=0 is "looked up, no
 -- record"; asnb=0 next to an asn, "of a table just swapped in or out", which
@@ -232,97 +212,6 @@ function _M.asn(ip)
   if not first() then return nil end
   local asn = native_var("cfm_asn", ip)
   return asn and asn:match("^%d+$")
-end
-
--- who decides in this worker, and for the node: the native answers (in whole
--- BATCHes of each worker) and the times the table said nothing.
-local function decides()
-  local d = ngx.shared.cfm_metrics
-  local function get(k) return d and tonumber(d:get(PREFIX .. k)) or 0 end
-  return {
-    by = first() and "native" or "daemon",
-    native = get("by:native"),
-    none = get("by:none"), none_at = get("by:none_at"),
-  }
-end
-
--- ── the fingerprints ─────────────────────────────────────────────────────────
-
-local _fp_tuple      -- does this worker's cfm-edge build the tls_fp tuple?
-
-local function fp_on()
-  if _fp_tuple == nil then
-    local st, why = _M.status()
-    if not st and why == "nothing to report yet" then return false end
-    _fp_tuple = type(st) == "table" and type(st.fp) == "table" and st.fp.state == "on" and st.fp.tuple == true
-  end
-  return _fp_tuple
-end
-
--- The `tls_fp` tuple (NATIVE-FP.md, F6): did a TLS request that needed one have
--- it? By every reading (cfm_tlsfp.value), never behind a trusted proxy:
---   tuple_seen         yes (counted by 16 per worker)
---   tuple_none         no; tuple_none_at, the last time
---   panel_tuple_*      the panel ports
--- Not on a cfm-edge that builds none: its status says so.
-local _tuple = {}      -- seen, not yet written, by key
-
-function _M.tuple_count(var, has)
-  local d = ngx.shared.cfm_metrics
-  if not d or not fp_on() then return end
-  local kind = has and "tuple_seen" or "tuple_none"
-  if var.is_panel_listener_port == "1" then kind = "panel_" .. kind end
-  if has then
-    local n = (_tuple[kind] or 0) + 1
-    if n < BATCH then
-      _tuple[kind] = n
-      return
-    end
-    _tuple[kind] = 0
-    shd.incr(d, FP .. kind, n)
-  else
-    shd.incr(d, FP .. kind, 1)
-    d:set(FP .. "tuple_none_at", ngx.time())
-  end
-  d:add(FP .. "since", ngx.time())
-end
-
--- The tuple's, next to cfm-edge's own counts of the connections with fingerprints and without (its `cfm_log`):
--- seen, none             the web listeners, by each connection's first request
--- panel, panel_none      the panel ports
--- q_seen, q_none         qtp, over HTTP/3 only
--- *_run                  how many in a row had none
-local function fp_stats(st)
-  local seen = type(st.log) == "table" and st.log.fp
-  local d = ngx.shared.cfm_metrics
-  if not d or not fp_on() or type(seen) ~= "table" then return nil end
-  local out = { since = st.log.since, tuple = {} }
-  for k, v in pairs(seen) do out[k] = v end
-  for _, k in ipairs({ "tuple_seen", "tuple_none", "tuple_none_at", "panel_tuple_seen", "panel_tuple_none" }) do
-    out.tuple[k:gsub("tuple_", "")] = tonumber(d:get(FP .. k)) or 0
-  end
-  return out
-end
-
--- native: the status, or not_reported and why. fp_seen: absent when this
--- cfm-edge computes no fingerprints.
-function _M.stats()
-  local out = { ts = ngx.time(), geo_decides = decides() }
-  local st, why = _M.status()
-  if st then
-    out.native, out.fp_seen = st, fp_stats(st)
-  else
-    out.not_reported = why
-  end
-  local cok, clr = pcall(require, "cfm_clearance")
-  if cok and type(clr) == "table" and clr.native_stats then out.clearance = clr.native_stats() end
-  local tok, tab = pcall(require, "cfm_tables")
-  if tok and type(tab) == "table" and tab.stats then out.tables_seen = tab.stats() end
-  local wok, wxn = pcall(require, "cfm_waf_excluded")
-  if wok and type(wxn) == "table" and wxn.stats then out.excludes_seen = wxn.stats() end
-  local sok, sc = pcall(require, "cfm_cache")
-  if sok and type(sc) == "table" and sc.stats then out.cache_seen = sc.stats() end
-  return out
 end
 
 return _M

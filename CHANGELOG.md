@@ -20,6 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **What `cfm edge check` asks cfm-edge, and the edge's part of an unblock, need no Lua** (with the next cfm-edge; its `NATIVE-FLOW.md`, step 6). `/cfm-admin/native-stats` is cfm-edge's own page. The Lua that counted for it is gone (`edge-native/0028-native-stats`),
+  and so is `native` in `/cfm-admin/lua-stats`, which the dashboard did not show. An unblock (`cfm unblock`, cfm-admin, cfm-web) is told to cfm-edge by the daemon itself, and then to `cfm.lua`'s memory as before; if either cannot be reached, the report says which.
+  **Upgrade cfm-edge first, or together**: until it is, the `native-*` lines of `cfm edge check` say `unknown`, and a Site Cache trial cannot be started. An unblock works in any order, and nothing changes for a visitor.
+- `native-fp` says `unknown` for a fingerprint that nobody reads by the questions that the daemon was asked; it went by the requests that `cfm.lua` had.
+
 ### Security
 - **Attacks on JavaScript sites that hide behind a filling are refused further in** (WAF rule 303): in the first 32 KB of a body that the WAF reads, where it was 8 KB of a form and 16 of a multipart
   one. In 3.7 days the nodes had 174 requests with its word behind that, none from a visitor. Further in it wants the word as an attack writes it, so saving a script is not refused for it.

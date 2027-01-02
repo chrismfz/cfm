@@ -97,9 +97,7 @@ says.page = { 0, 9, 30, "auth:PHPSESSID" }; eq(out(nil, "a no"), "auth:PHPSESSID
 says.page = { 0, 9, 30, "auth:" .. ("x"):rep(120) }; eq(#out(nil, "a long no"), 80, "cut")
 says.page = { 0, 9, 0, "unarmed" }; eq(out(nil, "static files only"), "-", "nothing said")
 says.page = { 2 }; eq(out(nil, "no policy"), "-", "nothing said")
-eq(cache.stats().none, 0, "answers, all of them")
 says.page = nil; eq(out(nil, "not reported"), "-", "nothing said")
-eq(cache.stats().none, 1, "but counted"); eq(cache.stats().none_at, 1000, "and when")
 says.page = { 1, 9, 30 }
 request({ cfm_micro_why = false }); ngx.var.cfm_micro_why = nil; says.page = { 0, 9, 30, "path" }
 cache.micro_gate(); eq(ngx.var.cfm_micro_why, nil, "a conf without the variable: it is not written")
@@ -232,7 +230,6 @@ do
 end
 
 -- ---- a cfm-edge without the functions, and one that raises -------------------------------------
-metrics.data = {}
 switch = { site_cache = true, micro_cache_enforce = true }
 -- ---- cfm-edge remembers the pages that cannot be stored ------------------------------------
 do
@@ -277,9 +274,8 @@ end
 
 cache._reset(false)
 eq(page(), nil, "an older cfm-edge: no page"); eq(answer("MISS"), "1", "nothing stored")
-eq(cache.stats().native, false, "and says so"); eq(next(metrics.data), nil, "without a count")
 cache._reset(setmetatable({}, { __index = function() error("no") end }), ffi, function() return "r" end)
-eq(page(), nil, "one that raises"); eq(cache.stats().none, 1, "is counted")
+eq(page(), nil, "one that raises")
 
 -- ---- the panel's names (cfm_panel_hosts.lua) are cfm-edge's too: no such host is cached
 do

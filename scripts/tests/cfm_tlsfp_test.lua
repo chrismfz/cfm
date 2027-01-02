@@ -205,24 +205,6 @@ do
   check(n >= 20, "fixture lines read: " .. n)
 end
 
--- every TLS reading is counted, with a tuple or without, never one behind a
--- trusted proxy, and whatever the count does the value stands
-do
-  local got = {}
-  package.loaded["cfm_native"] = { tuple_count = function(var, has) got[#got + 1] = tostring(var == ngx.var) .. tostring(has) error("a fault") end }
-  package.loaded["cfm_tlsfp"] = nil
-  local f = require "cfm_tlsfp"
-  reset()
-  vars.ssl_protocol, vars.cfm_tls_tuple = "TLSv1.3", BARE
-  check(f.value() == BARE and #got == 1 and got[1] == "truetrue", "counted: a tuple")
-  vars.cfm_tls_tuple = nil
-  check(f.value() == nil and #got == 2 and got[2] == "truefalse", "counted: TLS without one")
-  vars.realip_remote_addr, vars.remote_addr = "172.70.1.1", "203.0.113.7"
-  check(f.value() == nil and #got == 2, "behind a trusted proxy: not counted")
-  reset()
-  check(f.value() == nil and #got == 2, "plain HTTP: not counted")
-end
-
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

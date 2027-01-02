@@ -85,7 +85,6 @@ do
   check(m.asn_arg(V4) == "", "no such function: sent")
   local st, why = m.status()
   check(st == nil and why:find("no cfm_native_status_v1", 1, true), "no such function: said so")
-  check(m.stats().native == nil and m.stats().not_reported ~= nil, "stats: not reported, never off")
 
   m = world(geo("off", { state = "off", table = null }), { remote_addr = V4, cfm_geo_cc = "", cfm_asn = "" })
   for _ = 1, 5 do check(m.asn_arg(V4) == "", "off: sent"); now = now + 10 end
@@ -129,7 +128,6 @@ do
     if v ~= "nil" then var.cfm_geo_native = v end
     check(m.country(V4) == nil and m.asn_first(V4) == "" and m.asn(V4) == nil, "shadow (" .. tostring(v) .. "): the daemon decides")
     check(not m.asn_arg(V4):find("asnd", 1, true), "shadow: the ASN is only to compare")
-    check(m.stats().geo_decides.by == "daemon" and m.stats().geo_decides.none == 0, "shadow: not counted as an answer missing")
   end
 
   -- $cfm_geo_alone, from an older drop-in, changes nothing
@@ -138,8 +136,6 @@ do
   for _ = 1, 32 do check(m.country(V4) == "GR", "native: its country") end
   check(m.asn(V4) == "6799" and m.asn_arg(V4) == "&asn=6799&asnb=" .. ASN .. "&asnd=1", "asn_arg says it decides: " .. m.asn_arg(V4))
   check(m.asn_first(V4) == m.asn_arg(V4), "asn_first: " .. m.asn_first(V4))
-  local d = m.stats().geo_decides
-  check(d.by == "native" and d.native == 32 and d.none == 0, "the answers are counted")
 
   var.cfm_geo_cc, var.cfm_asn = "--", "0"
   check(m.country(V4) == "", "no record is an answer, and never leaves as --")
@@ -150,8 +146,6 @@ do
     check(m.country(V4) == nil, "no country in " .. tostring(v) .. ": not known here")
     check(m.asn_first(V4) == "&asnb=0" and m.asn_arg(V4) == "&asnb=0", "no ASN in " .. tostring(v) .. ": the daemon's own")
   end
-  d = m.stats().geo_decides
-  check(d.none == 6 and d.none_at == 1000, "the times without an answer are counted: " .. d.none)
 
   -- ours (cfm_waf_excluded.lua): only of the request's own client, and only where the table decides
   check(m.ours(V4) == true and not m.ours(V6) and not m.ours(nil) and not m.ours(""), "ours: the request's client")
@@ -168,7 +162,7 @@ do
   end
   check(m.country(nil) == nil, "no address")
   var.remote_addr = "unix:"
-  check(m.country("unix:") == nil and m.stats().geo_decides.none == 6, "none of these is an answer missing")
+  check(m.country("unix:") == nil, "a socket's has none")
 
   -- nothing needs the dict
   var.remote_addr = V4
@@ -176,54 +170,8 @@ do
   local ok = true
   for _ = 1, 17 do ok = ok and m.country(V4) == "GR" end
   var.cfm_geo_cc = ""
-  local s = m.stats()
-  check(ok and m.country(V4) == nil and s.geo_decides.native == 0, "without the dict: the same answers")
-  check(s.native.geo.table.gen == 7 and #logs == 0, "stats: the status")
+  check(ok and m.country(V4) == nil and #logs == 0, "without the dict: the same answers")
   package.preload["cfm_geo"] = nil
-end
-
--- the fingerprints (NATIVE-FP.md)
-do
-  local function fp(state) decoded["fp-" .. state] = { v = 1, fp = { state = state } } return "fp-" .. state end
-  -- cfm-edge's own counts, by each connection's first request; one without them, or without a tuple: nothing
-  local log = { state = "on", since = 77, fp = { seen = 16, none = 2, none_run = 1, panel = 1, q_seen = 3 } }
-  decoded.counts = { v = 1, fp = { state = "on", tuple = true }, log = log }
-  decoded.nolog = { v = 1, fp = { state = "on", tuple = true } }
-  local s = world("counts").stats().fp_seen
-  check(s.since == 77 and s.seen == 16 and s.none == 2 and s.none_run == 1 and s.panel == 1 and s.q_seen == 3, "cfm-edge's counts")
-  check(s.tuple.seen == 0 and log.fp.tuple == nil, "the tuple's next to them")
-  for _, st in ipairs({ "nolog", fp("on"), fp("off"), fp("failed"), false }) do
-    check(world(st or nil).stats().fp_seen == nil, "nothing counted: " .. tostring(st))
-  end
-
-  -- the tls_fp tuple
-  local function tuples(m)
-    local out = {}
-    for k, v in pairs((m.stats().fp_seen or {}).tuple or {}) do if v ~= 0 then out[#out + 1] = k .. "=" .. v end end
-    table.sort(out)
-    return table.concat(out, " ")
-  end
-  local function tup(m, port, has)
-    var.is_panel_listener_port = port
-    m.tuple_count(ngx.var, has)
-  end
-  m = world(fp("on")) -- an edge with the JA4 and no tuple
-  tup(m, "0", false)
-  check(next(dict.s) == nil, "no tuple in this cfm-edge: nothing counted")
-  decoded["fp-tuple"] = decoded.counts
-  m = world("fp-tuple")
-  for _ = 1, 15 do tup(m, "0", true) end
-  check(tuples(m) == "", "counted by 16: " .. tuples(m))
-  tup(m, "0", true)
-  check(tuples(m) == "seen=16", "seen: " .. tuples(m))
-  tup(m, "0", false)
-  check(tuples(m) == "none=1 none_at=1000 seen=16", "none, at once: " .. tuples(m))
-  for _ = 1, 32 do tup(m, "1", true) end
-  tup(m, "1", false)
-  check(tuples(m) == "none=1 none_at=1000 panel_none=1 panel_seen=32 seen=16", "the panel's: " .. tuples(m))
-  ngx.shared.cfm_metrics = nil
-  tup(m, "0", true)
-  check(m.stats().fp_seen == nil and #logs == 0, "without the dict: nothing, and no error")
 end
 
 if fails > 0 then

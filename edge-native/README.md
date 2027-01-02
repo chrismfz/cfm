@@ -110,6 +110,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 | [`0024-http3-header`](0024-http3-header/README.md) | The header that offers HTTP/3 (`Alt-Svc`), for the sites that have it on: `cfm_h3_config.lua` whole, and asking the daemon for the list every minute in each worker | cfm-edge `cfm_http3`, `cfm_alt_svc` (`modules/ngx_cfm/src/http3.rs`) | 2026-12-31 |
 | [`0025-origin-connections`](0025-origin-connections/README.md) | The connections to the site's own web server: `cfm_origin_ka.lua` whole (the balancer of both upstreams), and the settings `ORIGIN_KEEPALIVE*` | cfm-edge `cfm_origin` (`modules/ngx_cfm/src/origin.rs`) and nginx's own `keepalive` | 2026-12-31 |
 | [`0026-tls-stamp`](0026-tls-stamp/README.md) | What the daemon is told of the client's connection with a solved challenge (`X-CFM-TLS` on `/__cfm_verify`): `stamp()` of `cfm_tlsfp.lua` and its fields 10 to 12 | cfm-edge `$cfm_tls_stamp` (`modules/cfm_flow/src/stamp.rs`) | 2027-01-01 |
+| [`0028-native-stats`](0028-native-stats/README.md) | What the daemon reads of cfm-edge at `/cfm-admin/native-stats`: `stats()` of `cfm_native.lua` and the counters behind it in `cfm_tables.lua`, `cfm_clearance.lua`, `cfm_tlsfp.lua`, `cfm_waf_excluded.lua` and `cfm_cache.lua` | cfm-edge `cfm_stats;` (`modules/ngx_cfm/src/asked.rs`) | 2027-01-02 |
 
 The other native readings so far (`tls_rtt`, `tcpfp`) are new readings, not replacements, and the Lua that hands
 them to the daemon with its question still runs.

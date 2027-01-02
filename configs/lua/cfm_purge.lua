@@ -18,7 +18,9 @@
 --
 -- NATIVE: what the daemon was told of a client's WAF hits is cfm-edge's to count (its cfm_waf_push_v1), and it is told of the
 -- unblock: else the client's next hit would be told to nobody for the rest of its window (60 s, for some families an hour), so a
--- challenge would have no mark, and a block no ban and no record.
+-- challenge would have no mark, and a block no ban and no record. The daemon tells cfm-edge itself (a POST to
+-- /cfm-admin/edge-stats, which its cfm_stats answers), before it asks for this; what is told from here is for a cfm-edge from before
+-- that. With the dict this file goes, and that stays.
 --
 -- Invoked from the `= /cfm-admin/purge-ip` location, which the cfm daemon
 -- (internal/webdetector NginxBridge.purgeShared) calls over loopback during a

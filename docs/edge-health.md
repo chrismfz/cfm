@@ -580,7 +580,7 @@ the databases.
 - the table loaded, no difference: `ok`, with the counts (`measured: false`
   until an ASN was compared);
 - where the table decides, the finding says so, with how many countries came
-  from it (counted by 16 per worker) and how many were left to the daemon. The
+  from it (each time the variable was read) and how many were left to the daemon. The
   first moments after an edge restart are such times: a new table is empty until
   it is read. `warn` when the last was within 15 min, they are at least 20 and
   more than 1 in 100;
@@ -595,8 +595,9 @@ the databases.
 - a running cfm-edge without the function, a part that is off or failed,
   nothing loaded, a refused file, a table that is not the daemon's 15 min
   after it was written, a database missing or over 14 days old: `warn`;
-- the drop-in or the edge unreadable, or an edge config that predates
-  `/cfm-admin/native-stats`: `unknown`.
+- the drop-in or the edge unreadable, an edge config that predates
+  `/cfm-admin/native-stats`, or a running cfm-edge older than the config (the page is
+  cfm-edge's own since 2027-01-02): `unknown`, here and in every check that reads it.
 
 ### O. The edge's own match of the client denies
 
@@ -625,8 +626,8 @@ reach logs and counts; nothing decides from them, but for
 the key of the fingerprint policies (a `deny` included), the group challenge, the
 solver-farm detector and the Continue ask by networks; the group ask has it in its
 key. cfm-edge (its `cfm_log`) counts the TLS connections with a `ja4` and
-without, by their first request; `cfm_tlsfp.lua` the requests with a tuple and
-without, at each reading. Never behind a trusted proxy.
+without, by their first request; and how often the tuple was read and was
+there, or not.
 
 | Count | Meaning |
 |---|---|
@@ -635,10 +636,10 @@ without, at each reading. Never behind a trusted proxy.
 | `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
 | `*_run` | how many had none since the last one seen |
 | `syn` (the daemon's count, since its start) | TLS connections with the client's SYN (`$cfm_syn`) and without, by their first request: `seen`, `none`, and `none_run`, how many in a row had none |
-| `tuple` | the requests that needed a `tls_fp`: `seen` (by 16 per worker), `none`, `none_at` the last time there was none, `panel_seen` and `panel_none` on the panel ports. `tuple_measured` is false until one was counted: with `FP_POLICY = 0` only a WAF hit needs one |
+| `tuple` | readings of the `tls_fp` on a TLS connection, by cfm-edge or its Lua: `seen`, `none`, `none_at` the last time there was none, `panel_seen` and `panel_none` on the panel ports. `tuple_measured` is false until one was counted: with `FP_POLICY = 0` only a WAF hit needs one |
 
 `warn`:
-- one request without a `tls_fp` in the last 24 h;
+- one reading without a `tls_fp` in the last 24 h;
 - a cfm-edge that builds none (older than 1.31.11-20261227.040654), with them turned
   off, or where `cfm_fp` did not start: no policy on a fingerprint acts there;
 - from 50 connections without a `ja4`, when they are more than 1 in 20 of their
@@ -648,9 +649,8 @@ without, at each reading. Never behind a trusted proxy.
   reading do not see them.
 
 `unknown` when nothing counts them (the config has no `cfm_log`: check T; workers older than CFM's Lua),
-or when no request read a tuple in 1000 connections and `FP_POLICY` is on, though
-`cfm.lua` had 1000 requests: one that cfm-edge does to its end has its fingerprint read there, and no
-Lua counts it (`cfm_flow`'s `left_*` say what `cfm.lua` had, check W).
+or when nobody read a tuple in 1000 connections and `FP_POLICY` is on, though the
+daemon was asked 1000 questions (check X), each of which has one.
 The counts start again with the edge. `measured: false` before a connection. To
 turn them all off: a file
 `/etc/cfm-edge/cfm-fp.conf` with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload
