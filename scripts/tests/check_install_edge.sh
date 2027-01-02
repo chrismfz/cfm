@@ -329,7 +329,8 @@ printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard\n' >"$tmp/no-throt
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle\n' >"$tmp/no-log-edge"
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to\n' >"$tmp/no-stats-edge"
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats\n' >"$tmp/no-stamp-edge"
-printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats cfm_tls_stamp\n' >"$tmp/new-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats cfm_tls_stamp\n' >"$tmp/no-panel-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats cfm_tls_stamp cfm_panel_said_v1\n' >"$tmp/new-edge"
 ow() { bash -c 'set -euo pipefail; die() { echo "$*" >&2; exit 1; }; EDGE_CONF_DIR=/x EDGE_SRC_CONF="$1" EDGE_BIN="$2"; eval "$3"; require_own_store' sh "$1" "$2" "$owfn"; }
 if out="$(ow configs/cfm-edge.conf "$tmp/old-edge" 2>&1)"; then fail "an old cfm-edge is not refused"; fi
 grep -qF 'upgrade cfm-edge' <<<"$out" || fail "the refusal does not say what to do: $out"
@@ -345,6 +346,8 @@ if out="$(ow configs/cfm-edge.conf "$tmp/no-stats-edge" 2>&1)"; then fail "a cfm
 grep -qF 'no cfm_stats' <<<"$out" || fail "the refusal does not name cfm_stats: $out"
 if out="$(ow configs/cfm-edge.conf "$tmp/no-stamp-edge" 2>&1)"; then fail "a cfm-edge without cfm_tls_stamp is not refused"; fi
 grep -qF 'no cfm_tls_stamp' <<<"$out" || fail "the refusal does not name cfm_tls_stamp: $out"
+if out="$(ow configs/cfm-edge.conf "$tmp/no-panel-edge" 2>&1)"; then fail "a cfm-edge without cfm_flow panel is not refused"; fi
+grep -qF 'no cfm_flow panel' <<<"$out" || fail "the refusal does not name cfm_flow panel: $out"
 ow configs/cfm-edge.conf "$tmp/new-edge" || fail "a cfm-edge with own= is refused"
 ow configs/cfm-edge.conf "$tmp/absent" 2>/dev/null || fail "an unreadable binary must be left to the config test"
 awk '/^adopt_cfm_edge\(\)/,/^}/' "$SCRIPT" | awk '/require_own_store/{a=NR} /mkdir -p "\$EDGE_CONF_DIR"/&&!m{m=NR} END{exit !(a&&m&&a<m)}' \

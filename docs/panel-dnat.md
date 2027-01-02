@@ -84,6 +84,18 @@ Nobody is to be kept out of cPanel because of CFM (operator decision 2027-01-01;
 **Inside a session no WAF rule runs** (`/cpsess<digits>/…`; same decision): cpsrvd lets nobody in there who is not logged in (checked on 2083, 2087 and 2096 with no cookie and with a made-up one: its login page each time; the address has to be a session's as it was sent, too, and have no dot segments), and SQL in phpMyAdmin's
 addresses or PHP in the file editor is what people do there. A fingerprint's `deny` still holds.
 
+## Who decides: `cfm_panel.lua`, or cfm-edge
+
+`cfm_panel.lua` decides what becomes of a request on these ports. Since 2027-01-02 cfm-edge says at the end of each one whether it would have done the same (its `NATIVE-PANEL.md`, P2), and `cfm edge check` (`native-panel`) warns of any difference.
+Later a port can be handed over, and then no Lua runs for it. cPanel's address is in the listener itself (`proxy_pass https://127.0.0.1:2083;`), not in a variable that the Lua sets, and a step of cfm-edge's that fails or lacks something lets the
+request through to cPanel's own login:
+
+```bash
+echo '12087 on;' >> /etc/cfm-edge/cfm-panel.conf && cfm-edge -t && systemctl reload cfm-edge
+```
+
+(The listener's port, not cPanel's.) Without the line, after a reload, it is the Lua again. No node has one yet. `PANEL_WAF_MODE` and its two siblings count for either.
+
 ## Account transfers
 
 WHM's transfer tool on another server fetches an account from this one's 2087 by `GET /acctxferrsync/…` (files) and `/acctxferdsync/…` (mail), and speaks rsync or dsync on that connection, both ways. `cfm_panel_tunnel.lua` carries the

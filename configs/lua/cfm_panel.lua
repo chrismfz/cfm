@@ -17,8 +17,10 @@
 --     panel hits in 7 days on six servers). PANEL_WAF_MODE = logonly keeps
 --     the historical observe-only behaviour (docs/edge-unification-plan.md).
 --   - Do not validate WHM/API auth here. cpsrvd does that.
---   - NATIVE: cfm-edge has this order in Rust (modules/cfm_flow/src/panel.rs; NATIVE-PANEL.md, P2), not in use yet: this file decides. Its CI
---     runs this file and holds the two together, so a change here goes with one there (panel_cfm.sh makes its files anew).
+--   - NATIVE: cfm-edge has this order in Rust (modules/cfm_flow/src/panel.rs; NATIVE-PANEL.md, P2). This file decides, but for a listener that
+--     /etc/cfm-edge/cfm-panel.conf has `on`, where it does not run; at the end of each request cfm-edge says whether it would have done the same
+--     (`native_differ` in the error log, edge_health's native-panel). Its CI holds the two together too, so a change here goes with one there
+--     (panel_cfm.sh makes its files anew).
 --   - Do not require User-Agent or Authorization for API passthrough.
 
 local function fallback_normalize_host(raw)
@@ -46,6 +48,13 @@ local function log_clean(v)
     v = tostring(v)
     if v:find("[%z\1-\31\127]") then v = v:gsub("[%z\1-\31\127]", function(c) return ("\\x%02X"):format(c:byte()) end) end
     return v
+end
+
+-- A path for one: in a field of its own whatever is in it (the daemon's reader takes the line apart at its blanks), and with room for the fields behind it in nginx's 2,048 bytes.
+local PATH_MOST = 512
+local function log_path(v)
+    v = log_clean(v):gsub(" ", "\\x20")
+    return #v > PATH_MOST and v:sub(1, PATH_MOST) .. "..." or v
 end
 
 local ok_clearance, clearance_validator = pcall(require, "cfm_clearance")
@@ -150,6 +159,8 @@ end
 -- error is swallowed, so a bridge hiccup can never lock the panel.
 local panel_decision
 local panel_decision_cjson
+local ok_ask, panel_ask = pcall(require, "cfm_ask")
+if not ok_ask or type(panel_ask) ~= "table" or not panel_ask.panel_said then panel_ask = nil end
 do
     local ok_cjson, cj = pcall(require, "cjson.safe")
     local ok_mod, dec_mod = pcall(require, "cfm_decision")
@@ -177,6 +188,8 @@ do
             log_route    = function(lvl, msg) ngx.log(lvl, "[cfm_panel] ", tostring(msg)) end,
             on_token_403 = (ok_bmod and bmod and bmod.refresh_token_throttled)
                              and function() return bmod.refresh_token_throttled(2) end or nil,
+            -- cfm-edge only looks at what is asked: this client asks
+            edge         = panel_ask and { get = function() end, open = panel_ask.open, compare = panel_ask.panel_compare } or nil,
             token_path   = ok_bmod and bmod and bmod.TOKEN_PATH or nil,
             token_err    = function() return nil end,
         })
@@ -279,7 +292,7 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
     if enforce and panel_client_deny(ip, country) then
         ngx.log(ngx.WARN,
             "[cfm_panel_decision] enforce=block scope=", tostring(scope),
-            " ip=", tostring(ip), " host=", tostring(host), " uri=", log_clean(uri),
+            " ip=", tostring(ip), " host=", tostring(host), " uri=", log_path(uri),
             " ip_action=block vhost_action=allow rule_action=- cached=0 policy_deny=edge")
         return true, "policy"
     end
@@ -289,6 +302,7 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
                                   method, ngx.var.scheme or "https", ua, country, scope)
     end)
     if not okd or type(d) ~= "table" then return end
+    if panel_ask then pcall(panel_ask.panel_said, d) end
     local away = d.err
     local ipa = d.ip_action or "allow"
     local vha = d.vhost_action or "allow"
@@ -299,7 +313,7 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
         ngx.log(ngx.WARN,
             "[cfm_panel_decision] ", (will_enforce and "enforce=block" or "logonly=would_enforce"),
             " scope=", tostring(scope),
-            " ip=", tostring(ip), " host=", tostring(host), " uri=", log_clean(uri),
+            " ip=", tostring(ip), " host=", tostring(host), " uri=", log_path(uri),
             " ip_action=", tostring(ipa), " vhost_action=", tostring(vha),
             " rule_action=", tostring(ra or "-"),
             " cached=", d._cache and "1" or "0")
@@ -445,7 +459,7 @@ local function panel_waf_probe(ip, host, uri, args, method, ua, scope, enforce)
             "[cfm_panel_waf] ", (will_enforce and "enforce=" or "logonly=would_"), action,
             " scope=", tostring(scope),
             " ip=", tostring(ip), " host=", tostring(host),
-            " uri=", log_clean(uri), " method=", tostring(method),
+            " uri=", log_path(uri), " method=", tostring(method),
             " reason=", tostring(reason), " rule_id=", tostring(rule_id or "-"),
             " ua=", log_clean(ua or "-"))
     end
@@ -1334,13 +1348,13 @@ if fp_mode ~= "off"
             ngx.log(ngx.WARN, "[cfm_panel_fppolicy] enforce=deny",
                 " fpid=", tostring(fp_id or "-"),
                 " ip=", tostring(client_ip), " host=", tostring(normalized_host),
-                " uri=", log_clean(uri))
+                " uri=", log_path(uri))
             return deny(mode, "panel_fp_deny_" .. tostring(fp_id or "-"))
         end
         ngx.log(ngx.WARN, "[cfm_panel_fppolicy] logonly=would_deny",
             " fpid=", tostring(fp_id or "-"),
             " ip=", tostring(client_ip), " host=", tostring(normalized_host),
-            " uri=", log_clean(uri))
+            " uri=", log_path(uri))
     elseif ok_fp and (fp_act == "challenge" or fp_act == "challenge_v2") then
         -- Web-path floor only — observe here (see the block comment above).
         ngx.log(ngx.NOTICE, "[cfm_panel_fppolicy] observe=", tostring(fp_act),
@@ -1457,7 +1471,9 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
         -- of cPanel's own login, so the browser goes there (operator decision 2027-01-01: no
         -- service stops because CFM does). Only what is known of the node opens this door: an
         -- answer that did not come, never one visitor's failed page.
-        if PANEL_FAIL_OPEN and panel_daemon_away(dec_err) then
+        local away = panel_daemon_away(dec_err)
+        if panel_ask then pcall(panel_ask.panel_away, away) end
+        if PANEL_FAIL_OPEN and away then
             local sh = ngx.shared.cfm_decisions
             if not sh or sh:add("panel_daemon_away", 1, 60) then
                 ngx.log(ngx.ERR, "[cfm_panel] the daemon does not answer (", tostring(dec_err or "left alone"),

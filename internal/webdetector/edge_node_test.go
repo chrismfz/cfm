@@ -13,6 +13,7 @@ import (
 func TestEdgeNodeFixture(t *testing.T) {
 	const path = "../../scripts/tests/fixtures/edge_node.policy"
 	rows := edgeNodeRows(EdgeNodeSwitches{CookieRefresh: true, CookieLifeSec: 3600, Policies: true, SiteCache: true,
+		PanelWAF: "logonly", PanelPolicy: "Enforce", PanelDecision: "0",
 		WAFTestIPs: []string{"203.0.113.7", " ::ffff:203.0.113.7", "2001:DB8::7", "nobody", "fe80::1%eth0"}})
 	got := edgePolicyEncode(edgeNodeMagic, 7, 1700000000, rows)
 	if os.Getenv("UPDATE_EDGE_NODE") == "1" {
@@ -33,6 +34,20 @@ func TestEdgeNodeRowsKeepTheLifeInBounds(t *testing.T) {
 	for in, want := range map[int]string{0: " 1\n", -5: " 1\n", 60: " 60\n", 40 * 86400: " 2592000\n"} {
 		if got := string(edgeNodeRows(EdgeNodeSwitches{CookieLifeSec: in})); !strings.Contains(got, "s cookie_life"+want) {
 			t.Errorf("%d: %s", in, got)
+		}
+	}
+}
+
+// What is the usual has no line: a cfm-edge from before them goes on as it did.
+func TestEdgeNodePanelModes(t *testing.T) {
+	for _, mode := range []string{"", "enforce", "2", " ENFORCE ", "nonsense"} {
+		if got := string(edgeNodeRows(EdgeNodeSwitches{PanelWAF: mode, PanelPolicy: mode, PanelDecision: mode})); strings.Contains(got, "\np ") {
+			t.Errorf("%q: %s", mode, got)
+		}
+	}
+	for mode, want := range map[string]string{"off": "off", "0": "off", "LogOnly": "logonly", "1": "logonly"} {
+		if got := string(edgeNodeRows(EdgeNodeSwitches{PanelPolicy: mode})); !strings.Contains(got, "\np policy "+want+"\nend 7\n") {
+			t.Errorf("%q: %s", mode, got)
 		}
 	}
 }

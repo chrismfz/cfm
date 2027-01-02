@@ -737,6 +737,20 @@ process_engine() {
             return 0
         fi
     fi
+    # The same for cPanel's ports, whose listeners name cfm_flow panel (cfm-edge NATIVE-PANEL.md, P2).
+    if sed 's/#.*//' "$CFM_CONFIG_DIR/cfm-panel-listeners.conf.in" 2>/dev/null | grep -Eq '^[[:space:]]*cfm_flow[[:space:]]+panel[[:space:]]'; then
+        pe_rc=0
+        grep -qaF cfm_panel_said_v1 "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's panel listeners (no cfm_flow panel)."
+            echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
+            echo "WARNING: the edge goes on with its present config. Upgrade cfm-edge, then run:"
+            echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"
+            echo "################################################################"
+            return 0
+        fi
+    fi
     # The same for the edge tables' second file (cfm-edge NATIVE-TABLES.md, T4): a
     # cfm-edge without spare= refuses the directive. "invalid spare=" is one of
     # its messages.

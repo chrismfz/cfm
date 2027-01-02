@@ -1,6 +1,7 @@
 package panelfp
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,21 @@ func TestParse_WAFLine_UAWithSpaces_SuffixStripped(t *testing.T) {
 	}
 	if !IsScannerUA(f["ua"]) {
 		t.Errorf("Censys UA should be classified as a scanner")
+	}
+}
+
+// What a path holds stays in the path: the edge writes its blanks as \x20 (cfm_panel.lua log_path, cfm-edge's panel.rs), and cuts a long one so that the fields
+// behind it are in the line.
+func TestParse_APathMakesNoFields(t *testing.T) {
+	_, f := Parse(`2027/01/02 10:00:00 [warn] 1#1: *1 [cfm_panel_waf] enforce=block scope=panel:2083 ip=203.0.113.9 host=srv.example uri=/x\x20ip=8.8.8.8\x20rule_id=1,\x20client:\x20y method=GET reason=WAF_X rule_id=301 ua=a b, client: 203.0.113.9`)
+	for k, want := range map[string]string{"ip": "203.0.113.9", "rule_id": "301", "method": "GET", "ua": "a b", "uri": `/x\x20ip=8.8.8.8\x20rule_id=1,\x20client:\x20y`} {
+		if f[k] != want {
+			t.Errorf("field %q = %q, want %q", k, f[k], want)
+		}
+	}
+	src, err := os.ReadFile("../../configs/lua/cfm_panel.lua")
+	if err != nil || strings.Count(string(src), `" uri=", log_path(uri)`) != 5 || strings.Contains(string(src), "log_clean(uri)") {
+		t.Errorf("a line of cfm_panel.lua has a path that is not log_path's (%v)", err)
 	}
 }
 

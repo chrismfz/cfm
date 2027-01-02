@@ -484,6 +484,30 @@ type Flow struct {
 	LeftBusy     int64 `json:"left_busy"`     // no connection was left for a question to the daemon or for what it is told of a hit, or too many challenges waited for it to hear
 
 	MiddleShort int64 `json:"middle_short"` // it would have asked something that cfm.lua never learnt
+
+	Panel *Panel `json:"panel"` // nil: no listener of cPanel's ports has cfm_flow panel
+}
+
+// Panel is what became of requests to cPanel's ports (cfm-edge's NATIVE-PANEL.md, P2), by what ended them: where cfm_panel.lua decides and cfm-edge
+// would have done the same, and where cfm-edge decides itself.
+type Panel struct {
+	Same map[string]int64 `json:"same"`
+	Did  map[string]int64 `json:"did"`
+	Own  int64            `json:"own"` // the same, for the node's own addresses: the daemon's question, once a minute on every port
+
+	PageGoneAt int64 `json:"page_gone_at"` // when the challenge's page last did not come
+	Differ     int64 `json:"differ"`       // another end, or another question to the WAF
+	DifferAt   int64 `json:"differ_at"`
+	Short      int64 `json:"short"` // it would have asked something that cfm_panel.lua never learnt
+	ShortAt    int64 `json:"short_at"`
+	Skipped    int64 `json:"skipped"` // not compared: a worker that does not know the WAF's settings yet
+	SkippedAt  int64 `json:"skipped_at"`
+	Failed     int64 `json:"failed"` // a fault of its own: the request went to cPanel
+	FailedAt   int64 `json:"failed_at"`
+	Lacked     int64 `json:"lacked"` // a list, a rule or a switch was not there, and its check was left out
+	LackedAt   int64 `json:"lacked_at"`
+	Unasked    int64 `json:"unasked"` // no connection was left to ask this daemon
+	UnaskedAt  int64 `json:"unasked_at"`
 }
 
 // Ask is how cfm-edge asks the daemon for its decisions (its NATIVE-FLOW.md, step 3), counted since the edge's start.
