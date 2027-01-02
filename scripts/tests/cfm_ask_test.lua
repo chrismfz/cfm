@@ -87,7 +87,7 @@ check(ask.open() == false, "and leaves nobody alone")
 
 -- ── the panel ports: cfm-edge asks nothing for them here, it is told what the Lua asked and heard ─────────────────────
 local f = assert(io.open("configs/lua/cfm_panel.lua")); local panel = f:read("*a"); f:close()
-local uses = { panel_said = 0, panel_away = 0, panel_compare = 0, open = 0 }
+local uses = { panel_said = 0, panel_away = 0, panel_compare = 0, panel_solved = 0, open = 0 }
 for name in panel:gmatch("ask%.(%a[%w_]*)") do
   check(uses[name], "cfm_panel.lua has cfm_ask." .. name)
   uses[name] = (uses[name] or 0) + 1
@@ -100,11 +100,12 @@ local told = {}
 package.loaded["resty.core.base"] = { get_request = function() return ffi.cast("void *", 7) end }
 package.loaded["ngx.semaphore"] = { new = function() end }
 package.loaded["cfm_ask"] = nil
-local real, mode = ffi.C, nil
+local real, mode, solved = ffi.C, nil, 1
 package.loaded["ffi"] = setmetatable({ C = setmetatable({
   cfm_panel_said_v1 = function(_, ...) told[#told + 1] = "said " .. table.concat({ ... }, " ") end,
   cfm_panel_away_v1 = function(_, n) told[#told + 1] = "away " .. n end,
   cfm_panel_gone_v1 = function() told[#told + 1] = "gone" end,
+  cfm_panel_solved_v1 = function() told[#told + 1] = "solved?" return solved end,
   cfm_ask_compare_v1 = function(_, t, _, b, _, k) told[#told + 1] = "compare " .. t .. " " .. b .. " " .. k return 0 end,
   cfm_ask_start_v1 = 0, cfm_ask_take_v1 = 0, cfm_ask_open_v1 = 0,
 }, { __index = real }) }, { __index = ffi })
@@ -130,6 +131,19 @@ ngx.var.cfm_panel_mode = nil
 check(all() == "", "a configuration without it: nobody is told")
 pa.panel_gone()
 check(told[1] == "gone", "the page that did not come is told whoever decides")
+check(pa.panel_solved() == true, "and so is who solved a challenge asked for")
+solved = 0
+check(pa.panel_solved() == false, "who did not meets one")
+-- an older cfm-edge has not that one: it is told the rest all the same
+local lib = package.loaded["ffi"].C
+local had = rawget(lib, "cfm_panel_solved_v1")
+rawset(lib, "cfm_panel_solved_v1", nil)
+package.loaded["cfm_ask"] = nil
+local older = require "cfm_ask"
+told = {}
+older.panel_gone()
+check(older.panel_solved() == false and older.panel_solved() == false and told[1] == "gone", "an older cfm-edge remembers nobody, and is told the rest")
+rawset(lib, "cfm_panel_solved_v1", had)
 ngx.var.cfm_panel_mode = "compare"
 check(all() == "said 0 3 2 1 1; said 0 0 0 0 0; said 1 0 0 0 0; said 1 0 0 0 0; said 2 0 0 0 0; away 1; away 2; away 0; compare /t {} 1", "compared: " .. table.concat(told, "; "))
 

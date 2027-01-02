@@ -330,7 +330,7 @@ printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle\n' >"
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to\n' >"$tmp/no-stats-edge"
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats\n' >"$tmp/no-stamp-edge"
 printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats cfm_tls_stamp\n' >"$tmp/no-panel-edge"
-printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats cfm_tls_stamp cfm_panel_said_v1\n' >"$tmp/new-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1 cfm_clear_guard cfm_throttle a line of each request to cfm_stats cfm_tls_stamp cfm_panel_solved_v1\n' >"$tmp/new-edge"
 ow() { bash -c 'set -euo pipefail; die() { echo "$*" >&2; exit 1; }; EDGE_CONF_DIR=/x EDGE_SRC_CONF="$1" EDGE_BIN="$2"; eval "$3"; require_own_store' sh "$1" "$2" "$owfn"; }
 if out="$(ow configs/cfm-edge.conf "$tmp/old-edge" 2>&1)"; then fail "an old cfm-edge is not refused"; fi
 grep -qF 'upgrade cfm-edge' <<<"$out" || fail "the refusal does not say what to do: $out"

@@ -877,6 +877,7 @@ a port may only be handed over (`12087 on;` in `/etc/cfm-edge/cfm-panel.conf`, a
 - `warn`: one request in the last day would have ended otherwise, or cfm-edge put another question to the WAF (`differ`), or needed something that the Lua never asked (`short`): `native_differ` in the edge's error log names what differs (what nginx adds to the line is the request's own). Nobody is sent anywhere by it.
 - `warn`: more than 50 requests were not compared (`skipped`), more than were, and the last within ten minutes: its workers do not know what this node sets for its WAF. A worker's first request and the 15 s after a change of settings or of the token are always skipped.
 - `warn`: it failed in the last hour (`failed`): next to the Lua that changed nothing for anybody; where cfm-edge decides, the request went to cPanel without the WAF and the challenge.
+- `warn`: 5 different browsers or more solved the challenge and came back without a good cookie, and nobody had one since the first of them (`row`, counted to 8; `let_in` counts all such visits): the edge has an old secret of this daemon's, or the daemon has none. They were let in to cPanel's login. A cookie from before the secret changed is good at such an edge until it runs out, and holds the warning back as long.
 - Where cfm-edge decides itself: it left a check out for more than 20 requests, the last within ten minutes, for a list, a switch or the WAF's settings was not there (`lacked`); or it had no connection
   left to ask this daemon (`unasked`; a browser meets the challenge all the same).
 

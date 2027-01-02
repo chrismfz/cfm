@@ -2,6 +2,7 @@ package dnat
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -105,6 +106,11 @@ func TestPanelListenerConfig_HasExactDecideLocationAndDoesNotFallThroughToRootPr
 	}
 }
 
+// withoutSolvedPort is the configuration with `cfm_flow solved <port>;` without its port, which EachPortNamesItself looks at.
+func withoutSolvedPort(b []byte) string {
+	return regexp.MustCompile(`cfm_flow solved \d+;`).ReplaceAllString(string(b), "cfm_flow solved;")
+}
+
 // Each listener names its own port, to cfm-edge (the clearance's scope) and to the proxy: with an address of the configuration's own no step that did not run keeps
 // anybody out of the panel. What an address changes next to a variable is set back: cPanel's `Location` and its TLS sessions stay as they were. And where the Lua of the
 // server does not run, cfm-edge does nothing either.
@@ -136,8 +142,13 @@ func TestPanelListenerConfig_EachPortNamesItself(t *testing.T) {
 		}
 		n := 0
 		for _, line := range strings.Split(s, "\n") {
-			if strings.Contains(line, "access_by_lua_block { return; }") && !strings.Contains(line, "cfm_flow off; access_by_lua_block") {
-				t.Errorf("%s: a location of the edge's own without `cfm_flow off;`: %.80s", port, line)
+			own := "cfm_flow off; access_by_lua_block"
+			// where a solved challenge's cookie comes from
+			if strings.Contains(line, "location = /__cfm_challenge {") || strings.Contains(line, "location = /__cfm_verify {") {
+				own = "cfm_flow solved " + port + "; access_by_lua_block"
+			}
+			if strings.Contains(line, "access_by_lua_block { return; }") && !strings.Contains(line, own) {
+				t.Errorf("%s: a location of the edge's own without `%s`: %.80s", port, own, line)
 			}
 			if !strings.Contains(line, "proxy_pass ") || strings.Contains(line, "proxy_pass http://cfm_challenge;") {
 				continue
@@ -203,16 +214,16 @@ func TestPanelListenerConfig_DecideRouteIsInternalOnlyWhileChallengeAndVerifySta
 	if err != nil {
 		t.Fatalf("read config: %v", err)
 	}
-	s := string(b)
+	s := withoutSolvedPort(b)
 
 	exactDecide := "location = /__cfm_panel_decide { internal;"
 	// where the page does not come, the panel's login does (docs/panel-dnat.md): one named location for each listener
-	exactChallenge := "location = /__cfm_challenge { cfm_flow off; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge;"
+	exactChallenge := "location = /__cfm_challenge { cfm_flow solved; access_by_lua_block { return; } error_page 502 504 = @cfm_panel_no_challenge; proxy_pass http://cfm_challenge;"
 	if named, all := strings.Count(s, "location @cfm_panel_no_challenge { cfm_flow off; access_by_lua_block { return; } content_by_lua_block {"), strings.Count(s, exactChallenge); named != all {
 		t.Fatalf("%d listeners name @cfm_panel_no_challenge, %d have it", all, named)
 	}
 	// The verify location tells the daemon what the client's connection says of it (X-CFM-TLS, cfm-edge's $cfm_tls_stamp): docs/edge-unification-plan.md, Phase 2.
-	exactVerify := "location = /__cfm_verify { cfm_flow off; access_by_lua_block { return; } proxy_pass http://cfm_challenge;"
+	exactVerify := "location = /__cfm_verify { cfm_flow solved; access_by_lua_block { return; } proxy_pass http://cfm_challenge;"
 
 	decideCount := strings.Count(s, exactDecide)
 	challengeCount := strings.Count(s, exactChallenge)
@@ -238,7 +249,7 @@ func TestPanelListenerConfig_VerifyStampsTLSFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read config: %v", err)
 	}
-	s := string(b)
+	s := withoutSolvedPort(b)
 
 	const expectedPanelListenerCount = 7
 	// Every verify location has it, once: proxy_set_header replaces a client's own, and an empty value sends none.
@@ -257,7 +268,7 @@ func TestPanelListenerConfig_VerifyStampsTLSFingerprint(t *testing.T) {
 	}
 
 	// Challenge location stays bare (web parity: no solve, no fingerprint).
-	if got := strings.Count(s, "location = /__cfm_challenge { cfm_flow off; access_by_lua_block { return; }"); got != expectedPanelListenerCount {
+	if got := strings.Count(s, "location = /__cfm_challenge { cfm_flow solved; access_by_lua_block { return; }"); got != expectedPanelListenerCount {
 		t.Fatalf("expected %d bare challenge locations (verify-only stamping), got %d", expectedPanelListenerCount, got)
 	}
 }
