@@ -15,6 +15,7 @@
 --   note_skip(why)            cfm.lua let a request by without asking
 --   observe()                 the X-CFM-Cache debug stamp
 --   stats()                   for edge_health `native-cache` (cfm_native.lua)
+-- micro_setcookie_filter, micro_note and observe stand back where cfm-edge did their work itself (by_edge, below).
 -- When cfm-edge says nothing (no policies loaded yet, a conf without the directive) nothing is cached, and it is
 -- counted. The switches: SITE_CACHE (all of it) and MICRO_CACHE_ENFORCE (Tier B: 0 is a dry run).
 
@@ -186,13 +187,19 @@ local function marked_why(m)
 end
 
 -- ---------------------------------------------------------------------------
+-- NATIVE: all that follows for an answer (the next two functions, micro_note and observe) cfm-edge does itself for a host that is `on` in
+-- /etc/cfm-edge/cfm-answers.conf (modules/ngx_cfm/src/answers.rs; its NATIVE-FLOW.md, step 6). With `compare`, the default, this Lua does it, and
+-- cfm-edge holds what it would have done against it (edge_health `native-cache`; "answer_differ" in the edge's error log). Its filter
+-- runs before this one and leaves "done" in $cfm_cache_answers; a cfm-edge from before it never does, so the Lua goes on.
+local function by_edge(v) return v.cfm_cache_answers == "done" end
+
 -- The site's answer to a page of a trial (cfm-edge said "trial": it could be a copy, and never is): could it have been
 -- stored? If not, why, in the log line. Nothing is taken out of it. A 304 says nothing of the page.
 local function trial_answer(v)
   if v.cfm_micro_why ~= "trial" or v.upstream_status ~= "200" then return end
   local edge = v.cfm_edge_sc
-  -- (the policy it was asked by: cfm-edge, where it did the request without the Lua, has it in $cfm_cache_gen)
-  local n = ask(c_answer, get_ctx("cfm_micro_trial") or policy_gen(v), type(edge) == "string" and edge or "", 0)
+  -- (the policy it was asked by is in $cfm_cache_gen, whoever did the request)
+  local n = ask(c_answer, policy_gen(v), type(edge) == "string" and edge or "", 0)
   if n and not n.ok then v.cfm_micro_why = ("uncacheable:" .. n.why):sub(1, 80) end
 end
 
@@ -204,6 +211,7 @@ function _M.micro_setcookie_filter()
   local v = ngx.var
   -- (an answer of the edge's own, or to a request nginx refused before it had these variables: a warning for each one read)
   if not v.upstream_cache_status and not v.upstream_status then return end
+  if by_edge(v) then return end
   if v.cfm_upstream ~= "cfm_apache_micro" then return trial_answer(v) end
   -- An old copy given at once and the fetch behind it (a subrequest) share these variables, and this runs for
   -- both: what was said of the copy must not let the fetched page be stored.
@@ -229,7 +237,7 @@ end
 function _M.micro_note()
   local v = ngx.var
   local st = v.upstream_cache_status
-  if st ~= "MISS" and st ~= "EXPIRED" or v.cfm_upstream ~= "cfm_apache_micro" then return end
+  if st ~= "MISS" and st ~= "EXPIRED" or v.cfm_upstream ~= "cfm_apache_micro" or by_edge(v) then return end
   local why = get_ctx("cfm_micro_unstorable")
   local dict = ngx.shared[UNCACHEABLE_DICT]
   if not dict or not why or why == "not-reported" then return end
@@ -284,7 +292,8 @@ function _M.micro_gate(class)
   if not n then return nil end
   if why then
     note_why(why)
-    if why == "trial" then put_ctx("cfm_micro_trial", n.gen) end
+    -- for the header filter, which asks whether the answer could have been stored; no copy is asked for
+    if why == "trial" then v.cfm_cache_gen = MICRO_KEY_MARK .. tostring(n.gen) end
     return nil
   end
   v.cfm_cache_skip = "0"
@@ -305,7 +314,7 @@ function _M.observe()
   if not site_cache_enabled() then return end
   local v = ngx.var
   local dbg = v.http_x_cfm_cache_debug
-  if not dbg or dbg == "" or not tables then return end
+  if not dbg or dbg == "" or not tables or by_edge(v) then return end
   local ok, trusted = pcall(tables.addr, v.remote_addr)
   if not ok or trusted ~= true then return end
   local a = ask(c_asset)
