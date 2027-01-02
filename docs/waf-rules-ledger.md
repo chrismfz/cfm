@@ -57,13 +57,16 @@ show with a sample that they still fire.
 What is open, in order. Whoever does one writes the outcome in the rule's row and takes the line out.
 
 - **427 and 428, `WIDE:<ids>` and the kinds `SQLI` and `XSS`:** logonly since the release of 2026-12-29.
-  Read on 2027-01-02: who sends them, a visitor or a scanner. If no visitor, `body_scan_budget` goes
-  up to 32 KB and the second question away (`docs/waf.md`, "A longer body, asked about twice").
+  Read on 2027-01-02, 3.7 days of 8 nodes: 303 had 174 hits, all from a few addresses at clouds in the US, and reads 32 KB itself
+  since (rev 2); 701 had 2, a person writing a mail in the webmail; 301 had 1, a test of ours. The others had none as the headline. **Read again after a week of work**
+  (these days were holidays, and who saves a page, a script or a template is not in them): without a visitor but 701's, `body_scan_budget` goes
+  up to 32 KB and the second question away (`docs/waf.md`, "A longer body, asked about twice"). First 303's word alone has to keep its reach of today (who saves a script has it), and 701 needs an answer for a
+  mail with a link or a picture from its writer's own PC.
 - **431, 434, 436 to 439:** what they would find in 32 KB of a body and not 2 is 444's, logonly. Read its hits
   by rule (`for=`) a week after it is on the nodes; a rule without a visitor among them gets `head` 32768, and its
   leg of 444 goes. 403 and 405 only after them: they score text, and a long script has more of it.
 - **427, 428, 441 to 443:** they read the whole body and only log. The next step up is worth the most of
-  all here; it waits for evidence on who sends the hits.
+  all here; it waits for evidence on who sends the hits: 441's other kinds, 442 and 443 had none until 2027-01-02. **441's `DEEP_PHP`**: read again after a week of work (from 2027-01-07), then `challenge_v2` or not.
 - **445, 446 (template injection) and 605's `CRLF_PATH`:** new and logonly. Read who sends them, 446 first; before a
   step up of either, measure again what a hostile body costs it. A rule change has its corpus numbers before the merge
   (`make waf-corpus` in cfm-edge; `docs/waf.md`, "Labelled corpora").
@@ -181,7 +184,7 @@ who met a challenge and left.
 |---|---|---|---|---|---|---|---|---|---|---|
 | 301 | `sqli` | block | 2026-05-05 / 2026-07-02 | 2,041 | 1,913 | 1,247 | 0 | 2026-12-27 | 24/24 true positives (2026-07 review). The GR/CY addresses are a scanner that uses home connections, not visitors. | keep |
 | 302 | `xss` | challenge_v2 | 2026-05-05 / 2026-09-22 | 79 (+4) | 57 | 16 | 3 | 2026-12-27 | Fixed once: `onerror=` inside a word (FP case 2). It still hits visitors whose page builds a broken link out of its own script (a path that ends in handler code): 16 GR/CY, 3 solved. They pass the challenge, so it stays there; never block. | keep |
-| 303 | `js_proto` | block, ban held | 2026-05-05 / 2026-11-17 | 24,766 | 10,130 | 0 | 0 | 2026-12-27 | ~19 000 hits a week and no solve before the block. Ban held for volume (~830 a day). | keep |
+| 303 | `js_proto` | block, ban held | 2026-05-05 / 2026-11-17 | 24,766 | 10,130 | 0 | 0 | 2026-12-27 | ~19 000 hits a week and no solve before the block. Ban held for volume (~830 a day). Since 2027-01-02 (rev 2, `JS_PROTO_DEEP`) it reads all 32 KB that are held of a body, past the budget only for the shapes of an attack. The word itself was there 174 times in 3.7 days (`WIDE:303`), from no visitor; the `WIDE:303` that stay tell what the shapes miss. | keep |
 | 304 | `b64_injection` | challenge_v2 | 2026-05-05 / 2026-09-23 | 40 (+2) | 29 | 2 | 1 | 2026-12-26 | No FP written down. Few hits; 1 address solved. Read on 2026-12-27: the operator keeps the challenge. | keep |
 | 305 | `php_wrappers` | block | 2026-05-05 / 2026-07-19 | 138 | 135 | 1 | 0 | 2026-12-27 | No FP known, except a full-site migration (FP case 6: temporary exclude). | keep |
 | 306 | `serialize` | challenge_v2 | 2026-05-05 / 2026-09-23 | 0 | 0 | 0 | 0 | none | No hit in 30 days of logs. 329 blocks PHP objects: check whether 306 still adds anything. | review |
@@ -256,7 +259,7 @@ who met a challenge and left.
 
 | ID | Rule | Tier | Seen since / tier since | Hits | IPs | GR/CY | Solved | Last hit | Record | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 441 | `b64_deep_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): PHP and an attack's words in base64, once or twice, anywhere in a form's field; 304, 338 and 438 read 2 to 32 KB. Read who sends them (page builders, snippet plugins, settings saved as base64) before a step up. | wait |
+| 441 | `b64_deep_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): PHP and an attack's words in base64, once or twice, anywhere in a form's field; 304, 338 and 438 read 2 to 32 KB. Read who sends them (page builders, snippet plugins, settings saved as base64) before a step up. Read on 2027-01-02: `DEEP_PHP` 90 hits in 3.7 days, one shell tool, no visitor, and nearly all refused by another rule as well. It stays: these days were holidays, 304 once challenged what looks like an admin who saved code in base64, and who has solved a challenge would get a 403. | wait |
 | 442 | `b64_deep_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, in a JSON, XML or text body. | wait |
 | 443 | `b64_deep_file` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, PHP and a shell's words in an uploaded file (a saved mail, an export, a backup may have them). | wait |
 | 444 | `php_hidden_deep` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): the shapes of 431, 434 and 436 to 439 in the first 32 KB of a body, where those read 2; and in a form's decoded text (`FORM_`). Its hits decide which of them reads further. Before it does more than log: a site's mode for one of the rules that it stands in for would hide it (cfm-edge `tests/judge.rs`, `with_modes_of_its_own`). | wait |
